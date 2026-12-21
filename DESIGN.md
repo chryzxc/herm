@@ -2520,7 +2520,7 @@ its scroll position. Open chat columns reflow during the drag on separate ticks.
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
 
 Below search, group the sliders icon, current view name, and down caret into one compact, unboxed menu on the left. Align the view actions on the right.
-The menu displays the saved view and offers All, Inbox, Agents & Groups, Sessions only,
+The menu defaults to All, restores the saved view, and offers All, Inbox, Agents & Groups, Sessions only,
 Projects only, and Runs. Selecting a view clears search and exits
 Pinned. Use an icon-only pin with a tooltip and accessible name in Inbox, Sessions only, and Projects only.
 In All, stack independently scrolling sections with sticky, draggable Pinned, Recents, Agents & Groups, Projects, and Automations headers. Omit gateway headings in All and show directory rows regardless of gateway collapse state in Agents & Groups. Start with Recents and Automations expanded. Keep actions in each expanded header.
@@ -2540,7 +2540,7 @@ avatar in the horizontal list or rail filters by agent and gateway. Highlight
 the selected agent and keep the full roster in place. Click again to clear
 the filter while retaining the explicit gateway scope. Preserve selection
 across layouts. Start the horizontal list with a non-draggable All tile
-that clears the agent filter. In all three layouts, show the selected agent’s
+that clears the agent filter. Stack up to three visible agent avatars from the displayed gateways in the same space as one avatar. Use the group icon only when no avatars are available. In all three layouts, show the selected agent’s
 Main chat as a larger card with a two-line preview above the conversation list.
 When the picker shows the selected agent, omit the duplicate avatar in Main chat,
 matching sessions and that agent’s message headers on the same gateway. Keep unread
@@ -2565,7 +2565,7 @@ of an agent or folder, and leaves saved positions intact. Give reorderable pinne
 the agent switcher independent order choices. Use the gateway header for group loading
 progress and compact inline indicators for pending sidebar lists.
 Use one search field and one creation menu for New Agent, New Group Chat, and New Folder.
-Offer a gateway submenu for multiple destinations. Keep Generate Herm Faces under More.
+Offer a gateway submenu for multiple destinations. Under More, put Agent appearance above Generate Herm Faces. Reuse the live three-preset picker and keep it available offline.
 Start each gateway expanded.
 Collapsing a gateway keeps its counts visible and preserves its agents’ session disclosures. Show the visible working count when
 positive, a working ring, a live detail when available, and Waiting for blocked

@@ -66,7 +66,12 @@ struct SessionNavQueue: View, Equatable {
     @AppStorage("herm.chatSort.pins") private var pinSort = ChatListSort.manual
     @AppStorage("herm.chatSort.switcher") private var switcherSort = ChatListSort.manual
 
-    private enum ChatLayout: String, CaseIterable {
+    enum ChatLayout: String, CaseIterable {
+        static func resolved(_ saved: String?) -> Self {
+            if saved == "Groups" { return .agents }
+            return saved.flatMap(Self.init(rawValue:)) ?? .overview
+        }
+
         case overview = "Overview"
         case all = "All"
         case agents = "Agents only"
@@ -96,9 +101,9 @@ struct SessionNavQueue: View, Equatable {
             }
         }
     }
-    @AppStorage("herm.chatLayout") private var savedChatLayout = ChatLayout.all.rawValue
+    @AppStorage("herm.chatLayout") private var savedChatLayout: String?
     private var chatLayout: ChatLayout {
-        get { savedChatLayout == "Groups" ? .agents : ChatLayout(rawValue: savedChatLayout) ?? .all }
+        get { ChatLayout.resolved(savedChatLayout) }
         nonmutating set { savedChatLayout = newValue.rawValue }
     }
     @State private var pinnedOnly = false
@@ -451,7 +456,7 @@ struct SessionNavQueue: View, Equatable {
         let liveRequest = sidebarLiveRequest
         let peerArchives = remoteArchiveRequests
         let pickerAgent = visiblePickerAgent
-        listPanel(style: style)
+        listPanel(style: style, liveRequest: liveRequest)
             .environment(\.sidebarPickerProfileID, pickerAgent?.profileID)
             .onChange(of: pickerAgent, initial: true) { _, agent in
                 if navigationState.pickerAgent != agent { navigationState.pickerAgent = agent }
@@ -482,6 +487,8 @@ struct SessionNavQueue: View, Equatable {
                     sessionSearchResults = nil
                     return
                 }
+                // Avoid launching a full history search for each intermediate keystroke.
+                do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
                 let worker = Task.detached(priority: .userInitiated) { searchRequest.resolve() }
                 let matches = await withTaskCancellationHandler {
                     await worker.value
@@ -588,7 +595,7 @@ struct SessionNavQueue: View, Equatable {
     }
 
     /// Secondary panel: identity, new conversation, and the session lists.
-    private func listPanel(style: DockThemePalette) -> some View {
+    private func listPanel(style: DockThemePalette, liveRequest: SidebarLiveRequest?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             // The session list owns its title strip beside the conversation and inspector.
             if isDockedWindow && showsWindowTitleRow {
@@ -609,7 +616,7 @@ struct SessionNavQueue: View, Equatable {
                 if showsBotRail {
                     botRail(style: style)
                 }
-                sessionList(style: style)
+                sessionList(style: style, liveRequest: liveRequest)
             }
             .dockPadding(.top, 8)
         }
@@ -811,7 +818,7 @@ struct SessionNavQueue: View, Equatable {
             }
     }
 
-    private func sessionList(style: DockThemePalette) -> some View {
+    private func sessionList(style: DockThemePalette, liveRequest: SidebarLiveRequest?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if !isDockedWindow {
                 HStack(spacing: 2) {
@@ -851,7 +858,7 @@ struct SessionNavQueue: View, Equatable {
             }
             .zIndex(1)
 
-            attentionSection(style: style)
+            attentionSection(style: style, request: liveRequest)
             globalRailBar(style: style)
                 .dockButtonSize(.standard)
         }
@@ -1030,7 +1037,7 @@ struct SessionNavQueue: View, Equatable {
             order: (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder,
             style: style, sort: switcherSort, isRail: true, axis: axis, showsHeader: axis == .horizontal,
             containingViewport: axis == .vertical ? botRailViewport : nil,
-            header: { horizontalAllAgents(style: style) },
+            header: { horizontalAllAgents(rosters: [roster], style: style) },
             row: { bot in
                 agentTile(bot, roster: roster, gateway: gateway, style: style, axis: axis)
             })
@@ -1051,7 +1058,7 @@ struct SessionNavQueue: View, Equatable {
                 bots: entries.map(\.key), order: workspaceStore.allGatewaysBotOrder,
                 style: style, sort: switcherSort, isRail: true, axis: axis, showsHeader: axis == .horizontal,
                 containingViewport: axis == .vertical ? botRailViewport : nil,
-                header: { horizontalAllAgents(style: style) },
+                header: { horizontalAllAgents(rosters: [botMode] + gateways.map(\.bots), style: style) },
                 row: { key in
                     if let entry = byKey[key.id] {
                         agentTile(entry.bot, roster: entry.roster, gateway: entry.gateway, style: style, axis: axis)
@@ -1129,9 +1136,9 @@ struct SessionNavQueue: View, Equatable {
         return SidebarPickerAgent(gatewayID: remote?.id ?? primaryGatewayID, profileID: id)
     }
 
-    private func horizontalAllAgents(style: DockThemePalette) -> some View {
+    private func horizontalAllAgents(rosters: [BotModeModel], style: DockThemePalette) -> some View {
         horizontalAgentTile("All", selected: selectedAgentID == nil, style: style, action: clearAgentFilter) {
-            DockIcon(.usersThree, size: 24).frame(width: 32, height: 32)
+            SidebarBotAvatarStack(rosters: rosters, size: 32, style: style)
         }
         .accessibilityLabel("All agents")
         .help("Show all agents")
@@ -1769,16 +1776,20 @@ struct SessionNavQueue: View, Equatable {
         let showsHistory = listing && (chatLayout == .all || chatLayout == .sessions || chatLayout == .overview)
         let showsRuns = listing && chatLayout == .automations
         let checkSnoozed = showsHistory && !overview && includesPrimaryGateway && !reminders.markers.isEmpty
-        let needsRows = includesPrimaryGateway && (showsHistory || showsRuns || chatLayout == .agents)
+        let needsConversations =
+            chatLayout == .agents || (showsHistory && !overview)
+            || (overview && !expandedSections.isDisjoint(with: [.recents, .agents]))
+        let needsAutomations = showsRuns || checkSnoozed || (overview && expandedSections.contains(.automations))
+        let needsRows = includesPrimaryGateway && (needsConversations || needsAutomations)
         let scope = needsRows ? sessionSearchScope : nil
         let recents = showsAllProfiles ? sidebarSnapshot.allBotRecents : sidebarSnapshot.scopedRecents
         let conversations =
             scope.flatMap { scope in
-                showsRuns ? nil : scopedRecents.rows(.conversations, in: recents, scope: scope)
+                !needsConversations ? nil : scopedRecents.rows(.conversations, in: recents, scope: scope)
             } ?? []
         let automations =
             scope.flatMap { scope in
-                showsRuns || checkSnoozed || (overview && expandedSections.contains(.automations))
+                needsAutomations
                     ? scopedRecents.rows(.automation, in: recents, scope: scope) : nil
             } ?? []
         let sections = navigationState.sectionOrder.filter {
@@ -1879,13 +1890,13 @@ struct SessionNavQueue: View, Equatable {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
-            if hostVisible && !isSidebarCollapsed && (showsHistory || showsRuns || chatLayout == .agents) {
+            if hostVisible && !isSidebarCollapsed && (needsConversations || needsAutomations) {
                 ForEach(readySidebarGateways) { gateway in
                     if !gateway.isRefreshing {
                         let scope = HistoryScope(
                             workspace: ObjectIdentifier(gateway), revision: gateway.sidebarHistoryRevision,
                             profile: profileScope(for: gateway).profileID,
-                            type: showsRuns ? .automation : .conversations)
+                            type: needsConversations ? .conversations : .automation)
                         Color.clear.task(id: scope) {
                             await gateway.prepareSidebarHistory(profileID: scope.profile, type: scope.type)
                         }
@@ -2122,16 +2133,22 @@ struct SessionNavQueue: View, Equatable {
     )
         -> [HermesSession]
     {
+        if section == .needsYou {
+            guard gateway.reachability == .connected, attention.values.contains(where: \.requiresInput) else {
+                return []
+            }
+            return gateway.activitySessions.filter {
+                !$0.isHidden && attention[sidebarOwner(of: $0)]?.requiresInput == true && $0.appearsInSessionList
+            }
+        }
         let scope = profileScope(for: gateway)
-        let query = section == .needsYou ? "" : sessionSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = sessionSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows =
             section == .archived
             ? remoteArchive[gateway.id]?.sessions ?? []
-            : section == .needsYou
-                ? gateway.activitySessions.filter { !$0.isHidden && $0.appearsInSessionList }
-                : gateway.sidebarSessions
+            : gateway.sidebarSessions
         return rows.filter { session in
-            guard section == .needsYou || scope.includes(session.profileID),
+            guard scope.includes(session.profileID),
                 query.isEmpty || session.displayTitle.localizedCaseInsensitiveContains(query)
                     || session.preview.localizedCaseInsensitiveContains(query)
             else { return false }
@@ -2140,8 +2157,6 @@ struct SessionNavQueue: View, Equatable {
             case .running:
                 return gateway.reachability == .connected && session.isWorking
                     && attention[sidebarOwner(of: session)]?.requiresInput != true
-            case .needsYou:
-                return gateway.reachability == .connected && attention[sidebarOwner(of: session)]?.requiresInput == true
             case .archived: return true
             default: return false
             }
@@ -2182,21 +2197,14 @@ struct SessionNavQueue: View, Equatable {
         return selectedBot?.id ?? sidebarSnapshot.inputs.profileScopeID ?? "default"
     }
 
-    @ViewBuilder private func attentionSection(style: DockThemePalette) -> some View {
+    @ViewBuilder private func attentionSection(style: DockThemePalette, request: SidebarLiveRequest?) -> some View {
         let snapshot = sidebarSnapshot
-        let request = sidebarLiveRequest
         let active = liveSidebarStatus(.needsYou, gatewayID: primaryGatewayID, request: request)
         let inventory = SessionSidebarFilterInventory(
             inputs: snapshot.inputs, unreadSessions: [],
-            confirmedAttention: active?.attention ?? [:], confirmedRunning: nil, activeProfileID: model.sessionProfileID
+            confirmedAttention: active?.attention ?? [:], confirmedRunning: [], activeProfileID: model.sessionProfileID
         )
-        let scope = SessionSidebarSearch.Scope(
-            mainChatIDs: [], showsAllProfiles: true, selectedBotID: nil,
-            visibleBots: visibleBots, profileScopeID: snapshot.inputs.profileScopeID,
-            botChats: SessionSidebarBotChats(botMode.bots))
-        let local = inventory.results(
-            snapshot.unreadInventory.sessions,
-            section: .needsYou, query: "", scope: scope, projectNames: [:])
+        let local = inventory.attentionRows(snapshot.unreadInventory.sessions)
         let peers = connectedAttentionGateways.map { gateway in
             let live = liveSidebarStatus(.needsYou, gatewayID: gateway.id, request: request)
             let prompts = (live?.attention ?? [:]).merging(gateway.sidebarPrompts) { _, new in new }

@@ -46,11 +46,13 @@ struct SessionSidebarFilterInventory {
             ProfileScopedID(profileID: activeProfileID ?? scope ?? "default", resourceID: $0)
         }
         var identities: [String: Set<ProfileScopedID>] = [:]
-        for row in inputs.activeSessions {
-            guard let owner = row.profileID else { continue }
-            let key = ProfileScopedID(profileID: owner, resourceID: row.storedSessionID ?? row.id)
-            identities[row.id, default: []].insert(key)
-            identities[key.resourceID, default: []].insert(key)
+        if !inputs.attention.isEmpty {
+            for row in inputs.activeSessions {
+                guard let owner = row.profileID else { continue }
+                let key = ProfileScopedID(profileID: owner, resourceID: row.storedSessionID ?? row.id)
+                identities[row.id, default: []].insert(key)
+                identities[key.resourceID, default: []].insert(key)
+            }
         }
         var waiting = confirmedAttention ?? [:]
         func record(_ status: SidebarSessionStatus, for key: ProfileScopedID) {
@@ -64,11 +66,13 @@ struct SessionSidebarFilterInventory {
             if item.kind == .approval, confirmedAttention == nil { record(.needsApproval, for: key) }
             if item.kind == .clarification { record(.needsClarification, for: key) }
         }
-        for row in inputs.activeSessions where confirmedRunning == nil {
-            let id = row.storedSessionID ?? row.id
-            guard let owner = row.profileID else { continue }
-            let key = ProfileScopedID(profileID: owner, resourceID: id)
-            if Self.isRunning(row) { running.insert(key) }
+        if confirmedRunning == nil {
+            for row in inputs.activeSessions {
+                let id = row.storedSessionID ?? row.id
+                guard let owner = row.profileID else { continue }
+                let key = ProfileScopedID(profileID: owner, resourceID: id)
+                if Self.isRunning(row) { running.insert(key) }
+            }
         }
         if let active {
             // The foreground conversation can finish before the next active-list read.
@@ -95,6 +99,19 @@ struct SessionSidebarFilterInventory {
         }
     }
 
+    /// The persistent Needs you strip spans profiles and includes agent main chats.
+    /// Defer even reading the inventory when there is no input to surface.
+    func attentionRows(_ sessions: @autoclosure () -> [HermesSession]) -> [HermesSession] {
+        guard
+            waiting.values.contains(where: \.requiresInput)
+                || inputs.pendingPrompts.values.contains(where: \.requiresInput)
+        else { return [] }
+        return results(
+            sessions(), section: .needsYou, query: "",
+            scope: .init(mainChatIDs: [], showsAllProfiles: true, selectedBotID: nil, visibleBots: []),
+            projectNames: [:])
+    }
+
     func results(
         _ sessions: [HermesSession], section: SessionRailSection, query: String, scope: SessionSidebarSearch.Scope,
         projectNames: [String: String]
@@ -103,8 +120,14 @@ struct SessionSidebarFilterInventory {
         let scopedProfile = inputs.profileScopeID ?? "default"
         let profile = scope.selectedBotID ?? scopedProfile
         let projectProfile = inputs.projectProfileID ?? scopedProfile
+        // Reject unrelated history by raw ID before normalizing profile IDs.
+        // The scoped status check below still distinguishes identical IDs across agents.
+        let candidates =
+            section == .needsYou
+            ? Set(inputs.pendingPrompts.keys.map(\.resourceID)).union(waiting.keys.map(\.resourceID)) : nil
         var seen = Set<ProfileScopedID>()
         return sessions.filter { session in
+            if let candidates, !candidates.contains(session.id) { return false }
             let owner = session.profileID ?? scopedProfile
             let key = ProfileScopedID(profileID: owner, resourceID: session.id)
             guard session.appearsInSessionList, scope.showsAllProfiles || owner == profile,

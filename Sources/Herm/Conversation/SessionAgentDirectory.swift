@@ -28,16 +28,62 @@ struct SessionAgentDetail: Equatable {
     let date: Date?
 
     init(bot: BotSummary, status: BotActivityStatus, work: [BotLiveWork], latest: HermesSession?) {
+        date = Self.date(bot: bot, latest: latest)
+        preview = Self.preview(bot: bot, status: status, work: work)
+    }
+
+    static func date(bot: BotSummary, latest: HermesSession?) -> Date? {
+        [bot.lastActive, bot.chat?.lastActive, latest?.lastUpdatedAt].compactMap { $0 }.max()
+    }
+
+    static func preview(bot: BotSummary, status: BotActivityStatus, work: [BotLiveWork]) -> String? {
         let live = work.first { $0.profileID == bot.id && $0.status == status }
-        date = [bot.lastActive, bot.chat?.lastActive, latest?.lastUpdatedAt].compactMap { $0 }.max()
         let candidates: [String?]
         switch status {
         case .blocked: candidates = [live?.detail, live?.title]
         case .working: candidates = [live?.detail, live?.title, "Working"]
         case .idle, .finished: candidates = [bot.chat?.preview, bot.preview, bot.title]
         }
-        preview = candidates.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return candidates.lazy.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }
+    }
+}
+
+/// Index one gateway update once. Only the preview reads the observed work,
+/// so a tool step avoids reordering folders or laying out unrelated histories.
+@MainActor @Observable
+final class SessionAgentWork {
+    @Observable fileprivate final class Entry {
+        var rows: [BotLiveWork]
+        init(_ rows: [BotLiveWork]) { self.rows = rows }
+    }
+
+    private var entries: [String: Entry] = [:]
+
+    func update(_ work: [BotLiveWork]) {
+        let grouped = Dictionary(grouping: work, by: \.profileID)
+        for id in entries.keys where grouped[id] == nil { entries.removeValue(forKey: id) }
+        for (id, rows) in grouped {
+            if let entry = entries[id] {
+                if entry.rows != rows { entry.rows = rows }
+            } else {
+                entries[id] = Entry(rows)
+            }
+        }
+    }
+
+    subscript(_ id: String) -> [BotLiveWork] { entries[id]?.rows ?? [] }
+}
+
+private struct SessionAgentLivePreview: View {
+    let work: SessionAgentWork
+    let bot: BotSummary
+    let status: BotActivityStatus
+
+    var body: some View {
+        if let preview = SessionAgentDetail.preview(bot: bot, status: status, work: work[bot.id]) {
+            Text(preview).dockFont(.body)
+        }
     }
 }
 
@@ -80,12 +126,8 @@ struct SessionAgentDirectory<SessionRow: View>: View {
     let open: (BotSummary) -> Void
     let create: (BotSummary) -> Void
     @ViewBuilder let row: (HermesSession) -> SessionRow
-    @State private var work: [String: [BotLiveWork]] = [:]
+    @State private var work = SessionAgentWork()
     @State private var grouping = SidebarAgentSessions()
-
-    private func updateWork() {
-        work = Dictionary(grouping: runtime.liveBotWork, by: \.profileID)
-    }
 
     var body: some View {
         let _ = revision
@@ -121,8 +163,8 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                 DockLoadingIndicator().controlSize(.mini).accessibilityLabel("Loading group chats")
             }
         }
-        .onAppear { updateWork() }
-        .onReceive(runtime.liveBotWorkUpdates) { updateWork() }
+        .onAppear { work.update(runtime.liveBotWork) }
+        .onReceive(runtime.liveBotWorkUpdates) { work.update(runtime.liveBotWork) }
         .modifier(GatewayRoomRefresh(source: source, store: store, status: $roomStatus))
         .onReceive(store.sidebarInventoryChanges) { _ in revision &+= 1 }
         .onChange(of: roster.bots, initial: true) { _, value in folders.sync(value, model: roster) }
@@ -231,7 +273,6 @@ struct SessionAgentDirectory<SessionRow: View>: View {
         _ bot: BotSummary, board: BotActivityBoard, latest: HermesSession?, expanded: Bool, hasHistory: Bool
     ) -> some View {
         let status = board.status(of: bot.id)
-        let detail = SessionAgentDetail(bot: bot, status: status, work: work[bot.id] ?? [], latest: latest)
         let selected = selectedID == bot.id
         return HStack(spacing: 2) {
             let canMove = sort == .manual && query.isEmpty
@@ -245,8 +286,11 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(bot.name).dockFont(.body, weight: .semibold)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if let preview = detail.preview,
-                            !expanded || preview != latest?.displayTitle || status == .working || status == .blocked
+                        if status == .working || status == .blocked {
+                            SessionAgentLivePreview(work: work, bot: bot, status: status)
+                                .foregroundStyle(style.secondaryText)
+                        } else if let preview = SessionAgentDetail.preview(bot: bot, status: status, work: []),
+                            !expanded || preview != latest?.displayTitle
                         {
                             Text(preview).dockFont(.body).foregroundStyle(style.secondaryText)
                         }
@@ -263,7 +307,7 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                 Group {
                     if status == .blocked {
                         Text("Waiting").foregroundStyle(style.warning)
-                    } else if let date = detail.date {
+                    } else if let date = SessionAgentDetail.date(bot: bot, latest: latest) {
                         Text(SidebarSessionTime.short(date)).monospacedDigit().foregroundStyle(style.metadataText)
                     }
                 }

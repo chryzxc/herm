@@ -1,9 +1,55 @@
 import Foundation
+import Observation
 import Testing
 
 @testable import Herm
 
 struct SessionSidebarFiltersTests {
+    @MainActor
+    @Test func chatsDefaultToAllAndRestoreExistingViewKeys() {
+        typealias Layout = SessionNavQueue.ChatLayout
+        #expect(Layout.resolved(nil).title == "All")
+        #expect(Layout.resolved("unknown").title == "All")
+        #expect(Layout.resolved("All").title == "Inbox")
+        #expect(Layout.resolved("Groups") == .agents)
+        for view in Layout.allCases { #expect(Layout.resolved(view.rawValue) == view) }
+    }
+
+    @MainActor
+    @Test func liveDetailUpdatesLeaveOtherAgentPreviewsAlone() {
+        let work = SessionAgentWork()
+        let first = BotLiveWork(profileID: "first", status: .working, detail: "Checking")
+        let second = BotLiveWork(profileID: "second", status: .blocked, detail: "Waiting")
+        let third = BotLiveWork(profileID: "third", status: .working)
+        work.update([first, second, third])
+        withObservationTracking {
+            _ = work["second"]
+        } onChange: {
+            Issue.record("Updating another agent invalidated this preview")
+        }
+        var next = first
+        next.detail = "Reading"
+        work.update([next, second, third])
+        #expect(work["first"] == [next])
+        #expect(work["second"] == [second])
+    }
+
+    @Test func idleAttentionStripSkipsHistoryAndFindsMatchingPromptsInLongHistories() {
+        var reads = 0
+        func history() -> [HermesSession] {
+            reads += 1
+            return (0..<10_000).map { session("row-\($0)", profile: "work", time: Double($0)) }
+        }
+        var state = inputs(profile: "work")
+        let idle = SessionSidebarFilterInventory(inputs: state, confirmedAttention: [:])
+        #expect(idle.attentionRows(history()).isEmpty)
+        #expect(reads == 0)
+        state.pendingPrompts[ProfileScopedID(profileID: "work", resourceID: "row-9999")] = .needsInput
+        let busy = SessionSidebarFilterInventory(inputs: state, confirmedAttention: [:])
+        #expect(busy.attentionRows(history()).map(\.id) == ["row-9999"])
+        #expect(reads == 1)
+    }
+
     @Test func pickerIdentityOnlyAppliesToVisibleMatchingGateway() {
         let agent = SidebarPickerAgent(gatewayID: "local", profileID: "editor")
         #expect(agent.profile(on: "local", sidebarVisible: true) == "editor")
@@ -119,6 +165,7 @@ struct SessionSidebarFiltersTests {
         let inventory = SessionSidebarFilterInventory(
             inputs: inputs, confirmedAttention: [approval.scopedID: .needsApproval, blocked.scopedID: .blocked],
             confirmedRunning: [question.scopedID, running.scopedID])
+        #expect(inventory.attentionRows(rows) == [question, approval, blocked])
         #expect(inventory.status(for: question) == .needsClarification)
         #expect(inventory.status(for: approval) == .needsApproval)
         #expect(inventory.status(for: blocked) == .blocked)

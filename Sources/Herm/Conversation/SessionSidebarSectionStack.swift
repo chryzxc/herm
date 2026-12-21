@@ -5,6 +5,11 @@ import SwiftUI
 /// one long section never pushes the others off screen.
 struct SessionSidebarSectionStack: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // The window supplies both dimensions during live resize. Only placement
+        // needs the ideal section heights in that case.
+        if let width = proposal.width, let height = proposal.height, width.isFinite, height.isFinite {
+            return CGSize(width: width, height: height)
+        }
         let ideals = subviews.map { $0.sizeThatFits(.init(width: proposal.width, height: nil)) }
         return CGSize(
             width: proposal.width ?? ideals.map(\.width).max() ?? 0,

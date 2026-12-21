@@ -169,12 +169,20 @@ struct GatewaySessionSearch: Equatable, Sendable {
         var names: [ProfileScopedID: String] = [:]
         var rows = sessions
         if !projects.isEmpty {
-            let index = Dictionary(indexed.map { ($0.scopedID, $0) }, uniquingKeysWith: { first, _ in first })
-            let hidden = Set(indexed.lazy.filter { $0.isHidden || !$0.appearsInSessionList }.map(\.scopedID))
+            var index: [ProfileScopedID: HermesSession] = [:]
+            var hidden = Set<ProfileScopedID>()
+            index.reserveCapacity(indexed.count)
+            for session in indexed {
+                if Task.isCancelled { return [] }
+                let key = session.scopedID
+                if index[key] == nil { index[key] = session }
+                if session.isHidden || !session.appearsInSessionList { hidden.insert(key) }
+            }
             for project in projects {
                 if Task.isCancelled { return [] }
                 let title = SessionNavSidebarSnapshot.projectDisplayName(project.name)
                 for id in project.summary.sessionIDs {
+                    if Task.isCancelled { return [] }
                     let key = ProfileScopedID(profileID: project.profileID, resourceID: id)
                     if names[key] == nil { names[key] = title }
                     if let row = index[key], !hidden.contains(key) { rows.append(row) }
@@ -196,14 +204,21 @@ struct GatewaySessionSearch: Equatable, Sendable {
             }
         }
         var seen = Set<ProfileScopedID>()
-        return rows.filter { session in
-            guard !Task.isCancelled, !session.isHidden, session.appearsInSessionList,
-                profileID == nil || profileID == (session.profileID ?? "default"),
-                botChats.includes(session), seen.insert(session.scopedID).inserted
-            else { return false }
-            return matchesGateway || session.displayTitle.localizedCaseInsensitiveContains(query)
-                || names[session.scopedID]?.localizedCaseInsensitiveContains(query) == true
+        var matches: [HermesSession] = []
+        for session in rows {
+            if Task.isCancelled { return [] }
+            guard !session.isHidden, profileID == nil || profileID == (session.profileID ?? "default"),
+                session.appearsInSessionList, botChats.includes(session)
+            else { continue }
+            let key = session.scopedID
+            guard seen.insert(key).inserted else { continue }
+            if matchesGateway || session.displayTitle.localizedCaseInsensitiveContains(query)
+                || names[key]?.localizedCaseInsensitiveContains(query) == true
                 || session.displayPreview?.localizedCaseInsensitiveContains(query) == true
+            {
+                matches.append(session)
+            }
         }
+        return matches
     }
 }

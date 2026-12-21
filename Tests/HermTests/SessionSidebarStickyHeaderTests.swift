@@ -21,6 +21,8 @@ struct SessionSidebarStickyHeaderTests {
         let suite = "StickySidebar.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        // Inbox pins its header controls. All has a separate collapsible Pinned section.
+        defaults.set(SessionNavQueue.ChatLayout.all.rawValue, forKey: "herm.chatLayout")
         // Exercise every optional header, including the sections hidden by default.
         defaults.set(0, forKey: "herm.sessions.hiddenSidebarOptions")
         let client = StickySidebarRPC()

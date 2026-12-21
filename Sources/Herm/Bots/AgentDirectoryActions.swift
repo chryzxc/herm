@@ -79,6 +79,11 @@ struct AgentFacesMenu: View {
     @State private var faceGenerationResult: String?
     var body: some View {
         DockMenu {
+            DockMenu("Agent appearance", icon: .palette) {
+                BotAppearanceSettings()
+                    .frame(width: 288)
+                    .dockMenuKeepOpen()
+            }
             DockMenu("Generate Herm Faces", icon: .smiley) {
                 ForEach(sources) { source in
                     if let client = source.profileClient {
