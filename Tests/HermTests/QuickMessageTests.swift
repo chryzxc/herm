@@ -57,7 +57,10 @@ struct QuickMessageTests {
         #expect(error == nil)
         let request = rpc.requests.first { $0.0 == "prompt.submit" }
         #expect(request?.1["session_id"] as? String == "current-chat")
-        #expect(request?.1["text"] as? String == "Quick request")
+        let submitted = try #require(request?.1["text"] as? String)
+        let file = DesignFile(profile: "default", session: "current-chat")
+        #expect(submitted == DesignCommand.prompt("Quick request", file: file))
+        #expect(GenerativeUIIntegration.displayUserText(submitted) == "Quick request")
         #expect(model.draft == "Unfinished workspace message")
         #expect(model.pendingPDFURLs == [pdf])
         #expect(!rpc.requests.contains { $0.0 == "session.create" || $0.0 == "pdf.attach" })

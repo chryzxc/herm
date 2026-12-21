@@ -227,7 +227,10 @@ struct ManualCompactionTests {
         try await waitUntil("follow-up") { !client.promptParams.isEmpty }
         #expect(client.promptParams["session_id"] as? String == "bot_tip")
         #expect(client.promptParams["profile"] as? String == "second")
-        #expect(client.promptParams["text"] as? String == "Follow up")
+        let submitted = try #require(client.promptParams["text"] as? String)
+        let file = DesignFile(profile: bot.id, session: BotService.canonicalBotChatTitle)
+        #expect(submitted == DesignCommand.prompt("Follow up", file: file))
+        #expect(GenerativeUIIntegration.displayUserText(submitted) == "Follow up")
     }
 
     private func waitUntil(_ stage: String = "compaction", _ condition: () -> Bool) async throws {
