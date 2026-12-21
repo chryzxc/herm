@@ -7,6 +7,68 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct SessionSidebarScrollInteractionTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HERM_SCROLL_PROFILE"] == "1"))
+    func profilePopulatedSidebar() async throws {
+        _ = NSApplication.shared
+        let sessions = ScrollPerformanceFixture.standard.sessions
+        let agents = (0..<12).map { index in
+            BotSummary(
+                id: "agent-\(index)", name: "Agent \(index)", title: nil, description: nil, model: nil,
+                isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false,
+                hasAvatar: false, isDefault: false)
+        }
+        let style = DockThemePalette(theme: DockThemeRuntime.current)
+        let view = SessionSidebarSectionScroll(holdsOneSection: true) {
+            Section {
+                ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
+                    SessionNavSidebarSessionRow(
+                        session: session, selectedSessionID: nil, sessionStatus: index % 5 == 0 ? .working : .none,
+                        style: style, repositoryName: "Project", isPinned: false, isActive: false,
+                        isDeleting: false, isUpdatingVisibility: false, isRenaming: false,
+                        onSelect: { _ in }, onTogglePin: { _ in }, onRename: { _, _ in false },
+                        ownerBot: agents[index % agents.count], gatewayName: "Gateway"
+                    )
+                    .equatable()
+                }
+                .sessionSidebarRowsUnderStickyHeader()
+            } header: {
+                Text("Recents").frame(height: 44).sessionSidebarStickyBackground()
+            }
+        }.frame(width: 340, height: 620)
+        let host = NSHostingView(rootView: view)
+        let window = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 620),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(150))
+        let scroll = try #require(scrollView(in: host))
+        let document = try #require(scroll.documentView)
+        let clip = scroll.contentView
+        let maximum = document.bounds.height - clip.bounds.height
+        try #require(maximum > 6000)
+        for pass in 1...2 {
+            let cpu = mainThreadCPUMilliseconds()
+            var samples = [Double]()
+            NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+            for step in 0..<160 {
+                let start = ProcessInfo.processInfo.systemUptime
+                let y = CGFloat(step < 80 ? step : 160 - step) * 72
+                clip.scroll(to: NSPoint(x: 0, y: document.isFlipped ? y : maximum - y))
+                scroll.reflectScrolledClipView(clip)
+                host.layoutSubtreeIfNeeded()
+                host.displayIfNeeded()
+                samples.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                try await Task.sleep(for: .milliseconds(8))
+            }
+            NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+            let elapsed = mainThreadCPUMilliseconds() - cpu
+            let p95 = samples.sorted()[Int(Double(samples.count - 1) * 0.95)]
+            print("sidebar_scroll rows=\(sessions.count) pass=\(pass) main_cpu_ms=\(elapsed) p95_ms=\(p95)")
+        }
+    }
+
     @Test func selectingAnotherSessionOnlyInvalidatesRowsWhoseHighlightChanges() throws {
         let session = try #require(ScrollPerformanceFixture.standard.sessions.first)
         let row = { (selection: String?, inPane: Bool) in

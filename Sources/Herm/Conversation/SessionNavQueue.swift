@@ -92,7 +92,7 @@ struct SessionNavQueue: View, Equatable {
 
         var icon: Ph {
             switch self {
-            case .overview: .squaresFour
+            case .overview: .chatsCircle
             case .all: .tray
             case .agents: .usersThree
             case .sessions: .chatCircleText
@@ -1165,7 +1165,9 @@ struct SessionNavQueue: View, Equatable {
                 gatewayID: gateway?.id, name: gateway?.settings.name ?? model.gatewaySettings.name,
                 isLocal: gateway.map { $0.settings.mode == .local } ?? isPrimaryGatewayLocal,
                 bots: roster, runtime: gateway?.model ?? model)
-            let active = chatSections?.activeGateway?.gatewayID == gateway?.id && chatSections?.activeBotID == id
+            let active =
+                chatSections?.activeGateway?.gatewayID == gateway?.id && chatSections?.activeBotID == id
+                && chatSections?.openRoomID.isEmpty == true && chatSections?.isCreatingBot == false
             Button {
                 openAgentChat(bot, gateway: gateway)
             } label: {
@@ -1174,11 +1176,26 @@ struct SessionNavQueue: View, Equatable {
                     source: source, isScoped: true
                 )
                 .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                .dockCard(padding: 10, isActive: active)
+                .dockPadding(.horizontal, DockSidebarListMetrics.sessionInset)
+                .dockPadding(.vertical, DockSidebarListMetrics.rowVertical)
+                .overlay(alignment: .leading) {
+                    if active {
+                        style.accent
+                            .frame(width: 3, height: 32)
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.dockHover)
             .dockPadding(.vertical, 6)
+            .overlay(alignment: .bottom) {
+                style.divider.frame(height: DockLayout.hairline)
+                    .dockPadding(.horizontal, DockSidebarListMetrics.sessionInset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             .accessibilityAddTraits(active ? .isSelected : [])
             .help("Open main chat with \(bot.name)")
             .id((gateway?.id ?? primaryGatewayID) + ":" + id)
@@ -1724,7 +1741,6 @@ struct SessionNavQueue: View, Equatable {
                 if open {
                     if let list {
                         conversationListRows(list, type: type, statuses: statuses, style: style)
-                            .dockPauseHitTestingWhileScrolling()
                     } else if section == .pinned {
                         pinnedContent(pinnedSessionPresentation, statuses: statuses, style: style)
                     } else if section == .agents {
@@ -1829,9 +1845,11 @@ struct SessionNavQueue: View, Equatable {
                     if selectedGatewayIsReady || chatLayout == .agents {
                         if showsAgentLayoutOptions && !showsBotRail && inlineAgentLayout == .horizontal {
                             horizontalAgents(style: style)
+                                .dockPauseHitTestingWhileScrolling()
                         }
                         if chatLayout == .agents && !pinnedOnly {
                             agentDirectory(conversations, statuses: statuses, style: style)
+                                .dockPauseHitTestingWhileScrolling()
                         } else if isSearchingSessions {
                             chatSections?.scoped(to: chatProfile, search: sessionSearchQuery, style: style)
                             searchResultRows(pinned: pinnedSessionPresentation, statuses: statuses, style: style)
@@ -1843,6 +1861,7 @@ struct SessionNavQueue: View, Equatable {
                             }
                         } else if pinnedOnly {
                             pinnedContent(pinnedSessionPresentation, statuses: statuses, style: style)
+                                .dockPauseHitTestingWhileScrolling()
                         } else if let runs {
                             conversationListRows(runs, type: .automation, statuses: statuses, style: style)
                                 .dockPauseHitTestingWhileScrolling()
@@ -1883,6 +1902,7 @@ struct SessionNavQueue: View, Equatable {
                             } else {
                                 selectedMainChat(style: style)
                                 groupedChats(conversations, statuses: statuses, style: style)
+                                    .dockPauseHitTestingWhileScrolling()
                             }
                         }
                     }

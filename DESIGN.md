@@ -2528,6 +2528,7 @@ Below search, group the sliders icon, current view name, and down caret into one
 The menu defaults to All, restores the saved view, and offers All, Inbox, Agents & Groups, Sessions only,
 Projects only, and Runs. Selecting a view clears search and exits
 Pinned. Use an icon-only pin with a tooltip and accessible name in Inbox, Sessions only, and Projects only.
+Use overlapping chat bubbles for All in the menu. Reserve the four-square grid for Chat tiles.
 In All, stack independently scrolling sections with sticky, draggable Pinned, Recents, Agents & Groups, Projects, and Automations headers. Omit gateway headings in All and show directory rows regardless of gateway collapse state in Agents & Groups. Start with Recents and Automations expanded. Keep actions in each expanded header.
 Anchor the insertion line to the top or bottom half of the hovered header. Keep drop targets stationary during hover, including the last header. Animate the reorder on drop.
 Runs opens automation history directly, with refresh and mark-all-read in the view toolbar.
@@ -2546,7 +2547,9 @@ the selected agent and keep the full roster in place. Click again to clear
 the filter while retaining the explicit gateway scope. Preserve selection
 across layouts. Start the horizontal list with a non-draggable All tile
 that clears the agent filter. Stack up to three visible agent avatars from the displayed gateways in the same space as one avatar. Use the group icon only when no avatars are available. In all three layouts, show the selected agent’s
-Main chat as a larger card with a two-line preview above the conversation list.
+Main chat as a flat row with a two-line preview above the conversation list.
+Align its text and bottom hairline with session titles. Show a short leading accent
+line only while Main chat is open. Keep the divider visible across selection changes.
 When the picker shows the selected agent, omit the duplicate avatar in Main chat,
 matching sessions and that agent’s message headers on the same gateway. Keep unread
 and activity marks visible. Align agent and group timestamps at the trailing edge.

@@ -518,6 +518,25 @@ private struct DockContextMenuModifier<Menu: View>: ViewModifier {
     }
 }
 
+/// Rows with their own hover state can defer both the native click target and
+/// the popover until needed. Keep the anchor mounted while the menu has focus.
+struct DockRowContextMenu<Menu: View>: View {
+    let hovering: Bool
+    @ViewBuilder let menu: () -> Menu
+    @State private var isOpen = false
+
+    var body: some View {
+        if hovering || isOpen {
+            SecondaryClickCatcher { isOpen = true }
+                .dockPopover(isPresented: $isOpen, arrowEdge: .bottom) {
+                    DockMenuPanel(content: menu())
+                        .environment(\.dockMenuDepth, 1)
+                        .environment(\.dockMenuDismiss, { isOpen = false })
+                }
+        }
+    }
+}
+
 /// Transparent overlay that only claims secondary clicks; every other event
 /// falls through to the view underneath.
 private struct SecondaryClickCatcher: NSViewRepresentable {

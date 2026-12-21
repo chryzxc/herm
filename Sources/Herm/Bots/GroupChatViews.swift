@@ -131,7 +131,7 @@ struct GroupChatSidebarRow: View {
         .accessibilityElement(children: .combine)
         .dockTapAction(perform: onOpen)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .dockContextMenu { actions }
+        .overlay { DockRowContextMenu(hovering: isHovered) { actions } }
         .sheet(isPresented: $isEditing) {
             EditGroupChatSheet(store: store, botMode: botMode, room: room)
         }
@@ -178,7 +178,7 @@ struct GroupChatSidebarRow: View {
         // Activity freezes when the room closes, so it only narrows a room that is still working.
         let replying = store.replyingMemberIDs(in: room.id)
         let tile = RoundedRectangle(cornerRadius: 16 * 0.28, style: .continuous)
-        return LazyVGrid(columns: Array(repeating: GridItem(.fixed(16), spacing: 2), count: 2), spacing: 2) {
+        return GroupAvatarLayout {
             ForEach(shown, id: \.memberID) { member in
                 Group {
                     if !member.isRemote, let bot = botMode.botsByID[member.profile] {
@@ -205,6 +205,21 @@ struct GroupChatSidebarRow: View {
             }
         }
         .frame(width: 42, height: 42)
+    }
+}
+
+/// A fixed two-by-two tile never needs a second lazy viewport inside the list.
+private struct GroupAvatarLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: 34, height: subviews.count > 2 ? 34 : 16)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (index, view) in subviews.enumerated() {
+            view.place(
+                at: CGPoint(x: bounds.minX + CGFloat(index % 2) * 18, y: bounds.minY + CGFloat(index / 2) * 18),
+                anchor: .topLeading, proposal: ProposedViewSize(width: 16, height: 16))
+        }
     }
 }
 

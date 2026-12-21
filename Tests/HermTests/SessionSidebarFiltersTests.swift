@@ -181,7 +181,10 @@ struct SessionSidebarFiltersTests {
     @MainActor
     @Test(arguments: ["sudo", "secret", "vault.unlock_prompt", "vault.save_login", "vault.code"])
     func privatePromptsOverrideRunningUntilMatchingExpiry(method: String) throws {
-        let model = DockModel(initialSessionID: "runtime", loadArchives: false)
+        let suite = "SessionSidebarFilters.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DockModel(defaults: defaults, initialSessionID: "runtime", loadArchives: false)
         defer { model.shutdown() }
         model.sessionStorageID = "stored"
         model.status = .working

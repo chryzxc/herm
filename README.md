@@ -598,7 +598,7 @@ Waiting history continues preparing if you resize the conversation at the edge.
 Click anywhere in the view menu below **Search chats**, from the sliders icon to the arrow, to choose **All**, **Inbox**, **Agents & Groups**, **Sessions only**,
 **Projects only**, or **Runs**. Chats defaults to **All** and remembers your last choice. Choosing a view clears search
 and exits **Pinned**. The pin icon filters to **Pinned** in **Inbox**, **Sessions only**, and **Projects only**. Click it again to clear the filter.
-**All** combines Pinned, Recents, Agents & Groups, Projects, and Automations. Each section scrolls independently so its header stays visible. Click a header to expand or collapse it. Drag it onto the upper or lower half of another header to place it before or after that section. Agents and groups appear directly under their section without gateway headings. Drag a project name onto another project in the same gateway. The highlighted line shows where it will land.
+**All** (overlapping chat bubbles) combines Pinned, Recents, Agents & Groups, Projects, and Automations. Each section scrolls independently so its header stays visible. Click a header to expand or collapse it. Drag it onto the upper or lower half of another header to place it before or after that section. Agents and groups appear directly under their section without gateway headings. Drag a project name onto another project in the same gateway. The highlighted line shows where it will land.
 
 An amber warning triangle and count mark **Needs you** above the menu when a session needs input. Expand it to see the reason and agent for each request. **New chat** sits beside search.
 
@@ -886,7 +886,7 @@ The menu stays open while you change multiple sections.
 **Unread**, **Needs you** (approval), **Running**, and **Archived** open directly
 in the list and follow the selected bot scope. Open **Archived** to load it and search its
 conversations. Recents is always enabled. In **Inbox**, **Sessions only**, and **Projects only**, open the **…** menu beside **Pinned** to change how you switch agents.
-Herm remembers the layout on this Mac. In all three layouts, selecting an agent puts **Main chat** above the conversation list. The larger Main chat card shows up to two preview lines. When the picker shows a selected agent, its avatar is hidden in Main chat, session rows and that agent’s message headers. In **Inbox**, the agent’s sessions appear directly below it. Right-click **Main chat** to refresh conversations or mark them all as read.
+Herm remembers the layout on this Mac. In all three layouts, selecting an agent puts **Main chat** above the conversation list. A divider separates Main chat and its two-line preview from the sessions below. A short line on the left marks Main chat when it’s open. When the picker shows a selected agent, its avatar is hidden in Main chat, session rows and that agent’s message headers. In **Inbox**, the agent’s sessions appear directly below it. Right-click **Main chat** to refresh conversations or mark them all as read.
 
 - **Horizontal list** is the default. Click an avatar to filter chats. The **All** tile shows up to three overlapping agent avatars. Click **All** or the highlighted agent again to clear the filter. Right-click for **Open main chat**. Drag left or right to reorder agents.
   With multiple gateways, each avatar shows a local or remote icon. Hover for the gateway name.

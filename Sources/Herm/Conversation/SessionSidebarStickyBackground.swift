@@ -7,23 +7,22 @@ struct SessionSidebarStickyBackground: ViewModifier {
     @Environment(\.sessionSidebarHeaderLeadsScroll) private var leadsScroll
 
     func body(content: Content) -> some View {
-        content
-            .background {
-                // Glass has no backdrop: rows fade out underneath instead (see below).
-                if isAtTop || leadsScroll, !DockThemeRuntime.current.usesNativeMaterial {
-                    background
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+        if DockThemeRuntime.current.usesNativeMaterial {
+            content
+        } else if leadsScroll {
+            content.background { background }
+        } else {
+            content
+                .background { if isAtTop { background } }
+                .onGeometryChange(for: Bool.self) { proxy in
+                    proxy.frame(in: .named(Self.coordinateSpace)).minY <= 0.5
+                } action: {
+                    isAtTop = $0
                 }
-            }
-            .onGeometryChange(for: Bool.self) { proxy in
-                proxy.frame(in: .named(Self.coordinateSpace)).minY <= 0.5
-            } action: {
-                isAtTop = $0
-            }
+        }
     }
 
-    private var background: some View { Color.dockCanvas }
+    private var background: some View { Color.dockCanvas.allowsHitTesting(false).accessibilityHidden(true) }
 }
 
 extension EnvironmentValues {
@@ -41,14 +40,15 @@ extension View {
     /// shows rows through or reads as a separate slab), so section rows fade
     /// out as they slide under the pinned header. Pause hit testing on the
     /// rows only so headers still accept clicks while the list scrolls.
-    func sessionSidebarRowsUnderStickyHeader() -> some View {
-        let fades = DockThemeRuntime.current.usesNativeMaterial
-        // ponytail: fixed header height (12 top spacing + 30 header + 2 bottom); measure if headers change size.
-        return dockPauseHitTestingWhileScrolling()
-            .visualEffect { content, proxy in
-                guard fades else { return content.opacity(1) }
-                let minY = proxy.frame(in: .named(SessionSidebarStickyBackground.coordinateSpace)).minY
-                return content.opacity(min(max((minY - 28) / 16, 0), 1))
-            }
+    @ViewBuilder func sessionSidebarRowsUnderStickyHeader() -> some View {
+        if DockThemeRuntime.current.usesNativeMaterial {
+            dockPauseHitTestingWhileScrolling()
+                .visualEffect { content, proxy in
+                    let minY = proxy.frame(in: .named(SessionSidebarStickyBackground.coordinateSpace)).minY
+                    return content.opacity(min(max((minY - 28) / 16, 0), 1))
+                }
+        } else {
+            dockPauseHitTestingWhileScrolling()
+        }
     }
 }
