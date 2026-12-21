@@ -166,10 +166,13 @@ struct DockThemeContrastTests {
         return out
     }
 
-    @Test func glassWindowTintPreservesBackdropVisibilityInLightMode() {
+    @Test func glassWindowKeepsSomeDesktopColorInBothAppearances() {
         let palette = DockThemePalette(theme: .glass)
-        #expect(resolve(palette.windowBackground, dark: false, opaque: false).alphaComponent <= 0.70)
-        #expect(abs(resolve(palette.windowBackground, dark: true, opaque: false).alphaComponent - 0.12) < 0.001)
+        for dark in [false, true] {
+            let tint = resolve(palette.windowBackground, dark: dark, opaque: false)
+            #expect(tint.alphaComponent <= 0.90)
+            #expect(resolve(palette.background, dark: dark, opaque: false).alphaComponent == 0)
+        }
     }
 
     @Test func cleanKeepsCardEdgesSelectionAndSupportingInkDistinct() {
@@ -197,13 +200,14 @@ struct DockThemeContrastTests {
         #expect(DockWindowBackground.frostOpacity(for: .dark) == 1)
     }
 
-    @Test func lightGlassKeepsContrastOverBrightAndDarkBackdrops() {
+    @Test(arguments: [false, true])
+    func glassKeepsContrastOverBrightAndDarkBackdrops(dark: Bool) {
         let saved = DockThemeRuntime.current
         DockThemeRuntime.current = .glass
         defer { DockThemeRuntime.current = saved }
         let palette = DockThemePalette(theme: .glass)
         func composite(_ foreground: Color, over background: NSColor) -> NSColor {
-            let ink = resolve(foreground, dark: false, opaque: false)
+            let ink = resolve(foreground, dark: dark, opaque: false)
             let alpha = ink.alphaComponent
             return NSColor(
                 srgbRed: ink.redComponent * alpha + background.redComponent * (1 - alpha),
@@ -212,8 +216,9 @@ struct DockThemeContrastTests {
         }
         for backdrop in [NSColor.black, .white, NSColor(hex: "#214FC0"), NSColor(hex: "#ECA954")] {
             let canvas = composite(palette.windowBackground, over: backdrop.usingColorSpace(.sRGB)!)
-            let control = composite(Color.dockLightGlassLift, over: canvas)
-            for surface in [canvas, control] {
+            let card = composite(palette.surface, over: canvas)
+            let bubble = composite(palette.surface4, over: canvas)
+            for surface in [canvas, card, bubble] {
                 for ink in [palette.primaryText, palette.secondaryText, palette.metadataText] {
                     #expect(ratio(composite(ink, over: surface), surface) >= 4.5)
                 }

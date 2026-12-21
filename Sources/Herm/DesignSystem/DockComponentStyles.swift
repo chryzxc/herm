@@ -2286,12 +2286,11 @@ extension View {
                     return interactive ? g.interactive() : g
                 }(), in: shape)
         } else {
-            // A single material body with an appearance-aware edge keeps dense surfaces quiet.
+            // Tint above the blur so the system material cannot mute the authored surface.
             self
                 .background(shape.fill(tint ?? .clear))
-                .background(shape.fill(Color.dockLightGlassLift))
-                .background(shape.fill(.thinMaterial))
                 .background(shape.fill(Color.dockSurface))
+                .background(shape.fill(.thinMaterial))
                 .overlay(shape.stroke(Color.dockLightGlassEdge, lineWidth: 1))
                 .overlay(
                     shape.stroke(

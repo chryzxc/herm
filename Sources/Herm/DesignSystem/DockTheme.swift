@@ -671,11 +671,11 @@ struct DockThemePalette {
         case .glass:
             return isDark
                 ? (
-                    "#1C1D20", "#303236", "#26282C", "#3B3D42", "#D7D8DA", "#C3C5CA", "#A9ACB3", "#BDBFC1", "#3A3A3C",
-                    "#48484A", "#30D158", "#FF9F0A", "#FF453A"
+                    "#101216", "#282B30", "#202329", "#303339", "#D9DBDF", "#C6CAD2", "#B5BAC4", "#BDBFC1", "#424448",
+                    "#656970", "#30D158", "#FF9F0A", "#FF453A"
                 )
                 : (
-                    "#F4F5F7", "#FFFFFF", "#E9EBEF", "#DEE1E6", "#090B0E", "#30343B", "#30343B", "#535557", "#DADCE0",
+                    "#F4F5F7", "#FFFFFF", "#E9EBEF", "#DEE1E6", "#12151A", "#343943", "#444A54", "#535557", "#D5D8DB",
                     "#6D747E", "#248A3D", "#C93400", "#D70015"
                 )
         case .clean:
@@ -818,15 +818,15 @@ struct DockThemeTokens: Sendable {
         info = accents[DockAccentColor.blue.rawValue]
         merged = accents[DockAccentColor.violet.rawValue]
         review = accents[DockAccentColor.teal.rawValue]
-        // The darker light-mode ink keeps the more transparent glass readable.
-        windowBackground = color({ $0.bg }, nativeAlpha: 0.12, nativeLightAlpha: 0.70)
+        // Bound desktop bleed even when the native material samples a bright window in Dark.
+        windowBackground = color({ $0.bg }, nativeAlpha: 0.88, nativeLightAlpha: 0.82)
         opaqueBackground = color { $0.bg }
         // Clear so nested page canvases never stack into darker panes; the
         // window tint above is the only layer over the glass.
         background = color({ $0.bg }, nativeAlpha: 0)
-        surface = color({ $0.surface }, nativeAlpha: 0.40, nativeLightAlpha: 0.72)
-        surface2 = color({ $0.surface2 }, nativeAlpha: 0.32, nativeLightAlpha: 0.62)
-        surface4 = color({ $0.surface4 }, nativeAlpha: 0.60, nativeLightAlpha: 0.80)
+        surface = color({ $0.surface }, nativeAlpha: 0.72)
+        surface2 = color({ $0.surface2 }, nativeAlpha: 0.62)
+        surface4 = color({ $0.surface4 }, nativeAlpha: 0.80)
         primaryText = color { $0.primary }
         secondaryText = color { $0.secondary }
         metadataText = color { $0.metadata }
@@ -852,17 +852,17 @@ extension Color {
     static let dockLightGlassEdge = Color(
         nsColor: NSColor(name: nil) {
             $0.bestMatch(from: [.darkAqua, .aqua]) == .aqua
-                ? NSColor.black.withAlphaComponent(0.10) : NSColor.white.withAlphaComponent(0.22)
+                ? NSColor.black.withAlphaComponent(0.10) : NSColor.white.withAlphaComponent(0.13)
         })
     static let dockGlassHighlight = Color(
         nsColor: NSColor(name: nil) {
-            NSColor.white.withAlphaComponent($0.bestMatch(from: [.darkAqua, .aqua]) == .aqua ? 0.70 : 0.24)
+            NSColor.white.withAlphaComponent($0.bestMatch(from: [.darkAqua, .aqua]) == .aqua ? 0.52 : 0.16)
         })
     /// Selected glass rows: a soft graphite rim in Light, the bright rim in Dark.
     static let dockGlassSelectionEdge = Color(
         nsColor: NSColor(name: nil) {
             $0.bestMatch(from: [.darkAqua, .aqua]) == .aqua
-                ? NSColor.black.withAlphaComponent(0.18) : NSColor(hex: "#D7D8DA").withAlphaComponent(0.75)
+                ? NSColor.black.withAlphaComponent(0.18) : NSColor.white.withAlphaComponent(0.36)
         })
 }
 

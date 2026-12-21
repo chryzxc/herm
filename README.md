@@ -432,13 +432,11 @@ PR and Issues toolbars share consistent insets. Settings controls stack below th
 and Bot filters adapt to narrow panes using shared actions. Long composer queues and background
 task lists scroll within bounded trays so the message input remains reachable.
 
-The default **Glass** appearance follows macOS Light/Dark with frosted panels
-and cool crystal surfaces, with a single native glass background to keep broad
-reflections off the chat reading surface. Glass uses fine appearance-aware edges and shadowless controls in both modes;
-light mode adds a stronger neutral window backing, darker supporting text, white
-frosted controls, and clearer selected tabs so content stays readable over desktop colors.
-Popovers and sheets share the skin's opaque canvas, while light Glass cards,
-fields, menus, and floating panels use white surfaces without the native warm gray cast.
+The default **Glass** skin follows macOS appearance. Dark uses a deep graphite
+background with brighter text, while Light pairs a cool, pale canvas with white
+frosted controls. A single native glass layer lets desktop color show through
+softly without washing out chats. Cards and fields use fine edges and a neutral
+tint over the blur. Popovers and sheets share the skin’s opaque canvas.
 Filled graphite actions stay distinct from frosted secondary controls. **Clean**
 uses porcelain surfaces with clearer outlines around the workspace, cards, and
 controls. Light has a white reading canvas, a cool gray frame, and more distinct

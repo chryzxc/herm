@@ -338,8 +338,8 @@ Segmented controls, avatar overlays, and meter geometry retain their own compone
 The card contract rejects new hand-built label capsules.
 
 Themes also set `DockThemeStyle.material`, `selection`, `chrome`, and
-`animates`. Glass matches macOS Liquid Glass: an 80% neutral window tint in Light
-and 12% in Dark over AppKit
+`animates`. Glass matches macOS Liquid Glass: an 82% neutral window tint in Light
+and 88% in Dark over AppKit
 `NSGlassEffectView` (macOS 26) (page canvases and the sidebar stay clear), frosted
 cards, chips and inputs, shadowless controls and native `glassEffect` floating panels (`dockFloatingSurface`), fine material edges, and
 `DockPaneBackground` under sheets and overlays.
@@ -348,7 +348,9 @@ opaque themed canvas to their content and native presentation background. This
 includes the popover arrow. Layered panes use that same opaque canvas. Light
 Glass cards, fields and floating surfaces have translucent white bodies (60–80%)
 with a bright specular rim and a faint graphite edge, so the desktop reads
-through softly as in macOS; the main window retains its glass backing.
+through softly. Dark uses a deep graphite canvas, pale text and a softer white rim.
+Inline cards and fields place their 72% surface tint above the material blur in
+both appearances. Keep the main window’s glass backing visible through the canvas.
 The window uses one native glass layer, clipped to its panel silhouette; do not
 stack a full-window SwiftUI glass effect over it, which adds broad reflections
 across the reading surface.
