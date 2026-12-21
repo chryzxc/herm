@@ -2076,16 +2076,19 @@ extension DockModel {
                     targetsInspectorOwner(), envelopeSessionID == currentSessionID,
                     payloadSessionID == nil || payloadSessionID == currentSessionID,
                     params["herm_trace_replayed"] as? Bool != true, payload["is_error"] as? Bool != true,
-                    let owner = DesignOwner(self), DesignCommand.committed(result, key: owner.file.key)
+                    let owner = DesignOwner(self), let receipt = DesignCommand.receipt(result, key: owner.file.key)
                 {
                     let key = owner.file.key
-                    designDrafts.livePublication = (key, ProcessInfo.processInfo.systemUptime)
                     if !activeToolCalls.contains(where: {
-                        $0.name == "terminal" && $0.isComplete && DesignCommand.committed($0.result ?? "", key: key)
+                        $0.name == "terminal" && $0.isComplete
+                            && DesignCommand.receipt($0.result ?? "", key: key) != nil
                     }) {
                         revealInspector(.design, agentRequest: true)
                     }
-                    NotificationCenter.default.post(name: .hermDesignChanged, object: self)
+                    if receipt == .saved {
+                        designDrafts.livePublication = (key, ProcessInfo.processInfo.systemUptime)
+                        NotificationCenter.default.post(name: .hermDesignChanged, object: self)
+                    }
                 }
                 if activeToolCalls[index].name == "herm_inspector",
                     !activeToolCalls[index].isComplete,

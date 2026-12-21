@@ -235,40 +235,36 @@ struct DesignWorkspaceTests {
         #expect(try file.read().revision == 2)
     }
 
-    @Test func visualDraftRequestsPreferEditableCanvas() {
+    @Test func canvasIsAvailableWithoutMatchingWords() throws {
         let file = DesignFile(profile: "default", session: "fixture", root: .temporaryDirectory)
-        for text in [
-            "Let's draft a new UI first", "I want a complete new redesign", "Redesign the jobs page",
-            "Create a wireframe",
-        ] {
-            #expect(DesignCommand.requestsCanvas(text))
-            let prompt = DesignCommand.prompt(
-                text, file: file, selection: false, canvas: DesignCommand.requestsCanvas(text))
-            #expect(prompt.contains("editable visual draft"))
+        for text in ["Try a quieter version", "Another one", "Hello"] {
+            let prompt = DesignCommand.prompt(text, file: file)
+            #expect(prompt.contains("--design") && prompt.contains(file.key))
+            #expect(prompt.hasSuffix(" open\n</herm-design>"))
             #expect(GenerativeUIIntegration.displayUserText(prompt) == text)
         }
-        for text in [
-            "Show the page", "How does this UI design work?", "Implement a SwiftUI page", "Design a database",
-            "Redesign the HTML page", "Explain the design pattern",
-        ] {
-            #expect(!DesignCommand.requestsCanvas(text))
+        let output = DesignCommand.openReceipt(key: file.key)
+        for code in [0, 1] {
+            let data = try JSONSerialization.data(withJSONObject: ["output": output + "\n", "exit_code": code])
+            let result = String(decoding: data, as: UTF8.self)
+            #expect(DesignCommand.receipt(result, key: file.key) == (code == 0 ? .opened : nil))
         }
+        #expect(DesignCommand.receipt(output, key: "other") == nil)
     }
 
     @Test func commandIsScopedAndHiddenInTranscript() throws {
         let file = DesignFile(profile: "default", session: "fixture", root: .temporaryDirectory)
-        let prompt = DesignCommand.prompt("Design a poster", file: file, selection: false)
+        let prompt = DesignCommand.prompt("Design a poster", file: file)
         #expect(prompt.contains("--design") && prompt.contains(file.key))
         #expect(GenerativeUIIntegration.displayUserText(prompt) == "Design a poster")
-        #expect(DesignCommand.prompt("Hello", file: file, selection: false) == "Hello")
         let output = "herm-design-saved \(file.key) 7"
         let receipt = try JSONSerialization.data(withJSONObject: ["output": output, "exit_code": 0])
-        #expect(DesignCommand.committed(String(decoding: receipt, as: UTF8.self), key: file.key))
-        #expect(!DesignCommand.committed(output, key: "different"))
+        #expect(DesignCommand.receipt(String(decoding: receipt, as: UTF8.self), key: file.key) == .saved)
+        #expect(DesignCommand.receipt(output, key: "different") == nil)
     }
 
-    @Test(arguments: ["design-chat", "saved-chat"])
-    func onlyFirstLiveCommitOpensTheOwningInspector(stored: String) throws {
+    @Test(arguments: ["design-chat", "saved-chat"], [true, false])
+    func onlyFirstLiveCanvasActionOpensTheOwningInspector(stored: String, openFirst: Bool) throws {
         let suite = "design-reveal-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -289,20 +285,24 @@ struct DesignWorkspaceTests {
         defer { observer.cancel() }
         func send(_ id: String, session: String = "design-chat", replay: Bool = false, valid: Bool = true) {
             let result = valid ? "herm-design-saved \(key) 1" : "other"
+            let output = openFirst && id != "second" && valid ? DesignCommand.openReceipt(key: key) : result
             model.handleEvent(
                 "tool.start", params: ["session_id": session, "payload": ["id": id, "name": "terminal"]])
             model.handleEvent(
                 "tool.complete",
                 params: [
                     "session_id": session, "herm_trace_replayed": replay,
-                    "payload": ["id": id, "result": result],
+                    "payload": ["id": id, "result": output],
                 ])
         }
         send("other", session: "different")
         send("invalid", valid: false)
         #expect(reveals == 0)
         send("first")
+        #expect(reveals == 1)
+        #expect((model.designDrafts.livePublication == nil) == openFirst)
         send("second")
+        #expect(model.designDrafts.livePublication != nil)
         #expect(reveals == 1)
         model.handleEvent("message.start", params: ["session_id": "design-chat", "payload": [String: String]()])
         send("old", replay: true)

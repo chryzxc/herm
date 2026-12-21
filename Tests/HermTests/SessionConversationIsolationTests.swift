@@ -220,7 +220,9 @@ struct SessionConversationIsolationTests {
         try await waitUntil { rpc.requests.contains { $0.method == "prompt.submit" } }
         let submission = try #require(rpc.requests.first { $0.method == "prompt.submit" })
         #expect(submission.params["session_id"] as? String == "runtime-a-2")
-        #expect(submission.params["text"] as? String == "Follow up in A")
+        let submitted = try #require(submission.params["text"] as? String)
+        #expect(GenerativeUIIntegration.displayUserText(submitted) == "Follow up in A")
+        #expect(submitted.contains("--design"))
         #expect(model.queuedPrompts.map(\.text) == ["Follow up in B"])
     }
 
@@ -1282,7 +1284,14 @@ struct SessionConversationIsolationTests {
         let send = try #require(rpc.requests.first { $0.method == "prompt.submit" })
         #expect(send.params["session_id"] as? String == "fresh-runtime")
         #expect(send.params["profile"] as? String == "kite")
-        #expect(send.params["text"] as? String == "Hello, Kite")
+        let submitted = try #require(send.params["text"] as? String)
+        #expect(GenerativeUIIntegration.displayUserText(submitted) == "Hello, Kite")
+        if remote {
+            #expect(submitted == "Hello, Kite")
+        } else {
+            let file = DesignFile(profile: kite.id, session: "fresh-chat")
+            #expect(submitted == DesignCommand.prompt("Hello, Kite", file: file))
+        }
     }
 
     @Test(arguments: [false, true])
