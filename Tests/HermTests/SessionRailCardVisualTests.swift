@@ -93,9 +93,11 @@ struct SessionRailCardVisualTests {
         let workspaceLabels = elements(host).compactMap { $0.accessibilityLabel?() }
         #expect(workspaceLabels.contains("Copy workspace path"))
         #expect(workspaceLabels.contains("Copy branch name"))
-        // AppKit can expose combined static text as the accessibility value.
-        let taskLabels = elements(host).filter { $0.accessibilityRole?() == .staticText }.map { element in
-            element.accessibilityLabel?() ?? String(describing: element.accessibilityValue?() ?? "")
+        // SwiftUI exposes combined task rows as groups or static text depending on macOS.
+        let taskLabels = elements(host).compactMap { element -> String? in
+            if let label = element.accessibilityLabel?(), !label.isEmpty { return label }
+            guard element.accessibilityRole?() == .staticText else { return nil }
+            return String(describing: element.accessibilityValue?() ?? "")
         }
         let activeIndex = try #require(taskLabels.firstIndex(of: "Task 1, in progress"))
         let pendingIndex = try #require(taskLabels.firstIndex(of: "Task 2, pending"))
