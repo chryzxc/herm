@@ -689,7 +689,7 @@ final class GroupChatStore: ObservableObject {
         let fullReadAt: ContinuousClock.Instant
     }
     private var memberHistory: [String: [String: MemberHistoryRead]] = [:]
-    private var client: HermesRPCClientProtocol?
+    private var client: HermesGroupRoomClient?
     private(set) var bindingGeneration = 0
     private var roomRefreshGeneration = 0
     private var roomCapabilityProbe: Task<Bool, Never>?
@@ -749,7 +749,7 @@ final class GroupChatStore: ObservableObject {
         bindingGeneration += 1
         roomCapabilityProbe?.cancel()
         roomCapabilityProbe = nil
-        self.client = client
+        self.client = HermesGroupRoomClient(client)
         seenSeq = [:]
         isAvailable = false
         pendingRooms = []
@@ -862,25 +862,31 @@ final class GroupChatStore: ObservableObject {
             }
             return false
         }
-        var listed: [GroupRoom] = []
-        var ids = Set<String>()
-        var offset = 0
-        while true {
-            var params: [String: Any] = [:]
-            if offset > 0 { params["offset"] = offset }
-            guard let result = try? await client.request(HermesFeatureIDs.ID.groupsList.rawValue, params: params),
-                generation == bindingGeneration, refresh == roomRefreshGeneration,
-                let rows = result["rooms"] as? [[String: Any]]
-            else { return invalidInventory() }
-            for row in rows {
-                guard let id = row["room_id"] as? String, !id.isEmpty else { return invalidInventory() }
-                if row["disbanded_at"] as? Double != nil { continue }
-                guard let room = GroupRoom(row) else { return invalidInventory() }
-                if ids.insert(room.id).inserted { listed.append(room) }
+        func current() -> Bool {
+            generation == bindingGeneration && refresh == roomRefreshGeneration && !Task.isCancelled
+        }
+        guard var listed = try? await client.inventory(profile: nil, current: current), current() else {
+            return invalidInventory()
+        }
+        var ids = Set(listed.map(\.id))
+        // An empty launch profile is not evidence that the gateway has no rooms.
+        // Keep checking the default owner after creating a room on the launch profile.
+        if listed.isEmpty || !client.defaultRoomIDs.isEmpty {
+            let caps = try? await HermesControlRPC(client: client).groupCapabilities(profileID: "default")
+            guard current() else { return false }
+            let supportsList =
+                caps?["driver"] as? Bool == true
+                || (caps?["methods"] as? [String])?.contains(HermesFeatureIDs.ID.groupsList.rawValue) == true
+            if supportsList {
+                guard let root = try? await client.inventory(profile: "default", current: current), current() else {
+                    return invalidInventory()
+                }
+                let extra = root.filter { ids.insert($0.id).inserted }
+                client.defaultRoomIDs = Set(extra.map(\.id))
+                listed.append(contentsOf: extra)
+            } else if !client.defaultRoomIDs.isEmpty {
+                return invalidInventory()
             }
-            guard let next = result["next_offset"], !(next is NSNull) else { break }
-            guard let value = next as? Int, value > offset else { return invalidInventory() }
-            offset = value
         }
         // A room first seen here starts read; only later activity marks it unread.
         let newRooms = listed.filter { seenSeq[$0.id] == nil && $0.latestSeq >= 0 }
