@@ -25,6 +25,16 @@ extension SessionInspector {
         /// Session surfaces the host renders (Talk, PRs, Issues).
         var isWorkspace: Bool { self == .talk || self == .pullRequests || self == .issues }
 
+        @MainActor
+        func revealTarget(for notification: Notification, primary: DockModel, gatewayChat: DockModel?) -> DockModel? {
+            // The gateway composer and its inspector can belong to a different chat than the main dock.
+            let owner = self == .agentScreen ? gatewayChat ?? primary : primary
+            guard notification.userInfo?["conversation"] as? ObjectIdentifier == ObjectIdentifier(owner) else {
+                return nil
+            }
+            return owner
+        }
+
         static let allClosed = allCases.map(\.rawValue).joined(separator: "|")
 
         static func restoredClosedTabs(_ saved: InspectorPresentation?, gateway: Bool) -> String {

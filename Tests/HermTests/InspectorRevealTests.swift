@@ -7,6 +7,30 @@ import WebKit
 
 struct InspectorRevealTests {
     @MainActor
+    @Test func screenFollowsTheActiveGatewayChat() {
+        var backend = GatewayConnectionSettings()
+        backend.mode = .ssh
+        let primary = DockModel(initialSessionID: "chat", loadArchives: false)
+        let remote = DockModel(initialSessionID: "chat", loadArchives: false, secondaryGatewaySettings: backend)
+        var active: DockModel? = remote
+        var targets: [ObjectIdentifier] = []
+        let observer = NotificationCenter.default.publisher(for: .hermRevealInspector).sink { note in
+            guard let section = note.object as? SessionInspector.Section,
+                let target = section.revealTarget(for: note, primary: primary, gatewayChat: active)
+            else { return }
+            targets.append(ObjectIdentifier(target))
+        }
+        defer { observer.cancel() }
+        remote.revealInspector(.agentScreen)
+        primary.revealInspector(.agentScreen)
+        #expect(targets == [ObjectIdentifier(remote)])
+        active = nil
+        remote.revealInspector(.agentScreen)
+        primary.revealInspector(.agentScreen)
+        #expect(targets == [ObjectIdentifier(remote), ObjectIdentifier(primary)])
+    }
+
+    @MainActor
     @Test func localHTMLStaysInTheInspectorWithEitherWebPreference() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
