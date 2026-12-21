@@ -208,11 +208,22 @@ enum RichFeatureRegistry {
         For specialized blocks, call herm_reference with surface "herm.generative-ui" if available. If no reference is available, use the basic native formats or a Markdown table.
         """
 
-    /// Keep the reference available without requesting surfaces on written turns.
+    private static let writtenGuidance = """
+        Use ordinary Markdown for simple written answers. Honor explicit formats, raw code and file requests. For structured answers, proactively choose the most useful presentation without waiting for a visual request. Use Markdown pipe tables for sortable data, GitHub alerts for asides, and Mermaid fences for diagrams.
+        When interaction or visualization adds value, return one fenced `herm-ui` JSON object with a readable fallback. Use comparisons for tradeoffs, charts for trends, checklists for plans, findings for reviews, sources for research and offline HTML for calculators. Never invent facts, records or results. Avoid repeating the visual in prose.
+        """
+
     static let rules = """
-        Use ordinary Markdown for written chat. Do not emit a generated surface unless this turn explicitly requests a Herm artifact or the spoken-turn instructions ask for a visual. Preserve any explicitly requested output format.
         For spoken turns, follow that turn's instructions for the spoken summary and visual preview.
+        \(writtenGuidance)
         \(referenceGuidance)
+        """
+
+    /// A small self-contained example for gateways without herm_reference.
+    static let writtenFallback = """
+        \(writtenGuidance)
+        Replace the example values with actual data. If unsure of a format, use Markdown.
+        \(local.filter { $0.id == "chart" || $0.id == "checklist" }.map(exampleSurface).joined(separator: "\n"))
         """
 
     /// Envelope, composition rules and the local block catalog. Session records come from `sessionReference`.

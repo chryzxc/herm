@@ -28,6 +28,7 @@ struct HermesSimulatorPreferenceTests {
             let on = HermesSimulatorPreference.applying(
                 to: params, method: method.rawValue, defaults: defaults, servedByPlugin: false)
             let text = try #require(on["text"] as? String)
+            #expect(!text.contains(RichFeatureRegistry.writtenFallback))
             #expect(text.hasPrefix("Launch Android\n\n"))
             #expect(text.contains("ON."))
             #expect(text.contains("use the herm_simulator tool"))
@@ -60,6 +61,36 @@ struct HermesSimulatorPreferenceTests {
             HermesSimulatorPreference.applying(
                 to: [:], method: HermesFeatureIDs.ID.promptSubmit.rawValue, defaults: defaults
             ).isEmpty)
+    }
+
+    @Test func writtenFallbackIsHiddenAndOnlyAddedToOrdinarySubmissions() throws {
+        let name = "WrittenFallback-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let request = "Show the sales trend"
+        func submitted(_ text: String, voice: Bool = false, plugin: Bool = false) throws -> String {
+            let result = HermesSimulatorPreference.applying(
+                to: ["text": text, "voice_turn": voice], method: HermesFeatureIDs.ID.promptSubmit.rawValue,
+                defaults: defaults, servedByPlugin: plugin)
+            return try #require(result["text"] as? String)
+        }
+        let fallback = RichFeatureRegistry.writtenFallback
+        let prompt = try submitted(request)
+        #expect(prompt.contains(fallback))
+        #expect(!prompt.contains("Available blocks:"))
+        #expect(GenerativeUIIntegration.displayUserText(prompt) == request)
+        let examples = fallback.split(separator: "\n").filter { $0.hasPrefix("{") }
+        #expect(examples.count == 2)
+        for example in examples {
+            let surface = try JSONDecoder().decode(RichSurface.self, from: Data(example.utf8))
+            #expect(surface.validate())
+        }
+        #expect(try submitted(request, plugin: true) == request)
+        #expect(try !submitted(request, voice: true).contains(fallback))
+        let explicit = GenerativeUIIntegration.preparePrompt(request, enabled: true)
+        #expect(try !submitted(explicit).contains(fallback))
+        defaults.set(false, forKey: GenerativeUIIntegration.preferenceKey)
+        #expect(try !submitted(request).contains(fallback))
     }
 
     @Test func hermPluginReplacesPerMessageNotes() {

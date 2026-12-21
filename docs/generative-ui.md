@@ -1,8 +1,8 @@
 # Generative UI in Herm
 
 Generative UI ships in normal builds. Settings → Chat → Replies → Generative UI is on
-by default and applies immediately. Written chats use ordinary Markdown and show
-readable fallbacks for generated surfaces. Voice mode and Talk keep their visual
+by default and applies immediately. Written chats show validated surfaces inline
+and use readable fallbacks when disabled. Voice mode and Talk keep their visual
 previews. Existing artifacts remain accessible from Artifacts. HTML always needs
 an explicit Open action.
 
@@ -11,8 +11,8 @@ No build or launch environment variable is required.
 
 ## Standard Markdown replies
 
-Written chat displays Markdown tables and alerts as Markdown. Generated artifact
-views can enhance compatible tables and alerts when Generative UI is on. Write a header, separator with at least
+Completed written replies and artifacts enhance compatible Markdown tables and
+alerts when Generative UI is on. Write a header, separator with at least
 three dashes per cell, and consistently sized data rows. Above ten rows the table
 offers a filter. Plain Markdown remains available for large messages (over 64 KiB),
 tables with linked headers, incomplete tables, and fenced examples. Two or more
@@ -75,7 +75,7 @@ Glass/monochrome appearance, and actual map integration still need acceptance.
 - Presentation scopes own unsent form values and preview lifetime. Existing
   destination-validated submission handlers remain authoritative. The feature
   adds no executor, event ingestion, tool interception, or transcript store.
-- Written chat always uses readable text projections. Legacy rendering context
+- Copy and speech use readable text projections. Legacy rendering context
   stays hidden without rewriting canonical records. Turning off Generative UI
   closes active HTML previews.
 - New workflow cards belong here, using read-only adapters over existing stores
@@ -96,11 +96,12 @@ structure helps; users do not need to mention “Herm UI” or HTML. A request s
 interest rate, and years” requests a complete HTML surface with editable inputs and
 an immediately recalculating result. Explicit requests for plain text, source code,
 or project/file changes retain their requested deliverable.
-Use ordinary Markdown whenever an interactive view adds no value. Rendering
-context is appended only when the setting is enabled, to workspace,
-quick-message, group and client-submitted voice requests through the existing
-submission paths; it does not change the model or require an additional model
-call. Runtime-owned voice turns remain compatible.
+Use ordinary Markdown whenever an interactive view adds no value. The Herm
+plugin supplies session guidance and serves the block catalog on demand. Without
+the plugin, written composer submissions include compact guidance
+and registry examples in the hidden settings note. Voice and dedicated artifact
+prompts use their own instructions. Markdown enhancements and rendering work
+locally even when the model has no access to the catalog. Runtime-owned voice turns remain compatible.
 
 ```herm-ui
 {"version":1,"id":"checks","title":"Validation","fallback":"The build and tests passed.","kind":"native","blocks":[{"type":"table","columns":["Check","Result"],"rows":[["Build","Passed"],["Tests","Passed"]]}]}
@@ -178,7 +179,7 @@ through a custom scheme; a content rule list and CSP block every other load.
 Mermaid runs with `securityLevel: 'strict'` and `htmlLabels: false`, so the SVG
 rasterizes on an untainted canvas and only a PNG data URL returns to Herm.
 Sources over 50,000 bytes or renders over 10 seconds fail with a visible reason.
-Written chats keep Mermaid fences as Markdown code blocks.
+Turning off Generative UI keeps Mermaid fences as Markdown code blocks.
 
 ## Hermes inline widgets
 

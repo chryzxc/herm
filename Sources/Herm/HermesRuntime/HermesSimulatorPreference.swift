@@ -60,8 +60,14 @@ enum HermesSimulatorPreference {
                 """
         }
         var result = params
-        let rules =
+        var rules =
             includesBrowser ? instruction + "\n\n" + AgentBrowser.agentSurface(defaults: defaults).rules : instruction
+        // The composer marks written turns explicitly. Control prompts and form answers omit this field.
+        if method == HermesFeatureIDs.ID.promptSubmit.rawValue, params["voice_turn"] as? Bool == false,
+            let guidance = GenerativeUIIntegration.writtenFallback(for: text, defaults: defaults)
+        {
+            rules += "\n\n" + guidance
+        }
         result["text"] = text + "\n\n<herm-simulator-preference>\n" + rules + "\n</herm-simulator-preference>"
         return result
     }

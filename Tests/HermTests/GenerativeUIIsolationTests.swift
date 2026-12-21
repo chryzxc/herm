@@ -42,18 +42,22 @@ struct GenerativeUIIsolationTests {
         Issue.record("The completed written reply did not mount the inline HTML widget.")
     }
 
-    @Test func writtenPreviewProjectionOnlyFramesWidgetDirectives() {
+    @Test func writtenRepliesPreserveCardsWidgetsAndDiagramsTogether() throws {
         let diagram = "```mermaid\ngraph TD; A-->B\n```"
         let directive = #"::preview{file="/home/hermes/cache/job-listings.html"}"#
         let text = "Here’s the table.\n" + surface + "\n" + directive + "\n" + diagram
-        #expect(
-            RichDocument(text).inlinePreviewDocument?.segments == [
-                .markdown("Here’s the table.\n\nExample\n\nReadable result"),
-                .preview("/home/hermes/cache/job-listings.html"),
-                .markdown(diagram),
-            ])
-        #expect(RichDocument(text, streaming: true).inlinePreviewDocument == nil)
-        #expect(RichDocument("```\n" + directive + "\n```").inlinePreviewDocument == nil)
+        let document = RichDocument(text)
+        try #require(document.segments.count == 4)
+        #expect(document.segments[0] == .markdown("Here’s the table."))
+        guard case .surface(let card, _) = document.segments[1] else {
+            Issue.record("The generated card was lost beside a widget.")
+            return
+        }
+        #expect(card.kind == .html)
+        #expect(document.segments[2] == .preview("/home/hermes/cache/job-listings.html"))
+        #expect(document.segments[3] == .diagram("graph TD; A-->B"))
+        #expect(!RichDocument(text, streaming: true).segments.contains(document.segments[2]))
+        #expect(!RichDocument("```\n" + directive + "\n```").hasSurfaces)
     }
 
     @Test func surfaceMarkerIsFoundAfterNonASCIIText() {
@@ -120,9 +124,17 @@ struct GenerativeUIIsolationTests {
         #expect(GenerativeUIIntegration.preparePrompt(request) == prepared)
     }
 
-    @Test func sessionRulesDefaultWrittenRepliesToMarkdownAndPreserveSpokenInstructions() {
+    @Test func sessionRulesGuideStructuredRepliesAndPreserveSpokenInstructions() throws {
         let rules = RichFeatureRegistry.rules
-        #expect(rules.contains("Use ordinary Markdown for written chat."))
+        #expect(rules.contains("Use ordinary Markdown for simple written answers."))
+        #expect(rules.contains("charts for trends"))
+        #expect(rules.contains("herm_reference"))
+        let name = "WrittenRules-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let allRules = HermAgentSurfaces.current(defaults: defaults).map(\.rules).joined(separator: "\n\n")
+        #expect(allRules.contains(rules))
+        #expect(allRules.count <= HermAgentSurfaces.ruleBudget)
         #expect(!rules.contains("for every answer"))
         #expect(rules.contains("For spoken turns, follow that turn's instructions"))
     }

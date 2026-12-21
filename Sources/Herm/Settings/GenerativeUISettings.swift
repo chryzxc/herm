@@ -5,7 +5,7 @@ struct GenerativeUISettings: View {
     var body: some View {
         SettingsPreferenceRow(
             title: "Generative UI",
-            detail: "Show generated visual previews in Voice mode and Talk. Written chats use Markdown."
+            detail: "Show interactive replies in chats and visual previews in Voice mode and Talk."
         ) {
             SettingsPreferenceSwitch(isOn: $enabled)
         }

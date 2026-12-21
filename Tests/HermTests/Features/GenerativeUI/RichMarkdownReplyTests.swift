@@ -112,7 +112,7 @@ struct RichMarkdownReplyTests {
         }
     }
 
-    @Test func artifactRepliesExposeSortingButWrittenChatsStayPlain() async throws {
+    @Test func artifactsAndWrittenChatsExposeSortingUntilDisabled() async throws {
         let suite = "RichMarkdownReplyTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -124,13 +124,16 @@ struct RichMarkdownReplyTests {
         func elements(_ element: AnyObject) -> [AnyObject] {
             [element] + (element.accessibilityChildren?() ?? []).flatMap { elements($0 as AnyObject) }
         }
-        func reply(asArtifact: Bool) -> some View {
+        let chart = try #require(RichFeatureRegistry.local.first { $0.id == "chart" })
+        let written = source + "\n\n```herm-ui\n" + RichFeatureRegistry.exampleSurface(chart) + "\n```"
+        func reply(asArtifact: Bool, includeChart: Bool = false) -> some View {
             Group {
                 if asArtifact {
                     GenerativeUIIntegration.renderArtifact(source)
                 } else {
                     ConversationMessageRow(
-                        message: ChatMessage(role: .hermes, text: source), isStreamingMessage: false,
+                        message: ChatMessage(role: .hermes, text: includeChart ? written : source),
+                        isStreamingMessage: false,
                         streamingText: nil, activeBotProfileID: nil, botsByID: [:], avatarImages: [:],
                         botRosterRevision: 0, onImagePreview: { _ in })
                 }
@@ -162,27 +165,33 @@ struct RichMarkdownReplyTests {
         let footer = try #require(restore.accessibilityFrame?())
         #expect(heading.midY > footer.midY && heading.midY - footer.midY < 180, "A short table should hug its rows.")
 
+        func hasCard() -> Bool {
+            elements(host).contains { $0.accessibilityLabel?() == "Expand visual reply" }
+        }
         host.rootView = reply(asArtifact: false)
         for _ in 0..<100 {
             host.layoutSubtreeIfNeeded()
             if sortButton() != nil { break }
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(sortButton() == nil)
+        try #require(sortButton() != nil)
+        #expect(!hasCard())
 
-        host.rootView = reply(asArtifact: true)
+        host.rootView = reply(asArtifact: false, includeChart: true)
         for _ in 0..<100 {
             host.layoutSubtreeIfNeeded()
-            if sortButton() != nil { break }
+            if sortButton() != nil && hasCard() { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         try #require(sortButton() != nil)
+        #expect(hasCard())
         defaults.set(false, forKey: GenerativeUIIntegration.preferenceKey)
         for _ in 0..<100 {
             host.layoutSubtreeIfNeeded()
-            if sortButton() == nil { break }
+            if sortButton() == nil && !hasCard() { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(sortButton() == nil)
+        #expect(!hasCard())
     }
 }

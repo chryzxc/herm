@@ -16,6 +16,13 @@ enum GenerativeUIIntegration {
             id: surfaceID, rules: RichFeatureRegistry.rules, reference: RichFeatureRegistry.reference)
     }
 
+    static func writtenFallback(for text: String, defaults: UserDefaults) -> String? {
+        guard defaults.object(forKey: preferenceKey) as? Bool ?? true,
+            !text.contains("[Herm rendering context v1]")
+        else { return nil }
+        return RichFeatureRegistry.writtenFallback
+    }
+
     /// Publishes the records this chat can reference before its prompt is sent.
     @MainActor static func noteGenerationContext(_ context: RichGenerationContext) {
         HermAgentSurfaces.note(
@@ -73,14 +80,12 @@ enum GenerativeUIIntegration {
 
     @MainActor
     static func renderReply(_ text: String) -> some View {
-        renderReply(text) { MarkdownMessageView(markdown: text).equatable() }
+        renderReply(text) { renderMarkdown(text) }
     }
 
     @MainActor
     static func renderArtifact(_ text: String) -> some View {
-        GenerativeReply(
-            text: text, streaming: false, override: nil, visualsOnly: false,
-            allowsVisuals: true, fallback: renderMarkdown(text))
+        renderReply(text)
     }
 
     @MainActor @ViewBuilder
@@ -90,7 +95,7 @@ enum GenerativeUIIntegration {
     ) -> some View {
         GenerativeReply(
             text: text, streaming: streaming, override: enabled, visualsOnly: visualsOnly,
-            allowsVisuals: visualsOnly, fallback: fallback())
+            fallback: fallback())
     }
 }
 
@@ -130,7 +135,6 @@ private struct GenerativeReply<Content: View>: View {
     let streaming: Bool
     let override: Bool?
     let visualsOnly: Bool
-    let allowsVisuals: Bool
     let fallback: Content
     @AppStorage(GenerativeUIIntegration.preferenceKey) private var enabled = true
     @State private var parsed: RichDocument?
@@ -142,12 +146,10 @@ private struct GenerativeReply<Content: View>: View {
         Group {
             if let request {
                 let document = parsedRequest?.canPresent(whileParsing: request) == true ? parsed : nil
-                if override ?? (allowsVisuals && enabled) {
+                if override ?? enabled {
                     RichDocumentView(
                         document: document ?? .preparing, enhancesMarkdown: !streaming, visualsOnly: visualsOnly,
                         readOnlySurfaces: streaming || (document != nil && parsedRequest?.streaming == true))
-                } else if override == nil, enabled, !streaming, let previews = document?.inlinePreviewDocument {
-                    RichDocumentView(document: previews, enhancesMarkdown: false)
                 } else {
                     MarkdownMessageView(markdown: document?.plainText ?? GenerativeUIIntegration.plainText(text))
                 }
