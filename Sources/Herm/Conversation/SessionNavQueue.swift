@@ -53,6 +53,8 @@ struct SessionNavQueue: View, Equatable {
         case horizontal, picker, rail
     }
     @AppStorage("herm.chats.inlineAgentLayout") private var inlineAgentLayout = AgentLayout.horizontal
+    /// Agents & Groups mixes every gateway into one list unless the user separates them.
+    @AppStorage("herm.chats.agentsByGateway") private var agentsByGateway = false
     @AppStorage("herm.chats.usesBotRail") private var usesBotRail = false
     @AppStorage("herm.sessions.hiddenSidebarOptions") private var hiddenSidebarOptions =
         SessionRailSection.defaultHiddenOptions
@@ -761,12 +763,15 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private func directoryActions(_ page: BotChatsPage, style: DockThemePalette) -> some View {
-        AgentDirectoryActions(page: page, style: style, createAgent: onCreateBot) { source in
-            sessionSearchQuery = ""
-            let id = source.gatewayID ?? primaryGatewayID
-            collapsedAgentGateways.remove(id)
-            folderRenames[id] = source.bots.folders.create()
-        }
+        AgentDirectoryActions(
+            page: page, style: style, createAgent: onCreateBot,
+            createFolder: { source in
+                sessionSearchQuery = ""
+                let id = source.gatewayID ?? primaryGatewayID
+                collapsedAgentGateways.remove(id)
+                folderRenames[id] = source.bots.folders.create()
+            },
+            byGateway: showsGatewayBadges ? $agentsByGateway : nil)
     }
 
     private func chatToolbar(_ style: DockThemePalette, inbox: ConversationList?, runs: ConversationList?) -> some View
@@ -940,7 +945,9 @@ struct SessionNavQueue: View, Equatable {
         SessionAgentDirectory(
             order: order, sort: directorySort, gateway: gateway, runtime: runtime, roster: roster, bots: bots,
             sessions: sessions,
-            scope: chatProfile, showsGatewayHeader: chatLayout != .overview,
+            scope: chatProfile, showsGatewayHeader: separatesAgentGateways,
+            gatewayBadge: !separatesAgentGateways && showsGatewayBadges
+                ? AgentGatewayBadge(isLocal: source.isLocal) : nil,
             prefix: gatewayID + ":",
             source: source, folders: roster.folders, query: sessionSearchQuery,
             renameRequest: Binding(get: { folderRenames[gatewayID] }, set: { folderRenames[gatewayID] = $0 }),
@@ -1087,15 +1094,12 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private func agentGatewayBadge(_ gateway: SecondaryGatewayWorkspace?) -> some View {
-        DockIcon(
-            gateway?.settings.mode == .local || (gateway == nil && isPrimaryGatewayLocal)
-                ? .desktop : .globe,
-            size: 10, color: .dockSecondaryText
-        )
-        .dockPadding(2)
-        .background(Circle().fill(Color.dockSurface))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        AgentGatewayBadge(isLocal: gateway?.settings.mode == .local || (gateway == nil && isPrimaryGatewayLocal))
+    }
+
+    /// Gateway sections only when the user chose them and the list spans gateways; Chats overview never splits.
+    private var separatesAgentGateways: Bool {
+        chatLayout != .overview && agentsByGateway && showsGatewayBadges
     }
 
     private func horizontalAgentTile<Avatar: View>(

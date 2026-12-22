@@ -2577,6 +2577,15 @@ The rail replaces both inline presentations. Show Needs you above the menu only 
 Use a filled amber warning triangle and a matching count beside Needs you. Align request avatars under the triangle and titles under the heading. Keep the reason and agent on a separate line. Leave space around the divider above the view menu.
 
 In Agents & Groups, mix folders, rooms, and agents at the top level per gateway.
+Across several gateways, default to Mixed: list every gateway's directory without gateway
+headers and mark each agent avatar with the local or remote gateway icon, naming the gateway in
+help text and unavailable notices. The **…** menu's Gateways section offers Mixed and Separate by
+gateway, each with a one-line description. Separate restores collapsible gateway headers. Hide
+the choice when the list shows one gateway.
+Agent rows open on click and drag like session rows: in Manual order the drag reorders, and
+dropping it in the conversation area opens the agent's main chat as a split column. Mount the
+row's New chat and expand buttons only on hover or selection, in reserved space, and expose
+both as accessibility actions; per-row hover trackers made long rosters drop frames.
 Indent folder members. Drop at an edge to reorder, or in the center of a folder to file a row.
 Default to Manual order. Newest first sorts siblings by activity, including the latest child
 of an agent or folder, and leaves saved positions intact. Give reorderable pinned sessions and

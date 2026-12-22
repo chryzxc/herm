@@ -5,6 +5,8 @@ struct AgentDirectoryActions: View {
     let style: DockThemePalette
     let createAgent: ((String?) -> Void)?
     let createFolder: (GatewayBotListSource) -> Void
+    /// Whether Agents & Groups splits into gateway sections; nil when only one gateway is listed.
+    var byGateway: Binding<Bool>?
     @State private var roomOwner: GatewayBotListSource?
 
     private var sources: [GatewayBotListSource] {
@@ -38,7 +40,7 @@ struct AgentDirectoryActions: View {
             .fixedSize()
             .accessibilityLabel("New agent, group chat or folder")
             .help("New agent, group chat or folder")
-            AgentFacesMenu(sources: sources, style: style)
+            AgentFacesMenu(sources: sources, style: style, byGateway: byGateway)
         }
         .dockSheet(item: $roomOwner) { source in
             NewGroupChatSheet(
@@ -72,6 +74,7 @@ struct AgentDirectoryActions: View {
 struct AgentFacesMenu: View {
     let sources: [GatewayBotListSource]
     let style: DockThemePalette
+    var byGateway: Binding<Bool>?
     @State private var faceReplacement:
         (source: GatewayBotListSource, client: HermesRPCClientProtocol, includeAccessories: Bool)?
     @State private var includesFaceAccessories = true
@@ -79,6 +82,19 @@ struct AgentFacesMenu: View {
     @State private var faceGenerationResult: String?
     var body: some View {
         DockMenu {
+            if let byGateway {
+                DockMenuSection("Gateways") {
+                    DockMenuChoices(selection: byGateway) {
+                        DockMenuOption(
+                            "Mixed", value: false,
+                            detail: "Every gateway in one list. An icon on each avatar marks its gateway.")
+                        DockMenuOption(
+                            "Separate by gateway", value: true,
+                            detail: "A collapsible section for each gateway, with its own count.")
+                    }
+                }
+                Divider()
+            }
             DockMenu("Agent appearance", icon: .palette) {
                 BotAppearanceSettings()
                     .frame(width: 288)

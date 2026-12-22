@@ -138,14 +138,26 @@ struct DockMenuCheckRow: View {
     let isSelected: Bool
     /// Sits between the check column and the title, e.g. a bot's avatar.
     var leading: AnyView?
+    /// A short explanation under the title, for choices whose name alone is not enough.
+    var detail: String?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(alignment: detail == nil ? .center : .firstTextBaseline, spacing: 8) {
                 DockIcon(.check, size: 12, color: Color.dockPrimaryText).opacity(isSelected ? 1 : 0).frame(width: 14)
                 leading
-                Text(title).lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).lineLimit(1)
+                    if let detail {
+                        Text(detail).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            // A fixed width wraps it during the popover's own sizing too;
+                            // a max width measures one line there and clips the panel's bottom.
+                            .frame(width: 240, alignment: .leading)
+                    }
+                }
+                .dockPadding(.vertical, detail == nil ? 0 : 4)
             }
         }
     }
@@ -156,17 +168,20 @@ struct DockMenuOption<Value: Hashable>: View {
     let title: String
     let value: Value
     let leading: AnyView?
+    let detail: String?
     @Environment(\.dockMenuSelection) private var selection
 
-    init(_ title: String, value: Value, leading: AnyView? = nil) {
+    init(_ title: String, value: Value, leading: AnyView? = nil, detail: String? = nil) {
         self.title = title
         self.value = value
         self.leading = leading
+        self.detail = detail
     }
 
     var body: some View {
         DockMenuCheckRow(
-            title: title, isSelected: selection?.isSelected(AnyHashable(value)) ?? false, leading: leading
+            title: title, isSelected: selection?.isSelected(AnyHashable(value)) ?? false, leading: leading,
+            detail: detail
         ) {
             selection?.select(AnyHashable(value))
         }

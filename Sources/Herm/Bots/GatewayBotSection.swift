@@ -40,7 +40,8 @@ struct GatewayBotListSource: Identifiable, Equatable {
 enum GatewayRoomStatus {
     case loading, ready, unavailable, offline
 
-    @MainActor @ViewBuilder func notice(empty: Bool, searching: Bool) -> some View {
+    /// `gateway` names the source when no section header above does.
+    @MainActor @ViewBuilder func notice(empty: Bool, searching: Bool, gateway: String? = nil) -> some View {
         let message: String? =
             switch self {
             case .offline, .unavailable: empty ? "Group chats unavailable" : "Showing saved group chats"
@@ -48,7 +49,8 @@ enum GatewayRoomStatus {
             case .ready: empty ? (searching ? "No matching groups" : "No group chats") : nil
             }
         if let message {
-            ChatSidebarNotice(text: message, loading: self == .loading).foregroundStyle(Color.dockSecondaryText)
+            ChatSidebarNotice(text: gateway.map { "\($0): \(message)" } ?? message, loading: self == .loading)
+                .foregroundStyle(Color.dockSecondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .dockPadding(.leading, DockSidebarListMetrics.gatewayContentInset)
         }

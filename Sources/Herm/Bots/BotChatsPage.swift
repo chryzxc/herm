@@ -133,23 +133,27 @@ struct BotChatsPage: View, Equatable {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = { (name: String) in needle.isEmpty || name.localizedCaseInsensitiveContains(needle) }
         let rooms = groups.rooms.filter { matches($0.name) && BotChatsOrdering.includes($0, profile: profile) }
+        let botItems = order.ordered(visibleBots).filter { matches($0.name) }.map(BotChatsItem.bot)
+        // Search lists only gateways with a match; "Loaded sessions" below carries the empty state.
+        // ponytail: peer rosters are read on each keystroke, not observed; observe them if a late load must appear.
+        let botPeers =
+            isSearching ? peerGateways.filter { $0.bots.visibleBots.contains { matches($0.name) } } : peerGateways
+        let roomPeers = peerGateways.filter { $0.bots.groupChats.rooms.contains { matches($0.name) } }
         VStack(spacing: DockSidebarListMetrics.rowSpacing) {
             if let profile {
                 if let bot = visibleBots.first(where: { $0.id == profile }), matches(bot.name) {
                     itemRow(.bot(bot), selectedRoomID: openRoom?.id)
                 }
-            } else {
+            } else if !isSearching || !botItems.isEmpty || !botPeers.isEmpty {
                 DockSectionHeader(title: "Agents", isExpanded: $showBots, style: style) {
                     addMenu
                     AgentFacesMenu(sources: [activeGateway].compactMap { $0 }, style: style)
                 }
                 if showBots || isSearching {
-                    itemList(
-                        order.ordered(visibleBots).filter { matches($0.name) }.map(BotChatsItem.bot),
-                        selectedRoomID: openRoom?.id)
+                    itemList(botItems, peers: botPeers, selectedRoomID: openRoom?.id)
                 }
             }
-            if isSearching {
+            if isSearching, !rooms.isEmpty || !roomPeers.isEmpty {
                 DockSectionHeader(title: "Group chats", isExpanded: $showRooms, style: style) {
                     if groups.isAvailable {
                         Button {
@@ -159,15 +163,13 @@ struct BotChatsPage: View, Equatable {
                         }.buttonStyle(.plain).accessibilityLabel("New group chat").help("New group chat")
                     }
                 }
-                if showRooms || isSearching {
-                    let expansion =
-                        peerGateways.isEmpty || isSearching ? nil : activeGateway.map { gatewayExpansion($0.id) }
-                    if !peerGateways.isEmpty {
-                        activeGateway?.header(
-                            count: roomStatus == .ready ? rooms.count : nil, isExpanded: expansion, style: style)
-                    }
-                    if expansion?.wrappedValue != false {
-                        roomStatus.notice(empty: rooms.isEmpty, searching: isSearching)
+                VStack(spacing: DockSidebarListMetrics.rowSpacing) {
+                    if !rooms.isEmpty {
+                        if !peerGateways.isEmpty {
+                            activeGateway?.header(
+                                count: roomStatus == .ready ? rooms.count : nil, isExpanded: nil, style: style)
+                        }
+                        roomStatus.notice(empty: false, searching: true)
                         ForEach(
                             BotChatsOrdering.items(
                                 [], rooms: rooms.map { ($0, groups.lastMessages[$0.id]?.date ?? $0.updatedAt) })
@@ -175,15 +177,17 @@ struct BotChatsPage: View, Equatable {
                             itemRow(item, selectedRoomID: openRoom?.id)
                         }
                     }
-                    ForEach(peerGateways) { gateway in
+                    ForEach(roomPeers) { gateway in
                         PeerChatRooms(
                             source: gateway, store: gateway.bots.groupChats, query: needle, style: style,
-                            expansion: isSearching ? nil : gatewayExpansion(gateway.id)
+                            expansion: nil
                         ) {
                             onOpenPeerRoom(gateway, $0)
                         }
                     }
                 }
+                // Same inset as the Agents list above, so both sections' gateway headers line up.
+                .dockPadding(.horizontal, DockSidebarListMetrics.listInset)
             }
         }
         .environment(\.botActivityPresentation, bots.activityPresentation)
@@ -313,8 +317,9 @@ struct BotChatsPage: View, Equatable {
     }
 
     @ViewBuilder
-    private func itemList(_ items: [BotChatsItem], selectedRoomID: String?) -> some View {
-        if items.isEmpty && (folders.folders.isEmpty || isSearching) && peerGateways.isEmpty {
+    private func itemList(_ items: [BotChatsItem], peers: [GatewayBotListSource], selectedRoomID: String?) -> some View
+    {
+        if items.isEmpty && (folders.folders.isEmpty || isSearching) && peers.isEmpty {
             Text("No matching chats")
                 .dockFont(.body)
                 .foregroundStyle(style.metadataText)
@@ -325,42 +330,45 @@ struct BotChatsPage: View, Equatable {
             Group {
                 LazyVStack(spacing: 12) {
                     let headerGateway = peerGateways.isEmpty ? nil : activeGateway
-                    VStack(spacing: DockSidebarListMetrics.rowSpacing) {
-                        if let headerGateway {
-                            headerGateway.header(
-                                count: items.count,
-                                isExpanded: isSearching ? nil : gatewayExpansion(headerGateway.id), style: style
-                            )
-                            .dockContextMenu {
-                                if !isSearching {
-                                    Button("New Folder", icon: .folderSimplePlus) {
-                                        collapsedGatewayIDs.remove(headerGateway.id)
-                                        newFolder()
+                    if !isSearching || !items.isEmpty {
+                        VStack(spacing: DockSidebarListMetrics.rowSpacing) {
+                            if let headerGateway {
+                                headerGateway.header(
+                                    count: items.count,
+                                    isExpanded: isSearching ? nil : gatewayExpansion(headerGateway.id), style: style
+                                )
+                                .dockContextMenu {
+                                    if !isSearching {
+                                        Button("New Folder", icon: .folderSimplePlus) {
+                                            collapsedGatewayIDs.remove(headerGateway.id)
+                                            newFolder()
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if isSearching || (headerGateway.map { !collapsedGatewayIDs.contains($0.id) } ?? true) {
-                            Group {
-                                if headerGateway != nil, items.isEmpty, sections.folders.isEmpty {
-                                    Text(bots.isRefreshing ? "Loading Agents…" : "No agents or group chats to show")
-                                        .dockFont(.body).foregroundStyle(style.metadataText)
-                                        .frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, 12)
+                            if isSearching || (headerGateway.map { !collapsedGatewayIDs.contains($0.id) } ?? true) {
+                                Group {
+                                    if headerGateway != nil, items.isEmpty, sections.folders.isEmpty {
+                                        Text(bots.isRefreshing ? "Loading Agents…" : "No agents or group chats to show")
+                                            .dockFont(.body).foregroundStyle(style.metadataText)
+                                            .frame(maxWidth: .infinity, alignment: .leading).dockPadding(
+                                                .horizontal, 12)
+                                    }
+                                    BotFolderRoster(
+                                        folders: folders, gatewayID: gatewayID, visibleBots: visibleBots, style: style,
+                                        sections: sections, renameRequest: $renameRequest
+                                    ) { item in
+                                        itemRow(item, selectedRoomID: selectedRoomID)
+                                    }
+                                    .id(gatewayID)
                                 }
-                                BotFolderRoster(
-                                    folders: folders, gatewayID: gatewayID, visibleBots: visibleBots, style: style,
-                                    sections: sections, renameRequest: $renameRequest
-                                ) { item in
-                                    itemRow(item, selectedRoomID: selectedRoomID)
-                                }
-                                .id(gatewayID)
+                                // Under a gateway header, its folders and rows sit inset as that gateway's contents.
+                                .dockPadding(
+                                    .leading, headerGateway == nil ? 0 : DockSidebarListMetrics.gatewayContentInset)
                             }
-                            // Under a gateway header, its folders and rows sit inset as that gateway's contents.
-                            .dockPadding(
-                                .leading, headerGateway == nil ? 0 : DockSidebarListMetrics.gatewayContentInset)
                         }
                     }
-                    ForEach(peerGateways) { gateway in
+                    ForEach(peers) { gateway in
                         GatewayBotSection(
                             source: gateway, bots: gateway.bots, folders: gateway.bots.folders,
                             query: query, style: style, onOpen: { onOpenPeer(gateway, $0) },

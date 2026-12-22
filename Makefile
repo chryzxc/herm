@@ -80,6 +80,7 @@ plugin-host-contract:
 resource-contract:
 	@! grep -rn 'Bundle\.module' Sources --include='*.swift' | grep -v '^Sources/Herm/App/HermResources.swift:' || \
 		{ echo 'Use Bundle.herm instead of Bundle.module (it crashes outside the build machine).'; exit 1; }
+	python3 Scripts/check-drag-types.py
 
 # The sparkle glyph reads as generic AI decoration; name the concrete thing instead.
 icon-contract:

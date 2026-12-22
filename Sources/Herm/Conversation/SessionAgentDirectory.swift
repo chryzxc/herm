@@ -4,11 +4,18 @@ import UniformTypeIdentifiers
 struct SessionAgentDrag: Codable, Transferable {
     let gateway: String
     let id: String
+    /// The agent's main chat, so the same drag can also open it in split view.
+    var split: SessionPaneDrag?
 
     static let pasteboardType = "io.github.chryzxc.Herm.sidebar-agent"
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(
             contentType: UTType(exportedAs: pasteboardType, conformingTo: .data))
+        // The condition keeps the fallback from ever being exported.
+        ProxyRepresentation(exporting: { (agent: Self) in
+            agent.split ?? SessionPaneDrag(sessionID: "", profileID: nil, title: "")
+        })
+        .exportingCondition { $0.split != nil }
     }
 
     @MainActor func drop(on target: String, gateway: String, bots: [BotSummary], order: DockProfilePickerOrder) -> Bool
@@ -108,6 +115,8 @@ struct SessionAgentDirectory<SessionRow: View>: View {
     let sessions: [HermesSession]
     let scope: String?
     let showsGatewayHeader: Bool
+    /// Mixed lists mark each avatar with its gateway, since no section header names it.
+    var gatewayBadge: AgentGatewayBadge?
     let prefix: String
     let source: GatewayBotListSource
     @ObservedObject var folders: BotFolderStore
@@ -128,6 +137,7 @@ struct SessionAgentDirectory<SessionRow: View>: View {
     @ViewBuilder let row: (HermesSession) -> SessionRow
     @State private var work = SessionAgentWork()
     @State private var grouping = SidebarAgentSessions()
+    @Environment(\.dockWorkspaceScale) private var workspaceScale
 
     var body: some View {
         let _ = revision
@@ -178,7 +188,8 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                 Text(needle.isEmpty ? "No agents or group chats" : "No matching agents or groups")
                     .dockFont(.metadata).foregroundStyle(style.secondaryText)
             } else if roomStatus != .ready && roomStatus != .loading {
-                roomStatus.notice(empty: rooms.isEmpty, searching: !needle.isEmpty)
+                roomStatus.notice(
+                    empty: rooms.isEmpty, searching: !needle.isEmpty, gateway: gatewayBadge.map { _ in source.name })
             }
             let sections = BotChatsOrdering.sections(
                 items, folders: folders.folders, botSections: folders.botSections, isSearching: !needle.isEmpty)
@@ -274,15 +285,29 @@ struct SessionAgentDirectory<SessionRow: View>: View {
     ) -> some View {
         let status = board.status(of: bot.id)
         let selected = selectedID == bot.id
-        return HStack(spacing: 2) {
-            let canMove = sort == .manual && query.isEmpty
-            Button {
-                open(bot)
-            } label: {
+        let split = SessionPaneDrag(bot: bot, gatewayID: source.gatewayID)
+        let tools = latest != nil || hasHistory ? 2 : 1
+        func toggle() {
+            let key = prefix + bot.id
+            if expanded {
+                collapsed.insert(key)
+            } else {
+                collapsed.remove(key)
+                if latest == nil, let gateway {
+                    Task { await gateway.loadOlderSidebarSessions(profileID: bot.id) }
+                }
+            }
+        }
+        return AgentRowHover { hovered in
+            HStack(spacing: 2) {
+                let canMove = sort == .manual && query.isEmpty
+                // A tap action, not a Button: a Button's mouse tracking swallows the drag.
                 HStack(spacing: 10) {
                     BotAvatarView(
                         bot: bot, imageData: roster.avatarImages[bot.id], size: 36,
-                        animatesToolRing: true, mood: board.mood(for: bot.id))
+                        animatesToolRing: true, mood: board.mood(for: bot.id)
+                    )
+                    .overlay(alignment: .bottomTrailing) { gatewayBadge.offset(x: 2, y: 2) }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(bot.name).dockFont(.body, weight: .semibold)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -295,69 +320,131 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                             Text(preview).dockFont(.body).foregroundStyle(style.secondaryText)
                         }
                     }.lineLimit(1)
-                }.contentShape(Rectangle())
-            }
-            .buttonStyle(.dockHover)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .help(canMove ? "Open \(bot.name) or drag to reorder" : "Open \(bot.name)")
-            .modifier(DockDragCursor(isEnabled: canMove, isDragging: false))
-            .modifier(
-                AgentReorderSource(enabled: canMove, drag: SessionAgentDrag(gateway: prefix, id: bot.id)))
-            VStack(alignment: .trailing, spacing: 0) {
-                Group {
-                    if status == .blocked {
-                        Text("Waiting").foregroundStyle(style.warning)
-                    } else if let date = SessionAgentDetail.date(bot: bot, latest: latest) {
-                        Text(SidebarSessionTime.short(date)).monospacedDigit().foregroundStyle(style.metadataText)
-                    }
                 }
-                .dockFont(.metadata)
-                .fixedSize()
-                DockToolGroup {
-                    DockIconButton(
-                        icon: .notePencil, label: "New chat with " + bot.name, hasBackground: false, size: 26,
-                        style: style
-                    ) {
-                        create(bot)
-                    }
-                    if latest != nil || hasHistory {
-                        DockIconButton(
-                            icon: expanded ? .caretDown : .caretRight,
-                            label: (expanded ? "Collapse " : "Expand ") + bot.name + " sessions",
-                            hasBackground: false, size: 26, style: style
-                        ) {
-                            let key = prefix + bot.id
-                            if expanded {
-                                collapsed.insert(key)
-                            } else {
-                                collapsed.remove(key)
-                                if latest == nil, let gateway {
-                                    Task { await gateway.loadOlderSidebarSessions(profileID: bot.id) }
-                                }
-                            }
+                .contentShape(Rectangle())
+                .dockHoverable()
+                // Tap and drag sit inside focus and accessibility, as on the Bots page, so the drag starts.
+                .dockTapAction { open(bot) }
+                .modifier(
+                    AgentDragSource(
+                        canMove: canMove, bot: bot, avatar: roster.avatarImages[bot.id],
+                        drag: SessionAgentDrag(gateway: prefix, id: bot.id, split: split))
+                )
+                .focusable()
+                .focusEffectDisabled()
+                .onKeyPress(.return) {
+                    open(bot)
+                    return .handled
+                }
+                .onKeyPress(.space) {
+                    open(bot)
+                    return .handled
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                // The hover-only buttons, for VoiceOver and keyboard users who never hover.
+                .accessibilityAction(named: "New chat") { create(bot) }
+                .accessibilityActions {
+                    if tools > 1 { Button(expanded ? "Collapse sessions" : "Expand sessions") { toggle() } }
+                }
+                .help(
+                    (gatewayBadge == nil ? "Open \(bot.name)" : "Open \(bot.name) on \(source.name)")
+                        + (canMove ? ", or drag to reorder" : "")
+                        + (split == nil ? "" : ". Drag into the chat to split.")
+                )
+                VStack(alignment: .trailing, spacing: 0) {
+                    Group {
+                        if status == .blocked {
+                            Text("Waiting").foregroundStyle(style.warning)
+                        } else if let date = SessionAgentDetail.date(bot: bot, latest: latest) {
+                            Text(SidebarSessionTime.short(date)).monospacedDigit().foregroundStyle(style.metadataText)
                         }
                     }
+                    .dockFont(.metadata)
+                    .fixedSize()
+                    // Space stays reserved so hovering never reflows the name; the buttons mount
+                    // only on hover or selection, because their hover trackers on every row cost each scroll frame.
+                    Color.clear
+                        .frame(
+                            width: DockWorkspaceScale.points(
+                                CGFloat(tools) * 26 + CGFloat(tools - 1) * 2, scale: workspaceScale),
+                            height: DockWorkspaceScale.points(26, scale: workspaceScale)
+                        )
+                        .overlay(alignment: .trailing) {
+                            if hovered || selected {
+                                DockToolGroup {
+                                    DockIconButton(
+                                        icon: .notePencil, label: "New chat with " + bot.name, hasBackground: false,
+                                        size: 26, style: style
+                                    ) {
+                                        create(bot)
+                                    }
+                                    if tools > 1 {
+                                        DockIconButton(
+                                            icon: expanded ? .caretDown : .caretRight,
+                                            label: (expanded ? "Collapse " : "Expand ") + bot.name + " sessions",
+                                            hasBackground: false, size: 26, style: style
+                                        ) {
+                                            toggle()
+                                        }
+                                    }
+                                }
+                                .fixedSize()
+                            }
+                        }
                 }
             }
+            .dockPadding(.leading, 10)
+            .dockPadding(.trailing, DockSidebarListMetrics.sessionInset)
+            .dockPadding(.vertical, 4)
+            .dockSelectionBackground(
+                DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius), active: selected,
+                fill: style.selectedFill, allowsInvert: false, theme: style.theme)
         }
-        .dockPadding(.leading, 10)
-        .dockPadding(.trailing, DockSidebarListMetrics.sessionInset)
-        .dockPadding(.vertical, 4)
-        .dockSelectionBackground(
-            DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius), active: selected,
-            fill: style.selectedFill, allowsInvert: false, theme: style.theme)
     }
 }
 
-private struct AgentReorderSource: ViewModifier {
-    let enabled: Bool
+/// One hover tracker per agent row, so its tools can mount only while the pointer is on it.
+private struct AgentRowHover<Content: View>: View {
+    @ViewBuilder let content: (Bool) -> Content
+    @State private var hovered = false
+
+    var body: some View {
+        content(hovered).onHover { hovered = $0 }
+    }
+}
+
+/// The local or remote mark on an agent avatar when several gateways share one list.
+struct AgentGatewayBadge: View {
+    let isLocal: Bool
+
+    var body: some View {
+        DockIcon(isLocal ? .desktop : .globe, size: 10, color: .dockSecondaryText)
+            .dockPadding(2)
+            .background(Circle().fill(Color.dockSurface))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Reorders the agent in manual order; either way its main chat can be dragged into a split.
+private struct AgentDragSource: ViewModifier {
+    let canMove: Bool
+    let bot: BotSummary
+    let avatar: Data?
     let drag: SessionAgentDrag
 
     func body(content: Content) -> some View {
-        if enabled {
-            content.draggable(drag)
+        if canMove {
+            // An explicit preview: snapshotting the live, animated avatar can cancel the drag.
+            content.draggable(drag) {
+                SidebarReorderDragPreview(title: bot.name) {
+                    BotAvatarView(bot: bot, imageData: avatar, size: 18, animated: false)
+                }
+            }
+            .modifier(DockDragCursor(isEnabled: true, isDragging: false))
         } else {
-            content
+            content.sessionPaneDraggable(drag.split)
         }
     }
 }
