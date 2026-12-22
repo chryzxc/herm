@@ -570,6 +570,26 @@ private struct SessionGatewayIcon: View {
     }
 }
 
+/// The session's model as its provider's mark, sized like the gateway badge beside it.
+private struct SessionModelIcon: View {
+    let name: String
+    let image: NSImage
+
+    var body: some View {
+        Image(nsImage: image)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .foregroundStyle(Color.dockPrimaryText)
+            .frame(width: 10, height: 10)
+            .dockIconBadge(size: 14)
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Model: \(name)")
+            .help(name)
+    }
+}
+
 /// A conversation that belongs to a Bot: avatar on the left and a tinted card
 /// so it reads differently from the selected Bot's own conversations.
 struct SessionNavBotSessionRow: View, Equatable {
@@ -772,21 +792,43 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         let _ = HermPerformanceRecorder.countBody("SessionNavSidebarSessionRow")
         let source = session.sourceBadgeTitle
         let time = session.lastUpdatedAt.map { SidebarSessionTime.short($0) }
+        let detail = SessionRowDetail.text(
+            title: session.displayTitle, preview: session.displayPreview, status: sessionStatus,
+            messageCount: session.messageCount)
         VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
             titleLine(time: time)
             HStack(spacing: 5) {
                 if !isEditingTitle {
-                    if let ownerBot, ownerBot.id != pickerProfileID {
-                        SessionOwnerBadge(bot: ownerBot, imageData: ownerAvatar)
-                            .dockIconBadge(size: 14)
-                            .accessibilityLabel("Agent: \(ownerBot.name)")
-                            .help(ownerBot.name)
+                    // Pills sit close together as one cluster; the detail keeps a wider gap.
+                    let showsOwner = ownerBot.map { $0.id != pickerProfileID } ?? false
+                    let modelMark = session.modelName.flatMap { ProviderMark.listImage(modelName: $0) }
+                    if showsOwner || gatewayName != nil || repository != nil || source != nil || modelMark != nil {
+                        HStack(spacing: 2) {
+                            if let ownerBot, showsOwner {
+                                SessionOwnerBadge(bot: ownerBot, imageData: ownerAvatar)
+                                    .dockIconBadge(size: 14)
+                                    .accessibilityLabel("Agent: \(ownerBot.name)")
+                                    .help(ownerBot.name)
+                            }
+                            if let gatewayName {
+                                SessionGatewayIcon(name: gatewayName, isLocal: isLocalGateway)
+                            }
+                            if let repository { repositoryLabel(repository) }
+                            if let source { SessionSourcePill(title: source) }
+                            if let modelName = session.modelName, let modelMark {
+                                SessionModelIcon(name: modelName, image: modelMark)
+                            }
+                        }
                     }
-                    if let gatewayName {
-                        SessionGatewayIcon(name: gatewayName, isLocal: isLocalGateway)
+                    if let detail {
+                        Text(detail)
+                            .dockFont(.metadata)
+                            .foregroundStyle(sessionStatus.requiresInput ? Color.dockWarning : style.metadataText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            // Pills keep their width; the detail takes what is left.
+                            .layoutPriority(-1)
                     }
-                    if let repository { repositoryLabel(repository) }
-                    if let source { SessionSourcePill(title: source) }
                 }
                 Spacer(minLength: 0)
                 SidebarSessionStatusIndicator(
@@ -918,8 +960,8 @@ struct SessionNavSidebarSessionRow: View, Equatable {
 
     private var hoverAnchor: some View {
         let tooltip = [
-            session.displayTitle, gatewayName, ownerBot?.name, session.sourceBadgeTitle, repositoryName,
-            session.displayPreview,
+            session.displayTitle, gatewayName, ownerBot?.name, session.sourceBadgeTitle, session.modelName,
+            repositoryName, session.displayPreview,
         ]
         .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty }
@@ -928,6 +970,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             contentID: AnyHashable([
                 AnyHashable(tooltip), AnyHashable(sessionStatus.label), AnyHashable(session.lastUpdatedAt),
                 AnyHashable(session.messageCount), AnyHashable(ownerAvatar), AnyHashable(isLocalGateway),
+                AnyHashable(session.startedAt),
             ]),
             content: AnyView(
                 SessionRowHoverCard(

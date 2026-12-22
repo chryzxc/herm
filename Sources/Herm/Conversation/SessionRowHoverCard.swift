@@ -15,6 +15,7 @@ struct SessionRowHoverCard: View {
         let source = session.sourceBadgeTitle
         let preview = Self.nonEmpty(session.displayPreview)
         let repository = Self.nonEmpty(repositoryName)
+        let model = Self.nonEmpty(session.modelName)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 if let ownerBot {
@@ -34,11 +35,25 @@ struct SessionRowHoverCard: View {
                     }
                 }
             }
-            if gatewayName != nil || ownerBot != nil || source != nil || repository != nil {
+            if gatewayName != nil || ownerBot != nil || source != nil || repository != nil || model != nil {
                 HStack(spacing: 6) {
                     if let gatewayName { GatewaySessionPill(name: gatewayName, isLocal: isLocalGateway) }
                     if let ownerBot { SessionProfilePill(bot: ownerBot, imageData: ownerAvatar) }
                     if let source { SessionSourcePill(title: source, showsName: true) }
+                    // The row shows only the provider mark; the card names the model, even an unrecognized one.
+                    if let model {
+                        HStack(spacing: 4) {
+                            if let mark = ProviderMark.listImage(modelName: model) {
+                                Image(nsImage: mark).resizable().interpolation(.high).scaledToFit()
+                                    .frame(width: 11, height: 11)
+                            }
+                            Text(model).dockFont(.metadata, weight: .medium).lineLimit(1)
+                        }
+                        .foregroundStyle(Color.dockSecondaryText)
+                        .dockPill(tint: .dockSecondaryText)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Model: \(model)")
+                    }
                     if let repository {
                         HStack(spacing: 4) {
                             DockIcon(.folder, size: 11)
@@ -61,14 +76,26 @@ struct SessionRowHoverCard: View {
         }
     }
 
-    /// Status, last update, and message count: only what Hermes reported.
     private var detail: String? {
+        Self.detail(
+            status: status, startedAt: session.startedAt, updatedAt: session.updatedAt,
+            messageCount: session.messageCount)
+    }
+
+    /// Status, start and last update, and message count: only what Hermes reported.
+    /// The start shows only when it reads differently from the last update.
+    static func detail(status: SidebarSessionStatus, startedAt: Date?, updatedAt: Date?, messageCount: Int) -> String? {
         var parts: [String] = []
         if status != .none { parts.append(status.label) }
-        if let date = session.lastUpdatedAt { parts.append(SidebarSessionTime.short(date)) }
-        if session.messageCount > 0 {
-            parts.append("\(session.messageCount) \(session.messageCount == 1 ? "message" : "messages")")
+        let started = startedAt.map { SidebarSessionTime.short($0) }
+        let updated = updatedAt.map { SidebarSessionTime.short($0) }
+        if let started, let updated, started != updated {
+            parts.append("Started \(started)")
+            parts.append("Updated \(updated)")
+        } else if let time = updated ?? started {
+            parts.append(time)
         }
+        if messageCount > 0 { parts.append("\(messageCount) \(messageCount == 1 ? "message" : "messages")") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

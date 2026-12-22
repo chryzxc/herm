@@ -2635,7 +2635,7 @@ Use 13pt semibold primary text for Chats section headings. Give ordinary session
 secondary text and timestamps metadata text. Use primary text for selected, unread,
 failed and input-requesting sessions. Keep inline editing at full contrast.
 Align session titles with the section heading. Use regular 13pt navigation text for session titles, inline renaming, Needs you titles, and Main chat. Keep previews at the 12pt body size. Replace the time with actions on hover or focus.
-Use a subtle rounded selection fill without a border. Give the agent avatar and gateway icon separate circular badges with 14pt content and equal compact insets. Keep project and source in separate compact pills, with the colored folder and project name together. Keep the message excerpt in the hover card. Let the project name use the space left by the badges, source, and trailing status. Use this same row under agents and projects.
+Use a subtle rounded selection fill without a border. Give the agent avatar and gateway icon separate circular badges with 14pt content and equal compact insets. Keep project and source in separate compact pills, with the colored folder and project name together. Space the badges and pills 2pt apart as one cluster, with a wider gap before the detail text. Keep the message excerpt in the hover card. The hover card also names the full model beside its provider mark, including models without a known mark, and shows Started and Updated times when they differ. Let the project name use the space left by the badges, source, and trailing status. Use this same row under agents and projects.
 Opening the session acknowledges
 the history warning while retaining error details in the transcript.
 Approval and clarification marks follow open requests, not historical activity
@@ -2770,7 +2770,11 @@ clears unread flags for all loaded conversations in scope, including rows under 
 clarification, and failure states.
 Each session is a 50pt two-line row. The
 second line may combine relative time, an inline repository identity, and a
-single-line preview; missing values do not leave separators behind. Project
+single-line detail after the pills; missing values do not leave separators behind.
+The detail is, in order: the actionable or working status label (warning ink
+when it needs the user), the first prompt Hermes reports as `preview` when it
+does not repeat the title, then the message count. It uses only row data, so
+it costs no extra RPC, and it truncates before any pill does. Project
 labels show the saved repository path on hover. Repository
 identity is inline metadata rather than a capsule so the list remains calm at
 narrow sidebar widths. The Pinned filter keeps its own ordering.
@@ -2779,6 +2783,11 @@ the current bot or All scope. Use the same opaque drag pill and drop spring
 as folder reordering. The insertion line grows into place at the destination
 edge and displays immediately with Reduce Motion.
 Recents and Projects order their sessions by last update.
+When Hermes reports the session's model, a 14pt round badge after the source
+pill shows its provider's mark (Claude, OpenAI, Gemini…), with the model name
+in the tooltip and accessible label. An unknown model shows no badge rather
+than a guessed letter. It reads `modelName` from row data and the cached
+bundled marks, so it adds no RPC or image load per row.
 Messaging origins reported by Hermes use the shared compact source pill beside
 the preview. Known messaging services (Slack, Discord, Telegram, WhatsApp,
 Signal, BlueBubbles, Google Chat, Microsoft Teams, Mattermost, Matrix, LINE,

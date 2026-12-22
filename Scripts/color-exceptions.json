@@ -69,8 +69,8 @@
       "return NSColor(srgbRed: a.redComponent + (b.redComponent - a.redComponent) * t,": 1
     },
     "Sources/Herm/Quota/ProviderMark.swift": {
-      ".fill(Color(red: 0.851, green: 0.467, blue: 0.341))": 1,
-      ".fill(Color(red: 0.302, green: 0.420, blue: 0.996), style: FillStyle(eoFill: true))": 1
+      "case .claude: (ProviderMarkShape.claude, 0.18, false, Color(red: 0.851, green: 0.467, blue: 0.341))": 1,
+      "case .deepSeek: (ProviderMarkShape.deepSeek, 0.18, true, Color(red: 0.302, green: 0.420, blue: 0.996))": 1
     },
     "Sources/Herm/SessionWorkspace/SessionBrowserView.swift": {
       "var value = \"#888888\"": 1

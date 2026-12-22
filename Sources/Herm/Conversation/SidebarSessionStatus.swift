@@ -292,3 +292,27 @@ final class SidebarSessionSeenStore: ObservableObject {
         }
     }
 }
+
+/// Line-two text for a sidebar session row, from data the row already has.
+/// Hermes's `preview` is the first prompt, which usually repeats the title.
+enum SessionRowDetail {
+    static func text(title: String, preview: String?, status: SidebarSessionStatus, messageCount: Int) -> String? {
+        switch status {
+        case .working, .needsApproval, .needsClarification, .needsInput, .blocked, .failed: return status.label
+        case .unreadComplete, .none: break
+        }
+        if let preview, !repeats(preview, title) { return preview }
+        if messageCount > 0 { return messageCount == 1 ? "1 message" : "\(messageCount) messages" }
+        return nil
+    }
+
+    private static func repeats(_ preview: String, _ title: String) -> Bool {
+        func key(_ value: String) -> String {
+            value.lowercased().trimmingCharacters(
+                in: CharacterSet.whitespacesAndNewlines.union(.init(charactersIn: ".…")))
+        }
+        let preview = key(preview)
+        let title = key(title)
+        return preview.isEmpty || preview.hasPrefix(title) || title.hasPrefix(preview)
+    }
+}

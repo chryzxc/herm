@@ -815,7 +815,7 @@ Already-open pages and running shells keep their state when you switch tabs.
 Local Review searches the loaded comparison in the background.
 Pull request, issue, and simulator tabs avoid a second outer gutter around their content.
 
-Messaging sessions show a compact source pill beside the preview, including Discord, WhatsApp, Telegram, Slack, and other reported integrations. Unknown integrations use a generic icon; local sessions omit the pill. The session list and search exclude internal tool, one-shot, delegated subagent, group member, and Kanban worker runs. Scheduled runs remain under Automations.
+Messaging sessions show a compact source pill beside the preview, including Discord, WhatsApp, Telegram, Slack, and other reported integrations. Unknown integrations use a generic icon; local sessions omit the pill. When Hermes reports a session's model, a small round badge shows its provider's mark; hover it for the model name. The session list and search exclude internal tool, one-shot, delegated subagent, group member, and Kanban worker runs. Scheduled runs remain under Automations.
 
 Markdown GitHub pull request and issue overview links open the shared PR or issue detail view in chat’s Pull Request or Issue inspector tab
 when that page is enabled in Settings and GitHub resolves the item. Each chat keeps

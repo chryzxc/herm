@@ -5,7 +5,7 @@ import SwiftUI
 /// CC0 Simple Icons set and MIT LobeHub icons (Z.ai, Antigravity, DeepSeek,
 /// Kimi, OpenRouter), all on a 24 × 24 view box, so they scale crisply and
 /// take the theme's foreground color instead of shipping fixed-color bitmaps.
-enum ProviderMark: Equatable {
+enum ProviderMark: Hashable {
     case claude, openAI, openCode, zai, antigravity, deepSeek, kimi, openRouter
     /// A bundled LobeHub SVG in Resources/ProviderIcons; `-color` names keep
     /// their brand colors, the rest are monochrome and follow the theme.
@@ -49,6 +49,27 @@ extension ProviderMark {
         }
     }
 
+    /// The maker of a session's model (`claude-sonnet-4-5`, `gpt-5`, `anthropic/claude-…`),
+    /// or nil when no bundled mark matches: a row shows nothing rather than a guessed letter.
+    init?(modelName: String) {
+        let parts = modelName.lowercased().split(separator: "/").map(String.init)
+        guard let family = parts.last else { return nil }
+        let alias = Self.modelFamilies.first { family.hasPrefix($0.prefix) }?.provider
+        for candidate in [alias ?? family] + parts.dropLast() {
+            let mark = ProviderMark(hermesProvider: candidate)
+            if case .monogram = mark { continue }
+            self = mark
+            return
+        }
+        return nil
+    }
+
+    /// Model families whose name does not start with their provider's slug.
+    private static let modelFamilies: [(prefix: String, provider: String)] = [
+        ("gpt", "openai"), ("chatgpt", "openai"), ("o1", "openai"), ("o3", "openai"), ("o4", "openai"),
+        ("gemma", "gemini"), ("nemotron", "nvidia"), ("mimo", "xiaomi"), ("hermes", "nous"),
+    ]
+
     /// Hermes provider slug prefixes → bundled icon. Providers without one
     /// (Mixture of Agents, GMI…) keep the letter tile.
     private static let bundledIcons: [(prefixes: [String], icon: String)] = [
@@ -74,6 +95,55 @@ extension ProviderMark {
         (["azure"], "azureai-color"),
         (["ai-gateway", "vercel"], "vercel"),
     ]
+
+    /// A vector mark's artwork: its 24 × 24 path, the badge inset as a fraction of
+    /// its size, even-odd fill, and a fixed brand color (nil follows the theme).
+    var vector: (path: Path, inset: CGFloat, evenOdd: Bool, brand: Color?)? {
+        switch self {
+        // Claude's coral reads on both light and dark canvases.
+        case .claude: (ProviderMarkShape.claude, 0.18, false, Color(red: 0.851, green: 0.467, blue: 0.341))
+        case .openAI: (ProviderMarkShape.openAI, 0.18, false, nil)
+        case .openCode: (ProviderMarkShape.openCode, 0.22, false, nil)
+        case .zai: (ProviderMarkShape.zai, 0.2, false, nil)
+        case .antigravity: (ProviderMarkShape.antigravity, 0.18, false, nil)
+        // DeepSeek's whale blue reads on both light and dark canvases.
+        case .deepSeek: (ProviderMarkShape.deepSeek, 0.18, true, Color(red: 0.302, green: 0.420, blue: 0.996))
+        case .kimi: (ProviderMarkShape.kimi, 0.2, true, nil)
+        case .openRouter: (ProviderMarkShape.openRouter, 0.18, true, nil)
+        case .icon, .monogram: nil
+        }
+    }
+
+    /// The provider mark for a model as one cached image, so a list row draws a single
+    /// `Image` instead of a shape tree. Monochrome marks are templates that take the
+    /// row's ink; nil (also cached) for models without a bundled mark.
+    @MainActor static func listImage(modelName: String) -> NSImage? {
+        if let cached = listImages[modelName] { return cached }
+        let image: NSImage? =
+            switch ProviderMark(modelName: modelName) {
+            case .icon(let name): Self.image(named: name)
+            case .some(let mark): mark.vector.flatMap(render)
+            case .none: nil
+            }
+        // ponytail: unbounded, keyed by model name; a session list names a handful of models.
+        listImages[modelName] = .some(image)
+        return image
+    }
+
+    @MainActor private static var listImages: [String: NSImage?] = [:]
+
+    @MainActor private static func render(_ vector: (path: Path, inset: CGFloat, evenOdd: Bool, brand: Color?))
+        -> NSImage?
+    {
+        let renderer = ImageRenderer(
+            content: ProviderMarkShape(path: vector.path)
+                .fill(vector.brand ?? Color.black, style: FillStyle(eoFill: vector.evenOdd))
+                .frame(width: 24, height: 24))
+        renderer.scale = 3
+        let image = renderer.nsImage
+        image?.isTemplate = vector.brand == nil
+        return image
+    }
 
     private static let bundle = Bundle.herm
 
@@ -152,40 +222,12 @@ struct ProviderMarkBadge: View {
                     }
                 case .monogram(let letter):
                     monogram(letter)
-                case .claude:
-                    ProviderMarkShape(path: ProviderMarkShape.claude)
-                        // Claude's coral reads on both light and dark canvases.
-                        .fill(Color(red: 0.851, green: 0.467, blue: 0.341))
-                        .dockPadding(size * 0.18)
-                case .openAI:
-                    ProviderMarkShape(path: ProviderMarkShape.openAI)
-                        .fill(Color.dockPrimaryText)
-                        .dockPadding(size * 0.18)
-                case .openCode:
-                    ProviderMarkShape(path: ProviderMarkShape.openCode)
-                        .fill(Color.dockPrimaryText)
-                        .dockPadding(size * 0.22)
-                case .zai:
-                    ProviderMarkShape(path: ProviderMarkShape.zai)
-                        .fill(Color.dockPrimaryText)
-                        .dockPadding(size * 0.2)
-                case .antigravity:
-                    ProviderMarkShape(path: ProviderMarkShape.antigravity)
-                        .fill(Color.dockPrimaryText)
-                        .dockPadding(size * 0.18)
-                case .deepSeek:
-                    // DeepSeek's whale blue reads on both light and dark canvases.
-                    ProviderMarkShape(path: ProviderMarkShape.deepSeek)
-                        .fill(Color(red: 0.302, green: 0.420, blue: 0.996), style: FillStyle(eoFill: true))
-                        .dockPadding(size * 0.18)
-                case .kimi:
-                    ProviderMarkShape(path: ProviderMarkShape.kimi)
-                        .fill(Color.dockPrimaryText, style: FillStyle(eoFill: true))
-                        .dockPadding(size * 0.2)
-                case .openRouter:
-                    ProviderMarkShape(path: ProviderMarkShape.openRouter)
-                        .fill(Color.dockPrimaryText, style: FillStyle(eoFill: true))
-                        .dockPadding(size * 0.18)
+                default:
+                    if let vector = mark.vector {
+                        ProviderMarkShape(path: vector.path)
+                            .fill(vector.brand ?? Color.dockPrimaryText, style: FillStyle(eoFill: vector.evenOdd))
+                            .dockPadding(size * vector.inset)
+                    }
                 }
             }
             .frame(width: size, height: size)
