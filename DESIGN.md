@@ -2587,8 +2587,10 @@ The rail replaces both inline presentations. Show Needs you above the menu only 
 Use a filled amber warning triangle and a matching count beside Needs you. Align request avatars under the triangle and titles under the heading. Keep the reason and agent on a separate line. Leave space around the divider above the view menu.
 
 In Agents & Groups, mix folders, rooms, and agents at the top level per gateway.
-Across several gateways, default to Mixed: list every gateway's directory without gateway
-headers and mark each agent avatar with the local or remote gateway icon, naming the gateway in
+Across several gateways, default to Mixed: one combined list with no gaps or gateway headers.
+Top-level agents, group chats and folders share one order across gateways (Manual order is saved
+locally and drags move entries between gateways' stretches); a folder and its contents stay on
+their own gateway, because Hermes folders cannot hold another gateway's agents. Mark each agent avatar with the local or remote gateway icon, naming the gateway in
 help text and unavailable notices. The **…** menu's Gateways section offers Mixed and Separate by
 gateway, each with a one-line description. Separate restores collapsible gateway headers. Hide
 the choice when the list shows one gateway.

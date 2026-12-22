@@ -18,8 +18,10 @@ struct BotDirectoryOrder {
     let order: DockProfilePickerOrder
     let gateway: String
     let canReorder: Bool
-    let root: [Entry]
-    let siblings: [String: [String]]
+    private(set) var root: [Entry]
+    private(set) var siblings: [String: [String]]
+    /// Latest activity per top-level entry, for merging several gateways by date.
+    let activity: [String: Date]
     let keys: Set<String>
 
     init(
@@ -50,15 +52,27 @@ struct BotDirectoryOrder {
             children[section.id] = items.map(\.id)
             return Entry.folder(BotFolderSection(folder: section.folder, items: items))
         }
-        root = ordered(folders + sections.loose.map(Entry.item), parent: nil) { entry in
+        func activity(_ entry: Entry) -> Date {
             switch entry {
             case .folder(let section): section.items.first.map(date) ?? .distantPast
             case .item(let item): date(item)
             }
         }
+        root = ordered(folders + sections.loose.map(Entry.item), parent: nil, activity: activity)
+        self.activity =
+            sort == .date ? Dictionary(root.map { ($0.id, activity($0)) }, uniquingKeysWith: { a, _ in a }) : [:]
         children[""] = root.map(\.id)
         siblings = children
         keys = Set(children.values.joined())
+    }
+
+    /// The same directory showing only `ids` at the top level, in that order: one run of a mixed list.
+    func restricted(to ids: [String]) -> BotDirectoryOrder {
+        let lookup = Dictionary(root.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var copy = self
+        copy.root = ids.compactMap { lookup[$0] }
+        copy.siblings[""] = copy.root.map(\.id)
+        return copy
     }
 
     func move(
@@ -114,6 +128,16 @@ enum DirectoryDrag: Transferable {
         case .bot, .room: .row
         case .folder: .folder
         case .pane: .pane
+        }
+    }
+
+    /// The dragged entry's gateway prefix and local key, whichever gateway it comes from.
+    func source(primaryGatewayID: String) -> (prefix: String, key: String)? {
+        switch self {
+        case .bot(let bot): (bot.gateway, "bot:" + bot.id)
+        case .room(let room): ((room.gatewayID ?? primaryGatewayID) + ":", "room:" + room.roomID)
+        case .folder(let folder): ((folder.gatewayID ?? primaryGatewayID) + ":", "folder:" + folder.folderID)
+        case .pane: nil
         }
     }
 

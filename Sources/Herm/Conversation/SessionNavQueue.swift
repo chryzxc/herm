@@ -112,6 +112,8 @@ struct SessionNavQueue: View, Equatable {
     @State private var collapsedAgentGateways = Set<String>()
     @State private var collapsedAgents = Set<String>()
     @State private var agentLimits: [String: Int] = [:]
+    @State private var mixedAgentGroupings = MixedAgentGroupings()
+    @State private var mixedRoomStatus: [String: GatewayRoomStatus] = [:]
     @State private var folderRenames: [String: String] = [:]
     @State private var sessionSearchQuery = ""
     @State private var loadingOlderRecents: SessionRecentsType?
@@ -884,7 +886,11 @@ struct SessionNavQueue: View, Equatable {
     @ViewBuilder private func agentDirectory(
         _ conversations: [HermesSession], statuses: [String: SidebarSessionStatus], style: DockThemePalette
     ) -> some View {
-        if includesPrimaryGateway {
+        if !separatesAgentGateways && (includesPrimaryGateway ? 1 : 0) + scopedGateways.count > 1 {
+            GatewayRostersObserver(rosters: scopedGateways.map(\.bots)) {
+                mixedAgentDirectory(conversations, statuses: statuses, style: style)
+            }
+        } else if includesPrimaryGateway {
             agentRows(
                 botMode, gateway: nil, sessions: conversations, statuses: statuses, style: style)
         }
@@ -898,9 +904,98 @@ struct SessionNavQueue: View, Equatable {
         }
     }
 
+    /// Mixed is one list: every gateway's top-level agents, group chats and folders share one order
+    /// (saved locally, or by date), drawn as stretches of consecutive entries from the same gateway.
+    /// Folders and their contents stay within their gateway.
+    @ViewBuilder private func mixedAgentDirectory(
+        _ conversations: [HermesSession], statuses: [String: SidebarSessionStatus], style: DockThemePalette
+    ) -> some View {
+        let gateways: [SecondaryGatewayWorkspace?] = (includesPrimaryGateway ? [nil] : []) + scopedGateways.map { $0 }
+        let parts = gateways.map { gateway in
+            let roster = gateway?.bots ?? botMode
+            let runtime = gateway?.model ?? model
+            let prefix = (gateway?.id ?? primaryGatewayID) + ":"
+            let bots = roster.bots.filter { !$0.isHidden }
+            let sessions = gateway.map { $0.sidebarRecents(.conversations, profileID: profileScope(for: $0).profileID) }
+            let groups =
+                directorySort == .date
+                ? mixedAgentGroupings.groups(
+                    prefix, sessions ?? conversations, scopeProfileID: runtime.profileScopeID, bots: bots) : [:]
+            let content = AgentDirectoryContent.make(
+                order: (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder, bots: bots, roster: roster,
+                folders: roster.folders, scope: chatProfile, query: sessionSearchQuery, sort: directorySort,
+                groups: groups, prefix: prefix)
+            return (gateway: gateway, roster: roster, prefix: prefix, directory: content.directory)
+        }
+        let byPrefix = Dictionary(parts.map { ($0.prefix, $0) }, uniquingKeysWith: { first, _ in first })
+        let keyed = parts.flatMap { part in part.directory.root.map { (prefix: part.prefix, id: $0.id) } }
+        let combined = keyed.map { $0.0 + $0.1 }
+        let local = Dictionary(zip(combined, keyed), uniquingKeysWith: { first, _ in first })
+        let mixedOrder = workspaceStore.profilePickerOrder
+        let ordered: [String] =
+            directorySort == .date
+            ? combined.enumerated().sorted { a, b in
+                let lhs = local[a.element].flatMap { byPrefix[$0.0]?.directory.activity[$0.1] } ?? .distantPast
+                let rhs = local[b.element].flatMap { byPrefix[$0.0]?.directory.activity[$0.1] } ?? .distantPast
+                return lhs != rhs ? lhs > rhs : a.offset < b.offset
+            }.map(\.element)
+            : mixedOrder.directoryOrder(combined, parent: Self.mixedAgentScope)
+        let runs = MixedAgentRuns.split(ordered.compactMap { local[$0] }, prefixes: parts.map(\.prefix))
+        ForEach(runs, id: \.id) { run in
+            if let part = byPrefix[run.prefix] {
+                let status = Binding(
+                    get: { mixedRoomStatus[run.prefix] ?? .loading }, set: { mixedRoomStatus[run.prefix] = $0 })
+                let directoryRun = AgentDirectoryRun(
+                    ids: run.ids, isLead: run.isLead, roomStatus: status,
+                    place: { payload, target, after in
+                        guard directorySort == .manual,
+                            let source = payload.source(primaryGatewayID: primaryGatewayID),
+                            let origin = byPrefix[source.prefix]
+                        else { return }
+                        let anchor = target ?? run.ids.last
+                        // A row leaves its folder for the top level; folders never cross gateways.
+                        if !source.key.hasPrefix("folder:"),
+                            origin.roster.folders.folderID(containing: source.key) != nil
+                        {
+                            origin.roster.folders.move(source.key, to: nil)
+                        }
+                        mixedOrder.place(
+                            source.prefix + source.key, beside: anchor.map { run.prefix + $0 },
+                            after: target == nil || after, siblings: ordered, parent: Self.mixedAgentScope, bots: [])
+                    },
+                    step: { key, direction in
+                        guard directorySort == .manual, let index = ordered.firstIndex(of: run.prefix + key) else {
+                            return
+                        }
+                        let next = index + (direction == .increment ? 1 : -1)
+                        guard ordered.indices.contains(next) else { return }
+                        mixedOrder.place(
+                            run.prefix + key, beside: ordered[next], after: next > index, siblings: ordered,
+                            parent: Self.mixedAgentScope, bots: [])
+                    })
+                if let gateway = part.gateway {
+                    GatewaySidebarBotRoster(bots: gateway.bots) { roster in
+                        agentRows(
+                            roster, gateway: gateway,
+                            sessions: gateway.sidebarRecents(
+                                .conversations, profileID: profileScope(for: gateway).profileID),
+                            statuses: statuses, style: style, run: directoryRun)
+                    }
+                } else {
+                    agentRows(
+                        botMode, gateway: nil, sessions: conversations, statuses: statuses, style: style,
+                        run: directoryRun)
+                }
+            }
+        }
+    }
+
+    /// The saved order of a Mixed list, beside each gateway's own top-level order.
+    private static let mixedAgentScope = "@mixed"
+
     @ViewBuilder private func agentRows(
         _ roster: BotModeModel, gateway: SecondaryGatewayWorkspace?, sessions: [HermesSession],
-        statuses: [String: SidebarSessionStatus], style: DockThemePalette
+        statuses: [String: SidebarSessionStatus], style: DockThemePalette, run: AgentDirectoryRun? = nil
     ) -> some View {
         let order = (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder
         let runtime = gateway?.model ?? model
@@ -925,6 +1020,7 @@ struct SessionNavQueue: View, Equatable {
             openRoom: { id in
                 if active { page?.openRoom(id) } else { page?.onOpenPeerRoom(source, id) }
             },
+            run: run,
             selectedID: chatSections?.activeGateway?.gatewayID == gateway?.id ? chatSections?.activeBotID : nil,
             style: style, isExpanded: $collapsedAgentGateways.agentGatewayExpanded(gatewayID),
             collapsed: $collapsedAgents, limits: $agentLimits,
@@ -938,7 +1034,7 @@ struct SessionNavQueue: View, Equatable {
                     statuses: statuses, style: style)
             }
         )
-        .id(gatewayID)
+        .id(run.map { gatewayID + "#" + ($0.ids.first ?? "") } ?? gatewayID)
     }
 
     private var canCreateBot: Bool { botMode.canCreateBots && onCreateBot != nil }

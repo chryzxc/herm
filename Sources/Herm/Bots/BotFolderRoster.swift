@@ -9,6 +9,9 @@ struct BotFolderRoster<Row: View>: View {
     let sections: (folders: [BotFolderSection], loose: [BotChatsItem])
     var directory: BotDirectoryOrder? = nil
     @Binding var renameRequest: String?
+    /// In a Mixed list, top-level moves go to the combined order so entries can cross gateways.
+    var mixedPlace: ((DirectoryDrag, String?, Bool) -> Void)? = nil
+    var mixedStep: ((String, AccessibilityAdjustmentDirection) -> Void)? = nil
     @ViewBuilder let row: (BotChatsItem) -> Row
     @State private var hoveredFolderID: String?
     /// The folder header (by id) or "loose" area a drag is over.
@@ -38,7 +41,9 @@ struct BotFolderRoster<Row: View>: View {
                     case .item(let item): itemCell(item)
                     }
                 }
-                if !sections.folders.isEmpty {
+                // Below a trailing folder a drop would land inside it; a trailing row's lower half
+                // already places after it, so the slot (and its gap) appears only when needed.
+                if case .folder = directory.root.last {
                     Color.clear.frame(height: 28).contentShape(Rectangle())
                         .sidebarDropRow(BotDirectoryOrder.end, in: dropRows)
                 }
@@ -136,6 +141,9 @@ struct BotFolderRoster<Row: View>: View {
             if case .file(let folder) = drop { moveItem(.session(session), to: folder) }
             return
         }
+        if let mixedPlace, case .place(let target, let after, nil) = drop {
+            return mixedPlace(payload, target, after)
+        }
         guard let key = payload.key(gateway: directory.gateway, gatewayID: gatewayID) else { return }
         switch drop {
         case .place(let target, let after, let parent):
@@ -149,7 +157,14 @@ struct BotFolderRoster<Row: View>: View {
         if let directory, directory.canReorder {
             content
                 .sidebarDropRow(key, in: dropRows)
-                .accessibilityAdjustableAction { directory.step(key, $0, store: folders, bots: visibleBots) }
+                .accessibilityAdjustableAction { direction in
+                    // Folder children still step within their folder; top-level entries step through the mixed list.
+                    if let mixedStep, directory.siblings[""]?.contains(key) == true {
+                        mixedStep(key, direction)
+                    } else {
+                        directory.step(key, direction, store: folders, bots: visibleBots)
+                    }
+                }
         } else {
             content
         }

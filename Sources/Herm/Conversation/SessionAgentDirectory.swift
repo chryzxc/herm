@@ -125,7 +125,9 @@ struct SessionAgentDirectory<SessionRow: View>: View {
     let selectedRoomID: String?
     let panes: SessionPaneStore
     let openRoom: (String) -> Void
-    @State private var roomStatus = GatewayRoomStatus.loading
+    @State private var localRoomStatus = GatewayRoomStatus.loading
+    /// Set when this directory draws one stretch of a Mixed list that combines gateways.
+    var run: AgentDirectoryRun? = nil
     @State private var revision = 0
     let selectedID: String?
     let style: DockThemePalette
@@ -139,17 +141,19 @@ struct SessionAgentDirectory<SessionRow: View>: View {
     @State private var grouping = SidebarAgentSessions()
     @Environment(\.dockWorkspaceScale) private var workspaceScale
 
+    private var roomStatus: GatewayRoomStatus { run?.roomStatus.wrappedValue ?? localRoomStatus }
+    private var leads: Bool { run?.isLead != false }
+
     var body: some View {
         let _ = revision
         let store = roster.groupChats
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visible = order.ordered(bots).filter {
-            (scope == nil || $0.id == scope) && (needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle))
-        }
-        let rooms = store.rooms.filter {
-            BotChatsOrdering.includes($0, profile: scope)
-                && (needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle))
-        }
+        let groups = grouping.groups(sessions, scopeProfileID: runtime.profileScopeID, bots: bots)
+        let content = AgentDirectoryContent.make(
+            order: order, bots: bots, roster: roster, folders: folders, scope: scope, query: query, sort: sort,
+            groups: groups, prefix: prefix)
+        let visible = content.visible
+        let rooms = content.rooms
         let board = roster.activity
         VStack(spacing: 0) {
             if showsGatewayHeader {
@@ -169,32 +173,29 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                     }
                 }
                 .dockPadding(.trailing, 8)
-            } else if roomStatus == .loading && rooms.isEmpty && visible.isEmpty {
+            } else if leads && roomStatus == .loading && rooms.isEmpty && visible.isEmpty {
                 DockLoadingIndicator().controlSize(.mini).accessibilityLabel("Loading group chats")
             }
         }
         .onAppear { work.update(runtime.liveBotWork) }
         .onReceive(runtime.liveBotWorkUpdates) { work.update(runtime.liveBotWork) }
-        .modifier(GatewayRoomRefresh(source: source, store: store, status: $roomStatus))
+        .modifier(
+            AgentDirectoryLead(
+                enabled: leads, source: source, roster: roster, folders: folders,
+                status: run?.roomStatus ?? $localRoomStatus)
+        )
         .onReceive(store.sidebarInventoryChanges) { _ in revision &+= 1 }
-        .onChange(of: roster.bots, initial: true) { _, value in folders.sync(value, model: roster) }
         if !showsGatewayHeader || isExpanded || !needle.isEmpty {
-            let items =
-                BotChatsOrdering.items([], rooms: rooms.map { ($0, store.lastMessages[$0.id]?.date ?? $0.updatedAt) })
-                + visible.map(BotChatsItem.bot)
-            let groups = grouping.groups(
-                sessions, scopeProfileID: runtime.profileScopeID, bots: bots)
-            if items.isEmpty && roomStatus == .ready && (folders.folders.isEmpty || !needle.isEmpty) {
+            let items = content.items
+            if leads && items.isEmpty && roomStatus == .ready && (folders.folders.isEmpty || !needle.isEmpty) {
                 Text(needle.isEmpty ? "No agents or group chats" : "No matching agents or groups")
                     .dockFont(.metadata).foregroundStyle(style.secondaryText)
-            } else if roomStatus != .ready && roomStatus != .loading {
+            } else if leads && roomStatus != .ready && roomStatus != .loading {
                 roomStatus.notice(
                     empty: rooms.isEmpty, searching: !needle.isEmpty, gateway: gatewayBadge.map { _ in source.name })
             }
-            let sections = BotChatsOrdering.sections(
-                items, folders: folders.folders, botSections: folders.botSections, isSearching: !needle.isEmpty)
-            let directory = BotDirectoryOrder(
-                sections: sections, order: order, gateway: prefix, sort: sort, sessions: groups)
+            let sections = content.sections
+            let directory = run.map { content.directory.restricted(to: $0.ids) } ?? content.directory
             if !needle.isEmpty {
                 ForEach(directory.root) { result in
                     if case .item(let item) = result { entry(item, groups: groups, board: board) }
@@ -202,7 +203,8 @@ struct SessionAgentDirectory<SessionRow: View>: View {
             } else {
                 BotFolderRoster(
                     folders: folders, gatewayID: source.gatewayID, visibleBots: bots, style: style,
-                    sections: sections, directory: directory, renameRequest: $renameRequest
+                    sections: sections, directory: directory, renameRequest: $renameRequest,
+                    mixedPlace: run?.place, mixedStep: run?.step
                 ) { item in
                     entry(item, groups: groups, board: board)
                 }
@@ -404,6 +406,66 @@ struct SessionAgentDirectory<SessionRow: View>: View {
     }
 }
 
+enum AgentDirectoryContent {
+    /// The agents, group chats and folders one gateway shows, in display order.
+    @MainActor static func make(
+        order: DockProfilePickerOrder, bots: [BotSummary], roster: BotModeModel, folders: BotFolderStore,
+        scope: String?, query: String, sort: ChatListSort, groups: [String: [HermesSession]], prefix: String
+    ) -> (
+        visible: [BotSummary], rooms: [GroupRoom], items: [BotChatsItem],
+        sections: (folders: [BotFolderSection], loose: [BotChatsItem]), directory: BotDirectoryOrder
+    ) {
+        let store = roster.groupChats
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = order.ordered(bots).filter {
+            (scope == nil || $0.id == scope) && (needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle))
+        }
+        let rooms = store.rooms.filter {
+            BotChatsOrdering.includes($0, profile: scope)
+                && (needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle))
+        }
+        let items =
+            BotChatsOrdering.items([], rooms: rooms.map { ($0, store.lastMessages[$0.id]?.date ?? $0.updatedAt) })
+            + visible.map(BotChatsItem.bot)
+        let sections = BotChatsOrdering.sections(
+            items, folders: folders.folders, botSections: folders.botSections, isSearching: !needle.isEmpty)
+        let directory = BotDirectoryOrder(
+            sections: sections, order: order, gateway: prefix, sort: sort, sessions: groups)
+        return (visible, rooms, items, sections, directory)
+    }
+}
+
+/// One stretch of a Mixed agent list that comes from a single gateway.
+struct AgentDirectoryRun {
+    /// This gateway's top-level entry IDs in the stretch, in order.
+    let ids: [String]
+    /// A gateway's first stretch refreshes its group chats and shows its notices.
+    let isLead: Bool
+    let roomStatus: Binding<GatewayRoomStatus>
+    /// Places a dragged top-level entry beside one of this stretch's keys, or after the stretch for nil.
+    let place: (DirectoryDrag, _ target: String?, _ after: Bool) -> Void
+    let step: (String, AccessibilityAdjustmentDirection) -> Void
+}
+
+/// Group-chat refresh and folder sync run once per gateway, not once per stretch.
+private struct AgentDirectoryLead: ViewModifier {
+    let enabled: Bool
+    let source: GatewayBotListSource
+    let roster: BotModeModel
+    let folders: BotFolderStore
+    let status: Binding<GatewayRoomStatus>
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .modifier(GatewayRoomRefresh(source: source, store: roster.groupChats, status: status))
+                .onChange(of: roster.bots, initial: true) { _, value in folders.sync(value, model: roster) }
+        } else {
+            content
+        }
+    }
+}
+
 /// One hover tracker per agent row, so its tools can mount only while the pointer is on it.
 private struct AgentRowHover<Content: View>: View {
     @ViewBuilder let content: (Bool) -> Content
@@ -464,5 +526,44 @@ private struct SessionAgentBranch: Shape {
             path.addLine(to: CGPoint(x: 0, y: rect.height))
         }
         return path
+    }
+}
+
+/// One `SidebarAgentSessions` per gateway prefix, so a Mixed list's date order reuses grouping work.
+@MainActor final class MixedAgentGroupings {
+    private var byPrefix: [String: SidebarAgentSessions] = [:]
+
+    func groups(
+        _ prefix: String, _ sessions: [HermesSession], scopeProfileID: String?, bots: [BotSummary]
+    ) -> [String: [HermesSession]] {
+        let grouping = byPrefix[prefix] ?? SidebarAgentSessions()
+        byPrefix[prefix] = grouping
+        return grouping.groups(sessions, scopeProfileID: scopeProfileID, bots: bots)
+    }
+}
+
+/// A stretch of consecutive Mixed entries from one gateway. The first stretch per gateway leads:
+/// it owns that gateway's refresh and notices. A gateway with no entries still gets an empty lead.
+struct MixedAgentRuns: Equatable {
+    let prefix: String
+    let ids: [String]
+    let isLead: Bool
+    var id: String { prefix + "#" + (ids.first ?? "") }
+
+    static func split(_ entries: [(prefix: String, id: String)], prefixes: [String]) -> [MixedAgentRuns] {
+        var runs: [(prefix: String, ids: [String])] = []
+        for entry in entries {
+            if runs.last?.prefix == entry.prefix {
+                runs[runs.count - 1].ids.append(entry.id)
+            } else {
+                runs.append((entry.prefix, [entry.id]))
+            }
+        }
+        var led = Set<String>()
+        var result = runs.map { run in
+            MixedAgentRuns(prefix: run.prefix, ids: run.ids, isLead: led.insert(run.prefix).inserted)
+        }
+        result += prefixes.filter { !led.contains($0) }.map { MixedAgentRuns(prefix: $0, ids: [], isLead: true) }
+        return result
     }
 }
