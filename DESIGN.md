@@ -540,10 +540,11 @@ header style serves every group; do not mix title-case disclosure rows with
 uppercase labels in the same pane.
 Chats sidebar section headers (Recents, Agents & Groups, Pinned, Projects,
 Automations, and the status sections) are quiet: a 12pt `metadataText` icon
-(the layout picker's icon for the same group) leads a 13pt regular label in
-`secondaryText`. The icon separates sections from session rows, so the label
-stays lighter than session titles. In All, a hairline `divider` rule, inset
-12pt, sits above every section header after the first.
+(the layout picker's icon for the same group) leads the default 12pt medium
+section label in `secondaryText`. The icon and divider, not a heavier weight,
+separate sections from session rows. In All, hairline `divider` rules, inset
+12pt, frame only expanded sections: one above the section's header and one
+above the next section's header. Collapsed sections next to each other have no rule.
 
 **Page header anatomy.** Full workspace destinations start with a text title
 and subtitle aligned to the page gutter, with actions on the right and a
@@ -2647,10 +2648,10 @@ and project summaries; the notch uses the same session activity state.
 Each session row shows at most one status mark below the timestamp. Approval, clarification, running, and failure
 icons take precedence over the unread count. An unseen failed turn from history
 shows a red triangle using `dockDestructive` in that slot, including in All profiles. Use a 14pt status mark and let unread counts grow inward.
-Use 13pt semibold primary text for Chats section headings. Give ordinary session titles
+Give ordinary session titles
 secondary text and timestamps metadata text. Use primary text for selected, unread,
 failed and input-requesting sessions. Keep inline editing at full contrast.
-Align session titles with the section heading. Use regular 13pt navigation text for session titles, inline renaming, Needs you titles, and Main chat. Keep previews at the 12pt body size. Replace the time with actions on hover or focus.
+Align session titles with the section heading. Use the standard 12pt `rowTitle` for session titles, inline renaming, Needs you titles, agent names, and Main chat. Use 11pt `metadata` for previews, matching the timestamps. Replace the time with actions on hover or focus.
 Use a subtle rounded selection fill without a border. Give the agent avatar and gateway icon separate circular badges with 14pt content and equal compact insets. Keep project and source in separate compact pills, with the colored folder and project name together. Space the badges and pills 2pt apart as one cluster, with a wider gap before the detail text. Keep the message excerpt in the hover card. The hover card also names the full model beside its provider mark, including models without a known mark, and shows Started and Updated times when they differ. Let the project name use the space left by the badges, source, and trailing status. Use this same row under agents and projects.
 Opening the session acknowledges
 the history warning while retaining error details in the transcript.

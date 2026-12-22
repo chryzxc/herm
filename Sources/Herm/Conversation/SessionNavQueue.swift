@@ -1697,7 +1697,7 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private func overviewSection(
-        _ section: SessionRailSection, expanded: Binding<Bool>, isFirst: Bool,
+        _ section: SessionRailSection, expanded: Binding<Bool>, followsOpenSection: Bool,
         conversations: [HermesSession], automations: [HermesSession],
         statuses: [String: SidebarSessionStatus], style: DockThemePalette
     ) -> some View {
@@ -1706,7 +1706,9 @@ struct SessionNavQueue: View, Equatable {
         let list =
             open && (section == .recents || section == .automations)
             ? conversationList(type == .automation ? automations : conversations, type: type, statuses: statuses) : nil
-        return SessionSidebarOverviewSection(expanded: open, divider: isFirst ? nil : style.divider) {
+        return SessionSidebarOverviewSection(
+            expanded: open, divider: open || followsOpenSection ? style.divider : nil
+        ) {
             if let list {
                 conversationListRows(list, type: type, statuses: statuses, style: style)
             } else if section == .pinned {
@@ -1718,7 +1720,7 @@ struct SessionNavQueue: View, Equatable {
             }
         } header: {
             DockSectionHeader(
-                title: section.title, count: list?.count, isExpanded: expanded, style: style, titleRole: .navigation,
+                title: section.title, count: list?.count, isExpanded: expanded, style: style,
                 icon: section.icon, isQuiet: true
             ) {
                 if let list {
@@ -1793,13 +1795,16 @@ struct SessionNavQueue: View, Equatable {
                 connectionStatuses
                 if selectedGatewayIsReady {
                     let sections = navigationState.sectionOrder.filter(\.isOverviewSection)
+                    // Dividers frame only open sections: above each one and above the section after it.
+                    let expanded = { (section: SessionRailSection) in
+                        disclosure.binding(for: section, rendered: expandedSections.contains(section))
+                    }
                     SessionSidebarSectionStack {
-                        ForEach(sections, id: \.self) { section in
+                        ForEach(Array(sections.enumerated()), id: \.element) { index, section in
                             overviewSection(
                                 section,
-                                expanded: disclosure.binding(
-                                    for: section, rendered: expandedSections.contains(section)),
-                                isFirst: section == sections.first,
+                                expanded: expanded(section),
+                                followsOpenSection: index > 0 && expanded(sections[index - 1]).wrappedValue,
                                 conversations: conversations, automations: automations, statuses: statuses,
                                 style: style
                             )
@@ -2412,7 +2417,7 @@ struct SessionNavQueue: View, Equatable {
                     && (count > 0
                         || (message == nil && unavailablePeers.isEmpty && !archiveLoading && !attentionLoading))
                     ? count : nil,
-                isExpanded: expanded, style: style, titleRole: .navigation, icon: section.icon,
+                isExpanded: expanded, style: style, icon: section.icon,
                 isQuiet: true
             )
             .frame(maxWidth: .infinity)

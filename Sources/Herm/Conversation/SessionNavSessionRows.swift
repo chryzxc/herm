@@ -70,7 +70,7 @@ struct SessionNavConversationSessionRow: View, Equatable {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(session.displayTitle)
-                    .dockFont(.navigation)
+                    .dockFont(.rowTitle)
                     .foregroundStyle(
                         style.sessionTitleColor(
                             selected: isSelected, unread: session.hasUnreadUpdate || attentionDot != nil)
@@ -97,7 +97,7 @@ struct SessionNavConversationSessionRow: View, Equatable {
             }
             if let preview = session.displayPreview {
                 Text(preview)
-                    .dockFont(.body)
+                    .dockFont(.metadata)
                     .foregroundStyle(style.secondaryText)
                     .lineLimit(1)
             }
@@ -246,7 +246,7 @@ struct SessionNavProjectList: View {
                 )
                 .frame(width: 16)
                 Text(group.title)
-                    .dockFont(.navigation)
+                    .dockFont(.rowTitle)
                     .foregroundStyle(style.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -623,7 +623,7 @@ struct SessionNavBotSessionRow: View, Equatable {
                 HStack(spacing: 6) {
                     Text(bot.name)
                         .underline(rowFocused)
-                        .dockFont(.navigation)
+                        .dockFont(.rowTitle)
                         .foregroundStyle(
                             style.sessionTitleColor(
                                 selected: isSelected || rowFocused, unread: session.hasUnreadUpdate,
@@ -645,7 +645,7 @@ struct SessionNavBotSessionRow: View, Equatable {
                 HStack(spacing: 6) {
                     if let gatewayName { SessionGatewayIcon(name: gatewayName, isLocal: isLocalGateway) }
                     if let preview {
-                        Text(preview).dockFont(.body).foregroundStyle(style.metadataText).lineLimit(1)
+                        Text(preview).dockFont(.metadata).foregroundStyle(style.metadataText).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                     SidebarSessionStatusIndicator(session: session, status: sessionStatus).fixedSize()
@@ -902,7 +902,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             if isEditingTitle {
                 DockTextField("Session title", text: $titleDraft)
                     .textFieldStyle(.plain)
-                    .dockFont(.navigation)
+                    .dockFont(.rowTitle)
                     .foregroundStyle(style.primaryText)
                     .focused($titleFieldFocused)
                     .onSubmit { submitRename() }
@@ -914,7 +914,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                 }
             } else {
                 Text(session.displayTitle)
-                    .dockFont(.navigation)
+                    .dockFont(.rowTitle)
                     .foregroundStyle(
                         style.sessionTitleColor(
                             selected: isSelected || isHovered || rowFocused,

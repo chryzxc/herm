@@ -642,7 +642,7 @@ struct DockSectionHeader<Actions: View>: View {
     /// A tinted lead icon marks a prominent, scannable group title.
     var icon: Ph? = nil
     var tint: Color = .dockAccent
-    /// A muted lead icon and regular label: the icon, not the type weight,
+    /// A muted lead icon and default-weight label: the icon, not a heavier weight,
     /// separates the group from the session rows under it.
     var isQuiet = false
     @ViewBuilder var actions: () -> Actions
@@ -699,7 +699,7 @@ struct DockSectionHeader<Actions: View>: View {
                 DockIcon(icon, size: 12, color: isQuiet ? style.metadataText : tint)
             }
             Text(title)
-                .dockFont(titleRole, weight: prominentTitle ? .semibold : isQuiet ? .regular : .medium)
+                .dockFont(titleRole, weight: prominentTitle ? .semibold : .medium)
                 .underline(labelFocused && !isHovering)
                 .textCase(capsLabel ? .uppercase : nil)
                 .tracking(capsLabel ? 1 : 0)

@@ -89,7 +89,7 @@ private struct SessionAgentLivePreview: View {
 
     var body: some View {
         if let preview = SessionAgentDetail.preview(bot: bot, status: status, work: work[bot.id]) {
-            Text(preview).dockFont(.body)
+            Text(preview).dockFont(.metadata)
         }
     }
 }
@@ -309,7 +309,7 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                     )
                     .overlay(alignment: .bottomTrailing) { gatewayBadge.offset(x: 2, y: 2) }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(bot.name).dockFont(.body, weight: .semibold)
+                        Text(bot.name).dockFont(.rowTitle)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if status == .working || status == .blocked {
                             SessionAgentLivePreview(work: work, bot: bot, status: status)
@@ -317,7 +317,7 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                         } else if let preview = SessionAgentDetail.preview(bot: bot, status: status, work: []),
                             !expanded || preview != latest?.displayTitle
                         {
-                            Text(preview).dockFont(.body).foregroundStyle(style.secondaryText)
+                            Text(preview).dockFont(.metadata).foregroundStyle(style.secondaryText)
                         }
                     }.lineLimit(1)
                 }
