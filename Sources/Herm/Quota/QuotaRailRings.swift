@@ -120,9 +120,8 @@ struct QuotaRailRings: View {
                                 canMoveDown: ordered.last?.provider != ring.provider,
                                 onMove: { move(ring.provider, by: $0) }
                             )
-                            .scaleEffect(isDragging && DockMotion.isEnabled(reduceMotion: reduceMotion) ? 1.045 : 1)
                             .offset(y: isDragging ? dragOffset : 0)
-                            .zIndex(isDragging ? 1 : 0)
+                            .dockDragLift(isDragging, scale: 1.08)
                             .simultaneousGesture(reorderGesture(for: ring.provider))
                         }
                     }

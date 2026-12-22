@@ -1298,6 +1298,14 @@ diagnostics, history, and setup guidance follow it.
 - Disable the system focus ring at themed roots and on custom focusable views.
   Keep keyboard navigation visible with a title underline, a short marker below
   an action, or a row fill. Keep text carets and selection visible.
+- Drag and drop share one language from `DockDragMotion.swift`. An item a custom
+  gesture moves pops with `.dockDragLift` (scale, shadow, raised z-order, a
+  `DockMotion.lift` spring back on release) while its neighbours reflow. A system
+  drag image gets `.dockDragPreviewChrome()` so it reads as lifted. A drop target
+  uses `.dockDropSlot`: the row slides 5pt away from the insertion edge and an
+  accent bar with a ring opens in the gap. Only the drawing moves, so the drop
+  frame and its before/after halves stay stationary. With Reduce Motion the bar
+  appears without the lift or slide.
 
 ### Async action feedback
 

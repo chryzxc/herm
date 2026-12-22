@@ -384,9 +384,8 @@ private struct LiftedRow: ViewModifier {
                     .fill(style.surface4)
                     .opacity(isLifted ? 1 : 0)
             )
-            .scaleEffect(isLifted && scales ? 1.012 : 1)
             .offset(x: axis == .horizontal ? offset : 0, y: axis == .vertical ? offset : 0)
-            .zIndex(isLifted ? 1 : 0)
+            .dockDragLift(isLifted, scale: scales ? 1.03 : 1)
     }
 }
 

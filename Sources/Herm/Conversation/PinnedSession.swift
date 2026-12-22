@@ -86,17 +86,7 @@ struct PinnedSessionReorderTarget: ViewModifier {
             } action: {
                 height = $0
             }
-            .overlay(alignment: after ? .bottom : .top) {
-                Capsule()
-                    .fill(Color.dockAccent)
-                    .frame(height: 2)
-                    .scaleEffect(x: isTargeted ? 1 : 0.6, anchor: .leading)
-                    .opacity(isTargeted ? 1 : 0)
-                    .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.16), value: isTargeted)
-                    .dockPadding(.horizontal, DockSidebarListMetrics.rowLeading)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            .dockDropSlot(active: isTargeted, after: after)
             .onDrop(
                 of: [PinnedSessionDrag.pasteboardType],
                 delegate: SidebarListDropDelegate(

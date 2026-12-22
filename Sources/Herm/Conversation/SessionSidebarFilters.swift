@@ -20,6 +20,21 @@ extension SessionRailSection {
         }
     }
 
+    /// Matches the layout picker's icons for the same groups.
+    var icon: Ph {
+        switch self {
+        case .pinned: .pushPin
+        case .recents: .chatCircleText
+        case .agents: .usersThree
+        case .projects: .folder
+        case .automations: .clock
+        case .unread: .envelopeSimple
+        case .needsYou: .bellRinging
+        case .running: .circleNotch
+        case .archived: .archive
+        }
+    }
+
     private var bit: Int { Self.filterOptions.firstIndex(of: self).map { 1 << $0 } ?? 0 }
     func isVisible(in hidden: Int) -> Bool { hidden & bit == 0 }
     func toggled(in hidden: Int) -> Int { hidden ^ bit }

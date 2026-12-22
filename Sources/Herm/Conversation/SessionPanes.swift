@@ -82,8 +82,8 @@ extension View {
                 }
                 .dockCard(padding: 10, isActive: true)
                 // Upright, with room around it: the preview is rasterized to its own bounds, so a
-                // tilt or a flush border clips the card's corners and stroke.
-                .dockPadding(6)
+                // tilt or a flush border clips the card's corners, stroke and shadow.
+                .dockDragPreviewChrome()
             }
             .modifier(DockDragCursor(isEnabled: isEnabled, isDragging: false))
         } else {

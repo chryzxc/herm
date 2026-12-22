@@ -64,7 +64,7 @@ extension View {
                     .frame(maxWidth: 260, alignment: .leading)
             }
             .dockCard(padding: 10, isActive: true)
-            .dockPadding(6)
+            .dockDragPreviewChrome()
         }
         .modifier(DockDragCursor(isEnabled: true, isDragging: false))
     }

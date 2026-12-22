@@ -223,10 +223,8 @@ struct SessionNavRail: View {
                             .contextMenu {
                                 Button("Unpin \(title(item)) from sidebar", icon: .pushPinSlash) { togglePin(item) }
                             }
-                            .scaleEffect(isDragging && DockMotion.isEnabled(reduceMotion: reduceMotion) ? 1.045 : 1)
-                            .shadow(color: .black.opacity(isDragging ? 0.18 : 0), radius: 4, y: 2)
                             .offset(y: isDragging ? dragOffset : 0)
-                            .zIndex(isDragging ? 1 : 0)
+                            .dockDragLift(isDragging, scale: 1.08)
                             .simultaneousGesture(reorderGesture(for: item))
                     }
                     destination(

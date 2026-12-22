@@ -288,20 +288,26 @@ enum BotFolderMotion {
     static let springLoadDelay = Duration.milliseconds(650)
 }
 
-struct SidebarReorderDragPreview: View {
+struct SidebarReorderDragPreview<Leading: View>: View {
     let title: String
-    let icon: Ph
+    @ViewBuilder let leading: Leading
 
     var body: some View {
         HStack(spacing: 6) {
-            DockIcon(icon, size: 12)
+            leading
             Text(title).dockFont(.body).lineLimit(1)
         }
         .foregroundStyle(Color.dockPrimaryText)
         .frame(maxWidth: 260)
         .fixedSize()
         .dockPill(tint: .dockOpaqueCanvas, solid: true, outline: .dockBorderStrong)
-        .dockPadding(6)
+        .dockDragPreviewChrome()
+    }
+}
+
+extension SidebarReorderDragPreview where Leading == DockIcon {
+    init(title: String, icon: Ph) {
+        self.init(title: title) { DockIcon(icon, size: 12) }
     }
 }
 

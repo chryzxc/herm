@@ -124,6 +124,7 @@ struct TaskProjectReorderRow<Content: View>: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(width: rowWidth)
         .dockCard(padding: 0, isActive: true, isSolid: true)
+        .dockDragPreviewChrome()
         .accessibilityHidden(true)
     }
 

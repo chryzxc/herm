@@ -391,7 +391,7 @@ struct SessionRailSectionReorder: ViewModifier {
         let type = SessionRailSection.pasteboardType.rawValue
         content
             .contentShape(Rectangle())
-            .draggable(section) { Text(section.title).dockPill().dockPadding(6) }
+            .draggable(section) { SidebarReorderDragPreview(title: section.title, icon: section.icon) }
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
             } action: {
@@ -421,24 +421,6 @@ extension View {
 
     /// Keep the measured drop region fixed, even when several sections share the viewport.
     func sidebarInsertionMarker(active: Bool, after: Bool = false) -> some View {
-        overlay(alignment: after ? .bottom : .top) {
-            SidebarInsertionMarker(active: active)
-        }
-    }
-}
-
-private struct SidebarInsertionMarker: View {
-    let active: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Rectangle()
-            .fill(Color.dockAccent)
-            .frame(height: 2)
-            .scaleEffect(x: active ? 1 : 0.6, anchor: .leading)
-            .opacity(active ? 1 : 0)
-            .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.16), value: active)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        dockDropSlot(active: active, after: after)
     }
 }
