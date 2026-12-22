@@ -2079,10 +2079,13 @@ extension DockModel {
                     let owner = DesignOwner(self), let receipt = DesignCommand.receipt(result, key: owner.file.key)
                 {
                     let key = owner.file.key
-                    if !activeToolCalls.contains(where: {
-                        $0.name == "terminal" && $0.isComplete
-                            && DesignCommand.receipt($0.result ?? "", key: key) != nil
-                    }) {
+                    // `open` only fetches instructions; reveal on the turn's first real artboard save.
+                    if receipt == .saved,
+                        !activeToolCalls.contains(where: {
+                            $0.name == "terminal" && $0.isComplete
+                                && DesignCommand.receipt($0.result ?? "", key: key) == .saved
+                        })
+                    {
                         revealInspector(.design, agentRequest: true)
                     }
                     if receipt == .saved {

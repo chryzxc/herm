@@ -56,8 +56,8 @@ enum DesignCommand {
             let command = try? HermesCLICommand([executable, "--design", file.key]).rendered()
         else { return text }
         return text + "\n\n<herm-design>\n" + """
-            Infer the requested deliverable from the conversation, including follow-ups. For an editable visual draft or revision, use Herm Canvas by default. Respect the user's requested medium. Skip Canvas for implementation, discussion or critique alone.
-            To start, run this alone in the local terminal for instructions: \(command) open
+            Use Herm Canvas only when the user asks for a visual design: a poster, mockup, layout, artwork, or a follow-up revising an earlier canvas design. Respect the user's requested medium. For anything else, including code, UI implementation, questions, discussion or critique, ignore this block and do not run the command.
+            For a visual design, run this alone in the local terminal for instructions: \(command) open
             </herm-design>
             """
     }

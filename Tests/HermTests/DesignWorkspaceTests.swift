@@ -287,7 +287,7 @@ struct DesignWorkspaceTests {
     }
 
     @Test(arguments: ["design-chat", "saved-chat"], [true, false])
-    func onlyFirstLiveCanvasActionOpensTheOwningInspector(stored: String, openFirst: Bool) throws {
+    func onlyFirstCanvasSaveOpensTheOwningInspector(stored: String, openFirst: Bool) throws {
         let suite = "design-reveal-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -322,7 +322,8 @@ struct DesignWorkspaceTests {
         send("invalid", valid: false)
         #expect(reveals == 0)
         send("first")
-        #expect(reveals == 1)
+        // Reading instructions (open) must not pop the canvas; only a real save does.
+        #expect(reveals == (openFirst ? 0 : 1))
         #expect((model.designDrafts.livePublication == nil) == openFirst)
         send("second")
         #expect(model.designDrafts.livePublication != nil)
