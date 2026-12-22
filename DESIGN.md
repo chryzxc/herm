@@ -1312,7 +1312,9 @@ diagnostics, history, and setup guidance follow it.
   uses `.dockDropSlot`: the row slides 5pt away from the insertion edge and an
   accent bar with a ring opens in the gap. Only the drawing moves, so the drop
   frame and its before/after halves stay stationary. With Reduce Motion the bar
-  appears without the lift or slide.
+  appears without the lift or slide. During any system drag, `DockDragAutoscroller`
+  scrolls the innermost scroll view under the pointer while it is held within 28pt
+  of an edge that still has content beyond it, vertically or horizontally.
 
 ### Async action feedback
 

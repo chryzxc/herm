@@ -50,6 +50,12 @@ enum DockEdgeAutoscroll {
         return delta
     }
 
+    /// A clip-space point measured from the visible top-left, so the start band is the top
+    /// whether or not the clip is flipped.
+    static func topLeft(_ point: CGPoint, in bounds: CGRect, isFlipped: Bool) -> CGPoint {
+        CGPoint(x: point.x - bounds.minX, y: isFlipped ? point.y - bounds.minY : bounds.maxY - point.y)
+    }
+
     /// Content travel in row coordinates since `startOrigin`; negative goes toward the start.
     static func travel(from startOrigin: CGFloat, to origin: CGFloat, isFlipped: Bool) -> CGFloat {
         (origin - startOrigin) * (isFlipped ? 1 : -1)
@@ -145,5 +151,74 @@ struct DockScrollViewProbe: NSViewRepresentable {
             onAttach = {}
             onDetach = {}
         }
+    }
+}
+
+/// Edge autoscroll for every system drag (`.draggable`, `onDrop`) Herm starts: SwiftUI scroll views
+/// never scroll on their own while a drag session holds the pointer near their edge.
+/// The innermost scroll view under the pointer that can still move along an edge scrolls one step per tick.
+@MainActor
+final class DockDragAutoscroller {
+    static let shared = DockDragAutoscroller()
+    private var monitor: Any?
+    private var timer: Timer?
+    private var dragChangeCount = 0
+
+    func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged]) { [weak self] event in
+            self?.handle(event)
+            return event
+        }
+    }
+
+    private func handle(_ event: NSEvent) {
+        if event.type == .leftMouseDown {
+            dragChangeCount = NSPasteboard(name: .drag).changeCount
+            return
+        }
+        guard timer == nil else { return }
+        // Common modes keep the timer firing inside the drag session's tracking loop.
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
+            MainActor.assumeIsolated { DockDragAutoscroller.shared.tick() }
+        }
+        timer.tolerance = 0.005
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func tick() {
+        guard NSEvent.pressedMouseButtons & 1 != 0 else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        // Only a real drag session writes the drag pasteboard; a gesture-driven reorder scrolls itself.
+        guard NSPasteboard(name: .drag).changeCount != dragChangeCount else { return }
+        let screenPoint = NSEvent.mouseLocation
+        guard let window = Self.window(at: screenPoint), let content = window.contentView else { return }
+        let windowPoint = window.convertPoint(fromScreen: screenPoint)
+        var view = content.hitTest(windowPoint)
+        while let scrollView = view as? NSScrollView ?? view?.enclosingScrollView {
+            let clip = scrollView.contentView
+            let bounds = clip.bounds
+            let pointer = DockEdgeAutoscroll.topLeft(
+                clip.convert(windowPoint, from: nil), in: bounds, isFlipped: clip.isFlipped)
+            let viewport = CGRect(origin: .zero, size: bounds.size)
+            for axis in [Axis.vertical, .horizontal] {
+                guard let direction = DockEdgeAutoscroll.direction(pointer: pointer, viewport: viewport, axis: axis)
+                else { continue }
+                if DockEdgeAutoscroll.scrollStep(in: scrollView, toward: direction, axis: axis) != 0 { return }
+            }
+            view = scrollView.superview
+        }
+    }
+
+    /// The frontmost Herm window under the pointer; menu-bar panels are not in `orderedWindows`.
+    private static func window(at point: NSPoint) -> NSWindow? {
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        if let window = NSApp.window(withWindowNumber: number), window.isVisible { return window }
+        let candidates = NSApp.windows.filter { $0.isVisible && $0.frame.contains(point) }
+        return candidates.first(where: \.isKeyWindow) ?? candidates.max { $0.level.rawValue < $1.level.rawValue }
     }
 }
