@@ -505,55 +505,13 @@ private struct SessionOwnerBadge: View {
     let bot: BotSummary
     let imageData: Data?
     @Environment(\.dockWorkspaceScale) private var workspaceScale
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.colorScheme) private var scheme
-    @DockChromeTheme private var chrome
-    @ObservedObject private var appearances = BotAppearanceStore.shared
-    @ObservedObject private var themes = DockThemeStore.shared
 
     var body: some View {
-        let size = DockWorkspaceScale.points(14, scale: workspaceScale)
-        if !bot.isHidden, BotAvatarView.showsHermFace(imageData, id: bot.id),
-            let image = face(size: size)
-        {
-            Image(decorative: image, scale: displayScale)
-                .resizable()
-                .frame(width: size * 1.4, height: size * 1.4)
-                .frame(width: size, height: size)
+        if !bot.isHidden, BotAvatarView.showsHermFace(imageData, id: bot.id) {
+            BotStillFace(bot: bot, size: DockWorkspaceScale.points(14, scale: workspaceScale))
         } else {
             BotAvatarView(bot: bot, imageData: imageData, size: 14, animated: false, orbits: false)
         }
-    }
-
-    private struct Key: Hashable {
-        let seed: String
-        let appearance: BotAppearance
-        let accessory: HermFaceAccessory
-        let theme: DockThemeID
-        let ink: DockThemeID
-        let scheme: ColorScheme
-        let size: CGFloat
-        let scale: CGFloat
-    }
-    private static var faces = BotAvatarCache<Key, CGImage>(countLimit: 128, byteLimit: 2 * 1024 * 1024)
-
-    private func face(size: CGFloat) -> CGImage? {
-        let appearance = appearances[bot.id] ?? appearances.standard
-        let key = Key(
-            seed: bot.faceSeed, appearance: appearance, accessory: appearance.accessory(for: bot),
-            theme: themes.selectedThemeID, ink: chrome, scheme: scheme, size: size, scale: displayScale)
-        if let cached = Self.faces[key] { return cached }
-        let renderer = ImageRenderer(
-            content: Canvas { context, _ in
-                context.translateBy(x: size * 0.2, y: size * 0.2)
-                BotFaceMark.draw(
-                    in: &context, id: key.seed, size: size, mood: .idle, pose: .rest, theme: key.theme,
-                    ink: key.ink, accessory: key.accessory, appearance: key.appearance)
-            }.frame(width: size * 1.4, height: size * 1.4).environment(\.colorScheme, scheme))
-        renderer.scale = displayScale
-        guard let image = renderer.cgImage else { return nil }
-        Self.faces.insert(image, for: key, cost: image.bytesPerRow * image.height)
-        return image
     }
 }
 

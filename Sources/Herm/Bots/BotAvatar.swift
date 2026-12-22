@@ -141,6 +141,8 @@ struct BotAvatarView: View {
     @Environment(\.botActivity) private var activity
     @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @State private var hovering = false
+    /// Set by the first hover, so leaving the avatar never cuts a gesture short.
+    @State private var wasHovered = false
 
     /// Follows the interface scale like text and icons.
     private var points: CGFloat { DockWorkspaceScale.points(size, scale: workspaceScale) }
@@ -163,6 +165,32 @@ struct BotAvatarView: View {
         let face = BotAvatarPresentation.face(
             for: status, hovered: hovering && !tracks && hover, animated: animated, hidden: bot.isHidden)
         let nativeRing = animatesToolRing && herm && face == .tool
+        // A list full of resting faces shows plain bitmaps. The gesture and motion
+        // modifiers, and the face's Canvas, mount once there is something to animate.
+        let rests =
+            herm && face == .idle && !hovering && !wasHovered && size <= BotStillFace.maximumSize
+            && indicatorFrame == nil && !indicatorLive && !(animated && appearance.idle) && !bot.isHidden
+        Group {
+            if rests {
+                BotStillFace(bot: bot, size: points)
+            } else {
+                animatedAvatar(
+                    herm: herm, status: status, face: face, appearance: appearance, tracks: tracks, hover: hover,
+                    nativeRing: nativeRing)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover {
+            hovering = hover && $0
+            if hovering { wasHovered = true }
+        }
+        .opacity(bot.isHidden ? 0.45 : 1)
+    }
+
+    private func animatedAvatar(
+        herm: Bool, status: BotMood, face: BotMood, appearance: BotAppearance, tracks: Bool, hover: Bool,
+        nativeRing: Bool
+    ) -> some View {
         Group {
             if let indicatorFrame {
                 canvas(
@@ -200,9 +228,6 @@ struct BotAvatarView: View {
                 id: bot.id, size: points, mood: status, enabled: hover && size >= 20 && (status != .idle || !tracks),
                 intensity: appearance.motion, hovered: hovering)
         )
-        .contentShape(Rectangle())
-        .onHover { hovering = hover && $0 }
-        .opacity(bot.isHidden ? 0.45 : 1)
     }
 
     private func canvas(
@@ -303,6 +328,64 @@ struct BotAvatarView: View {
             }
         }
         return misses <= 12
+    }
+}
+
+/// A resting Herm face as a cached bitmap. Each live `Canvas` keeps its own render surface,
+/// and those surfaces stall the main thread on every frame of a scrolling list.
+struct BotStillFace: View {
+    /// Larger faces appear one at a time and would crowd the lists out of the cache.
+    static let maximumSize: CGFloat = 48
+
+    let bot: BotSummary
+    let size: CGFloat
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var scheme
+    @DockChromeTheme private var chrome
+    @ObservedObject private var appearances = BotAppearanceStore.shared
+    @ObservedObject private var themes = DockThemeStore.shared
+
+    var body: some View {
+        if let image = face {
+            Image(decorative: image, scale: displayScale)
+                .resizable()
+                .frame(width: size * 1.4, height: size * 1.4)
+                .frame(width: size, height: size)
+        } else {
+            BotFaceMark(id: bot.faceSeed, size: size, accessory: appearance.accessory(for: bot), profileID: bot.id)
+        }
+    }
+
+    private var appearance: BotAppearance { appearances[bot.id] ?? appearances.standard }
+
+    private struct Key: Hashable {
+        let seed: String
+        let appearance: BotAppearance
+        let accessory: HermFaceAccessory
+        let theme: DockThemeID
+        let ink: DockThemeID
+        let scheme: ColorScheme
+        let size: CGFloat
+        let scale: CGFloat
+    }
+    private static var faces = BotAvatarCache<Key, CGImage>(countLimit: 256, byteLimit: 8 * 1024 * 1024)
+
+    private var face: CGImage? {
+        let key = Key(
+            seed: bot.faceSeed, appearance: appearance, accessory: appearance.accessory(for: bot),
+            theme: themes.selectedThemeID, ink: chrome, scheme: scheme, size: size, scale: displayScale)
+        if let cached = Self.faces[key] { return cached }
+        let renderer = ImageRenderer(
+            content: Canvas { context, _ in
+                context.translateBy(x: size * 0.2, y: size * 0.2)
+                BotFaceMark.draw(
+                    in: &context, id: key.seed, size: size, mood: .idle, pose: .rest, theme: key.theme,
+                    ink: key.ink, accessory: key.accessory, appearance: key.appearance)
+            }.frame(width: size * 1.4, height: size * 1.4).environment(\.colorScheme, scheme))
+        renderer.scale = displayScale
+        guard let image = renderer.cgImage else { return nil }
+        Self.faces.insert(image, for: key, cost: image.bytesPerRow * image.height)
+        return image
     }
 }
 

@@ -284,10 +284,12 @@ struct SessionSidebarListPerformanceTests {
                         row: { session in
                             if children {
                                 SessionNavSidebarSessionRow(
-                                    session: session, selectedSessionID: nil, sessionStatus: .none, style: style,
-                                    repositoryName: nil, isPinned: false, isActive: false, isDeleting: false,
+                                    session: session.withModelName("claude-sonnet-4-5"), selectedSessionID: nil,
+                                    sessionStatus: .none, style: style, repositoryName: "Project", isPinned: false,
+                                    isActive: false, isDeleting: false,
                                     isUpdatingVisibility: false, isRenaming: false, onSelect: { _ in },
-                                    onTogglePin: { _ in }, onRename: { _, _ in false })
+                                    onTogglePin: { _ in }, onRename: { _, _ in false },
+                                    ownerBot: bots.first)
                             }
                         })
                 let view = SessionSidebarSectionScroll { directory }
@@ -318,6 +320,7 @@ struct SessionSidebarListPerformanceTests {
                     scroll.reflectScrolledClipView(scroll.contentView)
                     host.layoutSubtreeIfNeeded()
                     host.displayIfNeeded()
+                    CATransaction.flush()
                     steps.append(Double(DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000)
                     try await Task.sleep(for: .milliseconds(8))
                 }
