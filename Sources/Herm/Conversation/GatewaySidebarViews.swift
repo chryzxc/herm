@@ -135,10 +135,6 @@ struct GatewaySidebarRows: View {
     @Environment(\.accessibilityReduceMotion) private var reduceProjectMotion
     @State private var projectLimits: [ProfileScopedID: Int] = [:]
     @State private var isLoadingOlderSessions = false
-    @State private var activeStatus: HermesStatus = .idle
-    @State private var pinningID: String?
-    @State private var renamingID: String?
-    @State private var detachedIDs: Set<String> = []
 
     var body: some View {
         switch contents {
@@ -224,10 +220,6 @@ struct GatewaySidebarRows: View {
                 .dockPadding(.leading, 12)
             }
         }
-        .onReceive(gateway.model.$status.removeDuplicates()) { activeStatus = $0 }
-        .onReceive(gateway.model.$pinningSessionID.removeDuplicates()) { pinningID = $0 }
-        .onReceive(gateway.model.$renamingSessionID.removeDuplicates()) { renamingID = $0 }
-        .onReceive(gateway.panes.$detachedSessionIDs.removeDuplicates()) { detachedIDs = $0 }
     }
 
     private func projectRows(sort: Binding<ChatListSort>) -> some View {
@@ -339,7 +331,7 @@ struct GatewaySidebarRows: View {
             ? prompt ?? statusOverride
                 ?? SidebarSessionStatusResolver.resolve(
                     session: session, summary: nil, activeSessionID: isActive ? session.id : nil,
-                    activeStatus: isActive ? activeStatus : nil, attention: nil,
+                    activeStatus: isActive ? gateway.activeStatus : nil, attention: nil,
                     seenAt: model.sidebarSessionSeenStore.seenAt(profileID: session.profileID, sessionID: session.id),
                     isProfileBaselined: false
                 ) : .none
@@ -350,14 +342,15 @@ struct GatewaySidebarRows: View {
         return SessionNavSidebarSessionRow(
             session: session, selectedSessionID: selected ? session.id : nil, sessionStatus: status,
             style: style, repositoryName: gateway.projectName(for: session), isPinned: session.isPinned,
-            isActive: isActive, isDeleting: false, isUpdatingVisibility: false, isRenaming: renamingID == session.id,
+            isActive: isActive, isDeleting: false, isUpdatingVisibility: false,
+            isRenaming: gateway.renamingSessionID == session.id,
             onSelect: {
                 gateway.markRead([$0])
                 onOpen(gateway, $0)
             }, onTogglePin: gateway.togglePin,
-            onRename: gateway.rename, isPinning: pinningID == session.id,
+            onRename: gateway.rename, isPinning: gateway.pinningSessionID == session.id,
             ownerBot: owner, ownerAvatar: owner.flatMap { bots.avatarImages[$0.id] },
-            isShownInPane: detachedIDs.contains(
+            isShownInPane: gateway.detachedSessionIDs.contains(
                 SessionPaneDrag(session: session, gatewayID: gateway.id).destination.paneID ?? ""),
             gatewayName: gateway.settings.name,
             isLocalGateway: gateway.settings.mode == .local, gatewayID: gateway.id,

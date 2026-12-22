@@ -74,6 +74,11 @@ struct AppKitScrollPhaseObserver: NSViewRepresentable {
     final class Probe: NSView {
         var onPhase: ((Bool) -> Void)?
         private var tracking = false
+        /// A mouse wheel posts no live-scroll notifications, so its discrete
+        /// events count as one scroll until they pause.
+        private var wheeling = false
+        private var wheelMonitor: Any?
+        private var wheelEnd: Task<Void, Never>?
         private weak var scroll: NSScrollView?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -91,19 +96,43 @@ struct AppKitScrollPhaseObserver: NSViewRepresentable {
                     NotificationCenter.default.removeObserver(self, name: name, object: scroll)
                 }
             }
-            if tracking {
+            if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+            wheelMonitor = nil
+            wheelEnd?.cancel()
+            if tracking || wheeling {
                 tracking = false
+                wheeling = false
                 Task { @MainActor [weak self] in
-                    guard let self, !tracking else { return }
+                    guard let self, !tracking, !wheeling else { return }
                     onPhase?(false)
                 }
             }
             scroll = next
             guard let next else { return }
+            wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                MainActor.assumeIsolated { self?.wheel(event) }
+                return event
+            }
             NotificationCenter.default.addObserver(
                 self, selector: #selector(start), name: NSScrollView.willStartLiveScrollNotification, object: next)
             NotificationCenter.default.addObserver(
                 self, selector: #selector(end), name: NSScrollView.didEndLiveScrollNotification, object: next)
+        }
+        private func wheel(_ event: NSEvent) {
+            guard event.phase.isEmpty, event.momentumPhase.isEmpty, !tracking, let scroll, event.window === window,
+                scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil))
+            else { return }
+            if !wheeling {
+                wheeling = true
+                onPhase?(true)
+            }
+            wheelEnd?.cancel()
+            wheelEnd = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(180))
+                guard let self, !Task.isCancelled, wheeling else { return }
+                wheeling = false
+                if !tracking { onPhase?(false) }
+            }
         }
         @objc private func start(_ note: Notification) {
             tracking = true

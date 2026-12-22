@@ -291,6 +291,12 @@ final class SecondaryGatewayWorkspace: Identifiable {
     }
     @ObservationIgnored private(set) var fullSessionProjectionCount = 0
     private(set) var sidebarPrompts: [ProfileScopedID: SidebarSessionStatus] = [:]
+    /// Row state mirrored once per gateway, so each remote sidebar row reads it
+    /// through Observation instead of mounting its own Combine subscriptions.
+    private(set) var activeStatus: HermesStatus = .idle
+    private(set) var pinningSessionID: String?
+    private(set) var renamingSessionID: String?
+    private(set) var detachedSessionIDs: Set<String> = []
     var activitySessions: [HermesSession] {
         sessions
             + liveSessions.values.filter { live in
@@ -520,6 +526,14 @@ final class SecondaryGatewayWorkspace: Identifiable {
             .map { [weak model] in model?.sidebarPrompts($0) ?? [:] }
             .removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] in self?.sidebarPrompts = $0 }.store(in: &paneObservations)
+        model.$status.removeDuplicates()
+            .sink { [weak self] in self?.activeStatus = $0 }.store(in: &paneObservations)
+        model.$pinningSessionID.removeDuplicates()
+            .sink { [weak self] in self?.pinningSessionID = $0 }.store(in: &paneObservations)
+        model.$renamingSessionID.removeDuplicates()
+            .sink { [weak self] in self?.renamingSessionID = $0 }.store(in: &paneObservations)
+        panes.$detachedSessionIDs.removeDuplicates()
+            .sink { [weak self] in self?.detachedSessionIDs = $0 }.store(in: &paneObservations)
         connectionObservation = model.$isHermesConnected.removeDuplicates().sink { [weak self] connected in
             guard let self, !stopped, connected != isConnected else { return }
             isConnected = connected
