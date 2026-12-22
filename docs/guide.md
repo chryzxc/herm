@@ -872,14 +872,11 @@ conversations beyond the ten recent rows. Clear the field or press Escape to res
 the normal sections. Search runs in the background against the loaded session index.
 
 Click **Pinned** beside the chat filters to see pinned chats and messages. Click it again to return to your previous list.
-Use **Show sidebar sections** in the sidebar ellipsis to choose which other sections appear.
-The menu stays open while you change multiple sections.
-**Unread**, **Needs you** (approval), **Running**, and **Archived** open directly
-in the list and follow the selected bot scope. Open **Archived** to load it and search its
-conversations. Recents is always enabled. In **Inbox**, **Sessions only**, and **Projects only**, open the **…** menu beside **Pinned** to change how you switch agents.
+Previously enabled sections still follow the selected agent. If **Archived** is visible, open it to load and search archived conversations.
+In **Inbox**, **Sessions only**, and **Projects only**, open the **…** menu beside **Pinned** to change how you switch agents.
 Herm remembers the layout on this Mac. In all three layouts, selecting an agent puts **Main chat** above the conversation list. A divider separates Main chat and its two-line preview from the sessions below. A short line on the left marks Main chat when it’s open. When the picker shows a selected agent, its avatar is hidden in Main chat, session rows and that agent’s message headers. In **Inbox**, the agent’s sessions appear directly below it. Right-click **Main chat** to refresh conversations or mark them all as read.
 
-- **Horizontal list** is the default. Click an avatar to filter chats. The **All** tile shows up to three overlapping agent avatars. Click **All** or the highlighted agent again to clear the filter. Right-click for **Open main chat**. Drag left or right to reorder agents.
+- **Horizontal list** is the default. Click an avatar to filter chats. The **All** tile shows up to three overlapping agent avatars. Click **All** or the highlighted agent again to clear the filter. Right-click for **Open main chat**. Drag left or right to reorder agents. The list stays pinned below the toolbar while chats scroll.
   With multiple gateways, each avatar shows a local or remote icon. Hover for the gateway name.
   Hold near either edge to scroll. The list and rail share the same saved order for the selected gateway.
   In **All gateways**, you can drag agents across gateways without changing the order inside each gateway.

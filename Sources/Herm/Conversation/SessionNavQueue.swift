@@ -1697,7 +1697,7 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private func overviewSection(
-        _ section: SessionRailSection, expanded: Binding<Bool>,
+        _ section: SessionRailSection, expanded: Binding<Bool>, isFirst: Bool,
         conversations: [HermesSession], automations: [HermesSession],
         statuses: [String: SidebarSessionStatus], style: DockThemePalette
     ) -> some View {
@@ -1706,24 +1706,20 @@ struct SessionNavQueue: View, Equatable {
         let list =
             open && (section == .recents || section == .automations)
             ? conversationList(type == .automation ? automations : conversations, type: type, statuses: statuses) : nil
-        return Section {
-            Group {
-                if open {
-                    if let list {
-                        conversationListRows(list, type: type, statuses: statuses, style: style)
-                    } else if section == .pinned {
-                        pinnedContent(pinnedSessionPresentation, statuses: statuses, style: style)
-                    } else if section == .agents {
-                        agentDirectory(conversations, statuses: statuses, style: style)
-                    } else if section == .projects {
-                        projectsOutline(sidebarSnapshot.linkedProjectGroups, statuses: statuses, style: style)
-                    }
-                }
+        return SessionSidebarOverviewSection(expanded: open, divider: isFirst ? nil : style.divider) {
+            if let list {
+                conversationListRows(list, type: type, statuses: statuses, style: style)
+            } else if section == .pinned {
+                pinnedContent(pinnedSessionPresentation, statuses: statuses, style: style)
+            } else if section == .agents {
+                agentDirectory(conversations, statuses: statuses, style: style)
+            } else if section == .projects {
+                projectsOutline(sidebarSnapshot.linkedProjectGroups, statuses: statuses, style: style)
             }
-            .sessionSidebarRowsUnderStickyHeader()
         } header: {
             DockSectionHeader(
-                title: section.title, count: list?.count, isExpanded: expanded, style: style, titleRole: .navigation
+                title: section.title, count: list?.count, isExpanded: expanded, style: style, titleRole: .navigation,
+                icon: section.icon, isQuiet: true
             ) {
                 if let list {
                     conversationActions(list, type: type, style: style)
@@ -1740,10 +1736,9 @@ struct SessionNavQueue: View, Equatable {
                 }
             }
             .frame(maxWidth: .infinity)
-            .dockPadding(.top, style.sectionSpacing)
+            // The header's 30pt minimum height already spaces stacked titles; extra top padding doubled the gap.
             .dockPadding(.bottom, open ? 2 : 0)
             .sessionRailReorder(section, state: navigationState)
-            .sessionSidebarStickyBackground()
             .accessibilityAddTraits(.isHeader)
         }
     }
@@ -1797,28 +1792,31 @@ struct SessionNavQueue: View, Equatable {
             if overview {
                 connectionStatuses
                 if selectedGatewayIsReady {
+                    let sections = navigationState.sectionOrder.filter(\.isOverviewSection)
                     SessionSidebarSectionStack {
-                        ForEach(navigationState.sectionOrder.filter(\.isOverviewSection), id: \.self) { section in
-                            SessionSidebarSectionScroll(holdsOneSection: true) {
-                                overviewSection(
-                                    section,
-                                    expanded: disclosure.binding(
-                                        for: section, rendered: expandedSections.contains(section)),
-                                    conversations: conversations, automations: automations, statuses: statuses,
-                                    style: style
-                                )
-                            }
+                        ForEach(sections, id: \.self) { section in
+                            overviewSection(
+                                section,
+                                expanded: disclosure.binding(
+                                    for: section, rendered: expandedSections.contains(section)),
+                                isFirst: section == sections.first,
+                                conversations: conversations, automations: automations, statuses: statuses,
+                                style: style
+                            )
                         }
                     }
                 }
             } else {
+                // The agent strip stays above the list instead of scrolling away with it.
+                if (selectedGatewayIsReady || chatLayout == .agents) && showsAgentLayoutOptions && !showsBotRail
+                    && inlineAgentLayout == .horizontal
+                {
+                    horizontalAgents(style: style)
+                        .dockPadding(.horizontal, 6)
+                }
                 SessionSidebarSectionScroll {
                     connectionStatuses
                     if selectedGatewayIsReady || chatLayout == .agents {
-                        if showsAgentLayoutOptions && !showsBotRail && inlineAgentLayout == .horizontal {
-                            horizontalAgents(style: style)
-                                .dockPauseHitTestingWhileScrolling()
-                        }
                         if chatLayout == .agents && !pinnedOnly {
                             agentDirectory(conversations, statuses: statuses, style: style)
                                 .dockPauseHitTestingWhileScrolling()
@@ -2414,7 +2412,8 @@ struct SessionNavQueue: View, Equatable {
                     && (count > 0
                         || (message == nil && unavailablePeers.isEmpty && !archiveLoading && !attentionLoading))
                     ? count : nil,
-                isExpanded: expanded, style: style, titleRole: .navigation
+                isExpanded: expanded, style: style, titleRole: .navigation, icon: section.icon,
+                isQuiet: true
             )
             .frame(maxWidth: .infinity)
             .dockPadding(.top, style.sectionSpacing)

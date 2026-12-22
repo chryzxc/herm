@@ -7,6 +7,46 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct SessionSidebarScrollInteractionTests {
+    @Test func overviewScrollKeepsTallDirectoryBelowTheHeader() async throws {
+        _ = NSApplication.shared
+        let view = SessionSidebarOverviewSection(expanded: true) {
+            // A directory is one tall child, even though it contains many rows.
+            VStack(spacing: 0) {
+                ForEach(0..<30) { index in
+                    Text("Agent \(index)").frame(height: 40)
+                }
+            }
+        } header: {
+            Text("Agents & Groups").frame(height: 40)
+        }
+        .frame(width: 300, height: 400)
+        let window = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 400),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        let host = NSHostingView(rootView: view)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        let scroll = try #require(scrollView(in: host))
+        let document = try #require(scroll.documentView)
+        let clip = scroll.contentView
+        #expect(clip.bounds.height == 360)
+        #expect(document.bounds.height == 1200)
+        let maximum = document.bounds.height - clip.bounds.height
+        for offset in [CGFloat.zero, maximum / 2, maximum] {
+            let y = document.isFlipped ? offset : maximum - offset
+            clip.scroll(to: CGPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(clip)
+            host.layoutSubtreeIfNeeded()
+            #expect(scroll.convert(scroll.bounds, to: nil).maxY == 360)
+            #expect(clip.documentVisibleRect.minY == y)
+            #expect(clip.documentVisibleRect.height == 360)
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HERM_SCROLL_PROFILE"] == "1"))
     func profilePopulatedSidebar() async throws {
         _ = NSApplication.shared
@@ -18,22 +58,19 @@ struct SessionSidebarScrollInteractionTests {
                 hasAvatar: false, isDefault: false)
         }
         let style = DockThemePalette(theme: DockThemeRuntime.current)
-        let view = SessionSidebarSectionScroll(holdsOneSection: true) {
-            Section {
-                ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
-                    SessionNavSidebarSessionRow(
-                        session: session, selectedSessionID: nil, sessionStatus: index % 5 == 0 ? .working : .none,
-                        style: style, repositoryName: "Project", isPinned: false, isActive: false,
-                        isDeleting: false, isUpdatingVisibility: false, isRenaming: false,
-                        onSelect: { _ in }, onTogglePin: { _ in }, onRename: { _, _ in false },
-                        ownerBot: agents[index % agents.count], gatewayName: "Gateway"
-                    )
-                    .equatable()
-                }
-                .sessionSidebarRowsUnderStickyHeader()
-            } header: {
-                Text("Recents").frame(height: 44).sessionSidebarStickyBackground()
+        let view = SessionSidebarOverviewSection(expanded: true) {
+            ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
+                SessionNavSidebarSessionRow(
+                    session: session, selectedSessionID: nil, sessionStatus: index % 5 == 0 ? .working : .none,
+                    style: style, repositoryName: "Project", isPinned: false, isActive: false,
+                    isDeleting: false, isUpdatingVisibility: false, isRenaming: false,
+                    onSelect: { _ in }, onTogglePin: { _ in }, onRename: { _, _ in false },
+                    ownerBot: agents[index % agents.count], gatewayName: "Gateway"
+                )
+                .equatable()
             }
+        } header: {
+            Text("Recents").frame(height: 44)
         }.frame(width: 340, height: 620)
         let host = NSHostingView(rootView: view)
         let window = NSPanel(

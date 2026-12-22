@@ -538,6 +538,12 @@ rotates 90° when expanded. Trailing actions are 24pt `DockIconButton`s; a
 refresh action passes `isBusy` so its spinner replaces the icon in place. One
 header style serves every group; do not mix title-case disclosure rows with
 uppercase labels in the same pane.
+Chats sidebar section headers (Recents, Agents & Groups, Pinned, Projects,
+Automations, and the status sections) are quiet: a 12pt `metadataText` icon
+(the layout picker's icon for the same group) leads a 13pt regular label in
+`secondaryText`. The icon separates sections from session rows, so the label
+stays lighter than session titles. In All, a hairline `divider` rule, inset
+12pt, sits above every section header after the first.
 
 **Page header anatomy.** Full workspace destinations start with a text title
 and subtitle aligned to the page gutter, with actions on the right and a
@@ -2539,7 +2545,7 @@ Pinned. Use an icon-only pin with a tooltip and accessible name in Inbox, Sessio
 Use overlapping chat bubbles for All in the menu. Reserve the four-square grid for Chat tiles.
 Anchor transient bot activity near the lower edge of search. Stack notices downward
 across gateways and clip the overlay to the session pane, clear of the window toolbar.
-In All, stack independently scrolling sections with sticky, draggable Pinned, Recents, Agents & Groups, Projects, and Automations headers. Omit gateway headings in All and show directory rows regardless of gateway collapse state in Agents & Groups. Start with Recents and Automations expanded. Keep actions in each expanded header.
+In All, stack independently scrolling sections with sticky, draggable Pinned, Recents, Agents & Groups, Projects, and Automations headers. Keep each header outside its scroll viewport so Glass clips rows at the edge without fading a whole folder or directory. Omit gateway headings in All and show directory rows regardless of gateway collapse state in Agents & Groups. Start with Recents expanded and Automations collapsed. Keep actions in each expanded header.
 Anchor the insertion line to the top or bottom half of the hovered header. Keep drop targets stationary during hover, including the last header. Animate the reorder on drop.
 Runs opens automation history directly, with refresh and mark-all-read in the view toolbar.
 Show more reveals at most ten more sessions per click in recents, runs, dated lists, agents and projects.
@@ -2549,7 +2555,8 @@ Hide the layout menu during search and in Pinned. Group the switcher menu under 
 In Projects only, put Sort, Add, and Refresh in the view toolbar alongside the pin.
 In All and Projects only, drag the project icon or name within its gateway. Dim the source, show a folder preview, and mark the insertion edge. Use folder spring motion unless Reduce Motion is enabled. A successful move switches to Manual order from the visible order. Clicking toggles disclosure. Keep trailing actions outside the drag target. Preserve hidden profile positions and keep session ordering independent.
 Newest first uses the newest loaded session in each project without fetching collapsed histories. Show the agent-filtered project tree directly below the picker, with a disclosure for each folder. Switching between Horizontal list, Agent picker,
-and Agent rail preserves the view. Default to the horizontal list. With multiple
+and Agent rail preserves the view. Default to the horizontal list. Keep it pinned above the
+scrolling list, never inside it. With multiple
 gateways, mark the lower right of each avatar with the local or remote icon
 and include the gateway name in help and accessibility text. Clicking an
 avatar in the horizontal list or rail filters by agent and gateway. Highlight

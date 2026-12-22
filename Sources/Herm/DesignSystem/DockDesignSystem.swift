@@ -642,6 +642,9 @@ struct DockSectionHeader<Actions: View>: View {
     /// A tinted lead icon marks a prominent, scannable group title.
     var icon: Ph? = nil
     var tint: Color = .dockAccent
+    /// A muted lead icon and regular label: the icon, not the type weight,
+    /// separates the group from the session rows under it.
+    var isQuiet = false
     @ViewBuilder var actions: () -> Actions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
@@ -662,7 +665,8 @@ struct DockSectionHeader<Actions: View>: View {
                 label(isExpanded: isExpanded.wrappedValue)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: toggle)
-                    .focusable(isEnabled)
+                    // Keyboard focus only, like a native button: a click must not leave the focus underline behind.
+                    .focusable(isEnabled, interactions: .activate)
                     .focusEffectDisabled()
                     .focused($labelFocused)
                     .onKeyPress(keys: [.space, .return]) { _ in
@@ -687,15 +691,15 @@ struct DockSectionHeader<Actions: View>: View {
     /// Hermes Desktop sets sidebar group labels (PINNED, SESSIONS) as tracked caps.
     private var capsLabel: Bool { theme.style.flatShell && !isContentHeader && icon == nil }
 
-    private var prominentTitle: Bool { isContentHeader || icon != nil || titleRole == .navigation }
+    private var prominentTitle: Bool { !isQuiet && (isContentHeader || icon != nil || titleRole == .navigation) }
 
     private func label(isExpanded: Bool?) -> some View {
         HStack(spacing: 6) {
             if let icon {
-                DockIcon(icon, size: 12, color: tint)
+                DockIcon(icon, size: 12, color: isQuiet ? style.metadataText : tint)
             }
             Text(title)
-                .dockFont(titleRole, weight: prominentTitle ? .semibold : .medium)
+                .dockFont(titleRole, weight: prominentTitle ? .semibold : isQuiet ? .regular : .medium)
                 .underline(labelFocused && !isHovering)
                 .textCase(capsLabel ? .uppercase : nil)
                 .tracking(capsLabel ? 1 : 0)
@@ -705,12 +709,12 @@ struct DockSectionHeader<Actions: View>: View {
                 .foregroundStyle(
                     prominentTitle
                         ? style.primaryText
-                        : (isHovering && isExpanded != nil ? style.secondaryText : style.metadataText))
+                        : (isQuiet || (isHovering && isExpanded != nil) ? style.secondaryText : style.metadataText))
             if let count {
                 Text(count > 99 ? "99+" : "\(count)")
                     .monospacedDigit()
                     .foregroundStyle(style.secondaryText)
-                    .dockPill(tint: icon == nil ? nil : tint, compact: true)
+                    .dockPill(tint: icon == nil || isQuiet ? nil : tint, compact: true)
                     .fixedSize()
             }
             if let isExpanded {
@@ -729,11 +733,11 @@ extension DockSectionHeader where Actions == EmptyView {
     init(
         title: String, count: Int? = nil, isExpanded: Binding<Bool>? = nil, style: DockThemePalette,
         isContentHeader: Bool = false, titleRole: DockTypography.Role = .body, icon: Ph? = nil,
-        tint: Color = .dockAccent
+        tint: Color = .dockAccent, isQuiet: Bool = false
     ) {
         self.init(
             title: title, count: count, isExpanded: isExpanded, style: style, isContentHeader: isContentHeader,
-            titleRole: titleRole, icon: icon, tint: tint
+            titleRole: titleRole, icon: icon, tint: tint, isQuiet: isQuiet
         ) { EmptyView() }
     }
 }
