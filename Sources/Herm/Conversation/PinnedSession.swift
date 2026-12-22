@@ -62,38 +62,34 @@ struct PinnedSessionDrag: Codable, Equatable, Transferable {
     }
 }
 
-struct PinnedSessionReorderTarget: ViewModifier {
+/// Reorderable pinned rows behind one drop destination; see `SidebarDropRows`.
+struct PinnedSessionReorderList<Row: View>: View {
+    let sessions: [HermesSession]
     let enabled: Bool
-    let move: @MainActor (PinnedSessionDrag, Bool) -> Void
+    let move: @MainActor (PinnedSessionDrag, ProfileScopedID, Bool) -> Void
+    @ViewBuilder let row: (HermesSession) -> Row
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isTargeted = false
-    @State private var after = false
-    @State private var height: CGFloat = 0
+    @State private var rows = SidebarDropRows<ProfileScopedID>()
 
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled {
-            dropTarget(content)
-        } else {
-            content
-        }
-    }
-
-    private func dropTarget(_ content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.height
-            } action: {
-                height = $0
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(sessions, id: \.[sidebarSection: "pinned"]) { session in
+                row(session).sidebarDropRow(session.scopedID, in: rows)
             }
-            .dockDropSlot(active: isTargeted, after: after)
-            .onDrop(
-                of: [PinnedSessionDrag.pasteboardType],
-                delegate: SidebarListDropDelegate(
-                    isTargeted: $isTargeted, onItem: { item, location in move(item, location.y >= height / 2) },
-                    itemType: PinnedSessionDrag.pasteboardType,
-                    onItemHover: { after = $0.y >= height / 2 },
-                    animation: DockMotion.isEnabled(reduceMotion: reduceMotion) ? BotFolderMotion.spring : nil))
+        }
+        .sidebarDropList(
+            rows, of: [PinnedSessionDrag.pasteboardType], enabled: enabled,
+            delegate: SidebarListDropDelegate(
+                isTargeted: Binding(get: { false }, set: { if !$0 { rows.mark(nil) } }),
+                onItem: { item, point in
+                    if let hit = rows.hit(point.y) { move(item, hit.id, hit.fraction >= 0.5) }
+                },
+                itemType: PinnedSessionDrag.pasteboardType,
+                onItemHover: { point in
+                    let hit = rows.hit(point.y)
+                    rows.mark(hit?.id, after: (hit?.fraction ?? 0) >= 0.5)
+                },
+                animation: DockMotion.isEnabled(reduceMotion: reduceMotion) ? BotFolderMotion.spring : nil))
     }
 }
 

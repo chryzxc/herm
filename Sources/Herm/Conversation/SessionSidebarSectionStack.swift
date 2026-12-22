@@ -91,5 +91,6 @@ struct SessionSidebarSectionScroll<Content: View>: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .coordinateSpace(name: SessionSidebarStickyBackground.coordinateSpace)
+        .sidebarDropHost()
     }
 }

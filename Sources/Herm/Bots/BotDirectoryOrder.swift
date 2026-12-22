@@ -76,15 +76,45 @@ struct BotDirectoryOrder {
     }
 }
 
-private enum DirectoryDrag: Transferable {
+enum DirectoryDrag: Transferable {
     case bot(SessionAgentDrag)
     case room(BotRoomFolderDrag)
     case folder(BotFolderDrag)
+    case pane(SessionPaneDrag)
 
+    static let types = [
+        SessionAgentDrag.pasteboardType, BotRoomFolderDrag.pasteboardType, BotFolderDrag.pasteboardType.rawValue,
+        SessionPaneDrag.pasteboardType.rawValue,
+    ]
+
+    /// Agent drags can also carry their main chat, so the chat comes last.
     static var transferRepresentation: some TransferRepresentation {
         ProxyRepresentation(importing: { (agent: SessionAgentDrag) in Self.bot(agent) })
         ProxyRepresentation(importing: { (room: BotRoomFolderDrag) in Self.room(room) })
         ProxyRepresentation(importing: { (folder: BotFolderDrag) in Self.folder(folder) })
+        ProxyRepresentation(importing: { (pane: SessionPaneDrag) in Self.pane(pane) })
+    }
+
+    enum Kind {
+        case row, folder, pane
+
+        init(_ info: DropInfo) {
+            if info.hasItemsConforming(to: [BotFolderDrag.pasteboardType.rawValue]) {
+                self = .folder
+            } else if info.hasItemsConforming(to: [SessionAgentDrag.pasteboardType, BotRoomFolderDrag.pasteboardType]) {
+                self = .row
+            } else {
+                self = .pane
+            }
+        }
+    }
+
+    var kind: Kind {
+        switch self {
+        case .bot, .room: .row
+        case .folder: .folder
+        case .pane: .pane
+        }
     }
 
     func key(gateway: String, gatewayID: String?) -> String? {
@@ -92,78 +122,43 @@ private enum DirectoryDrag: Transferable {
         case .bot(let bot): bot.gateway == gateway ? "bot:" + bot.id : nil
         case .room(let room): room.gatewayID == gatewayID ? "room:" + room.roomID : nil
         case .folder(let folder): folder.gatewayID == gatewayID ? "folder:" + folder.folderID : nil
+        case .pane: nil
         }
     }
 }
 
-struct DirectoryDropTarget: ViewModifier {
-    let directory: BotDirectoryOrder?
-    let gatewayID: String?
-    let store: BotFolderStore
-    let bots: [BotSummary]
-    let target: String?
-    var parent: String?
-    var folder: String?
-    @Binding var hover: String?
-    @State private var height: CGFloat = 0
-    @State private var targeted = false
-    @State private var draggingFolder = false
-    @State private var after = false
-    @State private var centered = false
+extension BotDirectoryOrder {
+    /// The space below the last row, where a drop lands last at the top level.
+    static let end = ""
 
-    private func inside(_ y: CGFloat) -> Bool {
-        folder != nil && y > height * 0.25 && y < height * 0.75
+    enum Drop: Equatable {
+        case place(beside: String?, after: Bool, parent: String?)
+        case file(folder: String)
     }
 
-    @ViewBuilder func body(content: Content) -> some View {
-        if let directory, directory.canReorder {
-            let types =
-                [SessionAgentDrag.pasteboardType, BotRoomFolderDrag.pasteboardType]
-                + (parent == nil ? [BotFolderDrag.pasteboardType.rawValue] : [])
-            let filing = !draggingFolder && centered
-            content
-                .onGeometryChange(for: CGFloat.self) {
-                    $0.size.height
-                } action: {
-                    height = $0
-                }
-                .sidebarInsertionMarker(active: targeted && !filing, after: after)
-                .onDrop(
-                    of: types,
-                    delegate: SidebarListDropDelegate<DirectoryDrag>(
-                        isTargeted: $targeted,
-                        onItem: { payload, point in
-                            guard let key = payload.key(gateway: directory.gateway, gatewayID: gatewayID) else {
-                                return
-                            }
-                            let file = !key.hasPrefix("folder:") && inside(point.y)
-                            directory.move(
-                                key, beside: file ? nil : target, after: point.y >= height / 2,
-                                parent: file ? folder : parent, store: store, bots: bots)
-                        },
-                        itemType: types[0], additionalItemTypes: Array(types.dropFirst()),
-                        onFolderHover: { draggingFolder = $0 },
-                        onItemHover: { point in
-                            let below = point.y >= height / 2
-                            if after != below { after = below }
-                            let center = inside(point.y)
-                            if centered != center { centered = center }
-                        })
-                )
-                .onChange(of: targeted && filing) { _, active in
-                    if active { hover = folder } else if hover == folder { hover = nil }
-                }
-                .accessibilityAdjustableAction { direction in
-                    guard let target, let rows = directory.siblings[parent ?? ""],
-                        let index = rows.firstIndex(of: target)
-                    else { return }
-                    let next = index + (direction == .increment ? 1 : -1)
-                    guard rows.indices.contains(next) else { return }
-                    directory.move(
-                        target, beside: rows[next], after: next > index, parent: parent, store: store, bots: bots)
-                }
-        } else {
-            content
+    /// What a drag over a row does. Only the middle of a folder header files a row; a folder never nests.
+    func drop(_ kind: DirectoryDrag.Kind, on key: String, fraction: CGFloat) -> Drop? {
+        let folder = key.hasPrefix("folder:") ? String(key.dropFirst("folder:".count)) : nil
+        let parent = siblings.first { !$0.key.isEmpty && $0.value.contains(key) }?.key
+        let place = Drop.place(beside: key == Self.end ? nil : key, after: fraction >= 0.5, parent: parent)
+        switch kind {
+        case .pane: return (folder ?? parent).map(Drop.file)
+        case .folder: return parent == nil ? place : nil
+        case .row:
+            if let folder, fraction > 0.25, fraction < 0.75 { return .file(folder: folder) }
+            return place
         }
+    }
+
+    /// VoiceOver's increment and decrement move the row one place among its siblings.
+    func step(_ key: String, _ direction: AccessibilityAdjustmentDirection, store: BotFolderStore, bots: [BotSummary]) {
+        guard let (parent, rows) = siblings.first(where: { $0.value.contains(key) }),
+            let index = rows.firstIndex(of: key)
+        else { return }
+        let next = index + (direction == .increment ? 1 : -1)
+        guard rows.indices.contains(next) else { return }
+        move(
+            key, beside: rows[next], after: next > index, parent: parent.isEmpty ? nil : parent, store: store,
+            bots: bots)
     }
 }

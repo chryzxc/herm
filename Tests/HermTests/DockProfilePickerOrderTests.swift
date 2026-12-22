@@ -54,6 +54,76 @@ struct DockProfilePickerOrderTests {
         #expect(outline(.manual).root.map(\.id) == ["bot:two", key, "room:room", "bot:one"])
     }
 
+    @Test func directoryDropsPlaceAtEdgesAndFileInFolders() throws {
+        let suite = "directory-drop-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bots = profiles(["one", "two"])
+        let store = BotFolderStore(defaults: defaults)
+        let folder = store.create(name: "Work")
+        let directory = BotDirectoryOrder(
+            sections: BotChatsOrdering.sections(
+                bots.map(BotChatsItem.bot), folders: store.folders, botSections: ["bot:two": folder],
+                isSearching: false),
+            order: DockProfilePickerOrder(defaults: defaults), gateway: "local", sort: .manual, sessions: [:])
+        let header = "folder:" + folder
+
+        #expect(
+            directory.drop(.row, on: "bot:one", fraction: 0.4) == .place(beside: "bot:one", after: false, parent: nil))
+        #expect(
+            directory.drop(.row, on: "bot:two", fraction: 0.6) == .place(beside: "bot:two", after: true, parent: folder)
+        )
+        #expect(directory.drop(.row, on: header, fraction: 0.5) == .file(folder: folder))
+        #expect(directory.drop(.row, on: header, fraction: 0.1) == .place(beside: header, after: false, parent: nil))
+        #expect(
+            directory.drop(.row, on: BotDirectoryOrder.end, fraction: 0.9)
+                == .place(beside: nil, after: true, parent: nil))
+        // Folders never nest, and a chat only files into a folder.
+        #expect(directory.drop(.folder, on: header, fraction: 0.5) == .place(beside: header, after: true, parent: nil))
+        #expect(directory.drop(.folder, on: "bot:two", fraction: 0.5) == nil)
+        #expect(directory.drop(.pane, on: "bot:two", fraction: 0.5) == .file(folder: folder))
+        #expect(directory.drop(.pane, on: "bot:one", fraction: 0.5) == nil)
+    }
+
+    @Test func dropRowsFindAndMarkTheNearestMountedRow() {
+        let rows = SidebarDropRows<String>()
+        let first = SidebarDropRows<String>.Row()
+        let second = SidebarDropRows<String>.Row()
+        #expect(rows.hit(5) == nil)
+        rows.report(first, id: "first", frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+        rows.report(second, id: "second", frame: CGRect(x: 0, y: 44, width: 100, height: 40))
+        #expect(rows.hit(30)?.id == "first" && rows.hit(30)?.fraction == 0.75)
+        #expect(rows.hit(43)?.id == "second" && rows.hit(43)?.fraction == 0)
+        #expect(rows.hit(500)?.fraction == 1)
+
+        rows.mark("first", after: true)
+        rows.mark("second")
+        #expect(first.after == nil && second.after == false)
+        rows.mark(nil)
+        #expect(second.after == nil)
+
+        // A stale row leaving must not drop the row that replaced it.
+        let replacement = SidebarDropRows<String>.Row()
+        rows.report(replacement, id: "first", frame: CGRect(x: 0, y: 90, width: 100, height: 40))
+        rows.remove(first, id: "first")
+        #expect(rows.hit(100)?.id == "first")
+        rows.remove(replacement, id: "first")
+        #expect(rows.hit(100)?.id == "second")
+    }
+
+    @Test func dropHostRoutesToTheListUnderThePointer() {
+        let host = SidebarDropHost()
+        let first = SidebarDropHost.Zone(frame: CGRect(x: 0, y: -50, width: 100, height: 100))
+        let second = SidebarDropHost.Zone(frame: CGRect(x: 0, y: 50, width: 100, height: 100))
+        host.add(first)
+        host.add(second)
+        #expect(host.zone(at: CGPoint(x: 10, y: 49)) === first)
+        #expect(host.zone(at: CGPoint(x: 10, y: 50)) === second)
+        #expect(host.zone(at: CGPoint(x: 10, y: 150)) == nil)
+        host.remove(second)
+        #expect(host.zone(at: CGPoint(x: 10, y: 60)) == nil)
+    }
+
     @Test func agentDirectoryDropsPersistWithinTheirGateway() throws {
         let suite = "agent-directory-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

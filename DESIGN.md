@@ -2593,7 +2593,11 @@ the choice when the list shows one gateway.
 Agent rows open on click and drag like session rows: in Manual order the drag reorders, and
 dropping it in the conversation area opens the agent's main chat as a split column. Mount the
 row's New chat and expand buttons only on hover or selection, in reserved space, and expose
-both as accessibility actions; per-row hover trackers made long rosters drop frames.
+both as accessibility actions; per-row hover trackers made long rosters drop frames. Never
+put `.onDrop` inside a scrolling chat list: it costs every scrolled frame several milliseconds.
+Use `sidebarDropList` with `sidebarDropRow`; the scroll view's `sidebarDropHost` receives the
+drag. Resting Herm faces draw as cached
+bitmaps (`BotStillFace`) and go live on hover or activity.
 Indent folder members. Drop at an edge to reorder, or in the center of a folder to file a row.
 Default to Manual order. Newest first sorts siblings by activity, including the latest child
 of an agent or folder, and leaves saved positions intact. Give reorderable pinned sessions and

@@ -2872,18 +2872,16 @@ struct SessionNavQueue: View, Equatable {
                 manual
                 ? pinnedOrder.ordered(pinned.sessions, in: scope)
                 : SidebarAgentGrouping.sortedNewestFirst(pinned.sessions, tieBreakByID: false)
-            ForEach(sessions, id: \.[sidebarSection: "pinned"]) { session in
+            PinnedSessionReorderList(sessions: sessions, enabled: manual && sessions.count > 1) {
+                source, target, after in
+                guard source.scope == scope, scope == pinnedOrderScope else { return }
+                pinnedOrder.move(
+                    source.id, relativeTo: target, after: after,
+                    sessions: pinnedSessionPresentation.sessions, in: scope)
+            } row: { session in
                 pinnedSessionRow(
                     session, statuses: statuses, style: style,
-                    drag: manual ? PinnedSessionDrag(session: SessionPaneDrag(session: session), scope: scope) : nil
-                )
-                .modifier(
-                    PinnedSessionReorderTarget(enabled: manual && sessions.count > 1) { source, after in
-                        guard source.scope == scope, scope == pinnedOrderScope else { return }
-                        pinnedOrder.move(
-                            source.id, relativeTo: session.scopedID, after: after,
-                            sessions: pinnedSessionPresentation.sessions, in: scope)
-                    })
+                    drag: manual ? PinnedSessionDrag(session: SessionPaneDrag(session: session), scope: scope) : nil)
             }
         }
         if hasRemotePins { secondaryGatewayRows(.pinned, style: style) }

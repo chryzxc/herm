@@ -515,26 +515,18 @@ extension View {
 
 private struct DockContextMenuModifier<Menu: View>: ViewModifier {
     let menu: () -> Menu
-    @State private var isOpen = false
     @State private var hovering = false
 
-    /// The catcher is an NSView; mounting it only under the pointer keeps lazy
-    /// lists from inserting one per row as they scroll.
     func body(content: Content) -> some View {
         content
             .onHover { hovering = $0 }
-            .overlay { if hovering { SecondaryClickCatcher { isOpen = true } } }
-            .dockPopover(isPresented: $isOpen, arrowEdge: .bottom) {
-                DockMenuPanel(content: menu())
-                    // Depth 1 makes nested DockMenus render as submenu rows.
-                    .environment(\.dockMenuDepth, 1)
-                    .environment(\.dockMenuDismiss, { isOpen = false })
-            }
+            .overlay { DockRowContextMenu(hovering: hovering, menu: menu) }
     }
 }
 
 /// Rows with their own hover state can defer both the native click target and
-/// the popover until needed. Keep the anchor mounted while the menu has focus.
+/// the popover until needed, so lazy lists never insert them per row as they
+/// scroll. Keep the anchor mounted while the menu has focus.
 struct DockRowContextMenu<Menu: View>: View {
     let hovering: Bool
     @ViewBuilder let menu: () -> Menu
@@ -545,6 +537,7 @@ struct DockRowContextMenu<Menu: View>: View {
             SecondaryClickCatcher { isOpen = true }
                 .dockPopover(isPresented: $isOpen, arrowEdge: .bottom) {
                     DockMenuPanel(content: menu())
+                        // Depth 1 makes nested DockMenus render as submenu rows.
                         .environment(\.dockMenuDepth, 1)
                         .environment(\.dockMenuDismiss, { isOpen = false })
                 }

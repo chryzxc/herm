@@ -317,6 +317,7 @@ struct SidebarListDropDelegate<Item: Transferable>: DropDelegate {
     let onItem: @MainActor (Item, CGPoint) -> Void
     var itemType = SessionPaneDrag.pasteboardType.rawValue
     var additionalItemTypes: [String] = []
+    var onEnter: (@MainActor (DropInfo) -> Void)?
     var onFolder: (@MainActor (BotFolderDrag) -> Void)?
     /// Called when a dragged folder (not a row) enters or leaves, so the target can open a gap.
     var onFolderHover: (@MainActor (Bool) -> Void)?
@@ -331,6 +332,7 @@ struct SidebarListDropDelegate<Item: Transferable>: DropDelegate {
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: types) }
     func dropEntered(info: DropInfo) {
         withAnimation(animation) {
+            onEnter?(info)
             if info.hasItemsConforming(to: rowTypes) { onItemHover?(info.location) }
             isTargeted = true
             if info.hasItemsConforming(to: [BotFolderDrag.pasteboardType.rawValue]) { onFolderHover?(true) }

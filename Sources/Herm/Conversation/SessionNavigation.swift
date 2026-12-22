@@ -383,9 +383,7 @@ enum SessionRailSection: String, CaseIterable, Codable, Transferable {
 struct SessionRailSectionReorder: ViewModifier {
     let section: SessionRailSection
     @ObservedObject var state: SessionNavigationState
-    @State private var isTargeted = false
-    @State private var after = false
-    @State private var height: CGFloat = 0
+    @State private var rows = SidebarDropRows<SessionRailSection>()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
@@ -393,24 +391,17 @@ struct SessionRailSectionReorder: ViewModifier {
         content
             .contentShape(Rectangle())
             .draggable(section) { SidebarReorderDragPreview(title: section.title, icon: section.icon) }
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.height
-            } action: {
-                height = $0
-            }
-            .sidebarInsertionMarker(active: isTargeted, after: after)
-            .onDrop(
-                of: [type],
+            .sidebarDropRow(section, in: rows)
+            .sidebarDropList(
+                rows, of: [type], enabled: true,
                 delegate: SidebarListDropDelegate<SessionRailSection>(
-                    isTargeted: $isTargeted,
+                    isTargeted: Binding(get: { false }, set: { if !$0 { rows.mark(nil) } }),
                     onItem: { dragged, point in
-                        state.moveSection(dragged, relativeTo: section, after: point.y >= height / 2)
+                        guard let hit = rows.hit(point.y) else { return }
+                        state.moveSection(dragged, relativeTo: section, after: hit.fraction >= 0.5)
                     },
                     itemType: type,
-                    onItemHover: { point in
-                        let below = point.y >= height / 2
-                        if below != after { after = below }
-                    },
+                    onItemHover: { rows.mark(section, after: (rows.hit($0.y)?.fraction ?? 0) >= 0.5) },
                     animation: DockMotion.isEnabled(reduceMotion: reduceMotion) ? BotFolderMotion.spring : nil))
     }
 }

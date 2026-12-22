@@ -13,6 +13,8 @@ struct BotFolderRoster<Row: View>: View {
     @State private var hoveredFolderID: String?
     /// The folder header (by id) or "loose" area a drag is over.
     @State private var dropTarget: String?
+    @State private var dropRows = SidebarDropRows<String>()
+    @State private var dragKind = DirectoryDrag.Kind.row
     /// Mark the insertion edge without moving the folder under the pointer.
     @State private var folderInsertionID: String?
     /// A dragged folder is over the area below the folders, so it would land last.
@@ -38,7 +40,7 @@ struct BotFolderRoster<Row: View>: View {
                 }
                 if !sections.folders.isEmpty {
                     Color.clear.frame(height: 28).contentShape(Rectangle())
-                        .modifier(destination(nil))
+                        .sidebarDropRow(BotDirectoryOrder.end, in: dropRows)
                 }
             } else {
                 ForEach(sections.folders) { section in
@@ -71,6 +73,15 @@ struct BotFolderRoster<Row: View>: View {
                         onFolderHover: { insertingLast = $0 }))
             }
         }
+        .sidebarDropList(
+            dropRows, of: DirectoryDrag.types, enabled: canReorder,
+            delegate: SidebarListDropDelegate<DirectoryDrag>(
+                isTargeted: Binding(get: { false }, set: { if !$0 { hoverDirectory(nil) } }),
+                onItem: dropInDirectory,
+                itemType: DirectoryDrag.types[0], additionalItemTypes: Array(DirectoryDrag.types.dropFirst()),
+                onEnter: { dragKind = DirectoryDrag.Kind($0) },
+                onItemHover: hoverDirectory)
+        )
         .animation(reduceMotion ? nil : BotFolderMotion.spring, value: folders.folders)
         .task(id: dropTarget) { await springLoadTargetFolder() }
         .onChange(of: renameRequest, initial: true) { _, id in
@@ -96,15 +107,56 @@ struct BotFolderRoster<Row: View>: View {
         renameClickMonitor = nil
     }
 
-    private func destination(_ target: String?, parent: String? = nil, folder: String? = nil) -> DirectoryDropTarget {
-        DirectoryDropTarget(
-            directory: directory, gatewayID: gatewayID, store: folders, bots: visibleBots,
-            target: target, parent: parent, folder: folder, hover: $dropTarget)
+    private var canReorder: Bool { directory?.canReorder == true }
+
+    private func directoryDrop(_ kind: DirectoryDrag.Kind, at point: CGPoint) -> (
+        key: String, drop: BotDirectoryOrder.Drop
+    )? {
+        guard let hit = dropRows.hit(point.y),
+            let drop = directory?.drop(kind, on: hit.id, fraction: hit.fraction)
+        else { return nil }
+        return (hit.id, drop)
     }
 
-    private func itemCell(_ item: BotChatsItem, parent: String? = nil) -> some View {
-        row(item)
-            .modifier(destination(item.id, parent: parent))
+    private func hoverDirectory(_ point: CGPoint?) {
+        var folder: String?
+        switch point.flatMap({ directoryDrop(dragKind, at: $0) }) {
+        case (let key, .place(_, let after, _))?: dropRows.mark(key, after: after)
+        case (_, .file(let target))?:
+            dropRows.mark(nil)
+            folder = target
+        case nil: dropRows.mark(nil)
+        }
+        if dropTarget != folder { dropTarget = folder }
+    }
+
+    private func dropInDirectory(_ payload: DirectoryDrag, at point: CGPoint) {
+        guard let directory, let drop = directoryDrop(payload.kind, at: point)?.drop else { return }
+        if case .pane(let session) = payload {
+            if case .file(let folder) = drop { moveItem(.session(session), to: folder) }
+            return
+        }
+        guard let key = payload.key(gateway: directory.gateway, gatewayID: gatewayID) else { return }
+        switch drop {
+        case .place(let target, let after, let parent):
+            directory.move(key, beside: target, after: after, parent: parent, store: folders, bots: visibleBots)
+        case .file(let folder):
+            directory.move(key, beside: nil, after: true, parent: folder, store: folders, bots: visibleBots)
+        }
+    }
+
+    @ViewBuilder private func reorderable(_ key: String, _ content: some View) -> some View {
+        if let directory, directory.canReorder {
+            content
+                .sidebarDropRow(key, in: dropRows)
+                .accessibilityAdjustableAction { directory.step(key, $0, store: folders, bots: visibleBots) }
+        } else {
+            content
+        }
+    }
+
+    private func itemCell(_ item: BotChatsItem) -> some View {
+        reorderable(item.id, row(item))
             .background {
                 if landedItemID == item.id {
                     RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
@@ -121,11 +173,10 @@ struct BotFolderRoster<Row: View>: View {
         let insertingBefore = folderInsertionID == folder.id
         let isTarget = dropTarget == folder.id && !insertingBefore
         return LazyVStack(spacing: DockSidebarListMetrics.rowSpacing) {
-            folderHeader(folder, count: section.items.count)
-                .modifier(destination("folder:" + folder.id, folder: folder.id))
+            reorderable("folder:" + folder.id, folderHeader(folder, count: section.items.count))
             if !folder.isCollapsed {
                 ForEach(section.items) { item in
-                    itemCell(item, parent: folder.id)
+                    itemCell(item)
                         .dockPadding(.leading, directory == nil ? 0 : 14)
                         // Lands by growing out of the header rather than sliding in.
                         .transition(
@@ -142,12 +193,14 @@ struct BotFolderRoster<Row: View>: View {
         .animation(reduceMotion ? nil : BotFolderMotion.hover, value: isTarget)
         .sidebarInsertionMarker(active: insertingBefore)
         .modifier(BotFolderLandingMotion(dropCount: folderDrops[folder.id] ?? 0))
-        .onDrop(
+        .sidebarDropList(
             of: directory == nil
                 ? [
                     SessionPaneDrag.pasteboardType.rawValue, BotRoomFolderDrag.pasteboardType,
                     BotFolderDrag.pasteboardType.rawValue,
                 ] : [SessionPaneDrag.pasteboardType.rawValue],
+            // A reorderable directory's own drop list also files chats.
+            enabled: !canReorder,
             delegate: SidebarListDropDelegate(
                 isTargeted: dropBinding(folder.id),
                 onItem: { item, _ in moveItem(item, to: folder.id) },
