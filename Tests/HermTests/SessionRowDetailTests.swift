@@ -55,6 +55,29 @@ struct SessionModelMarkTests {
         #expect(ProviderMark(modelName: "gemini-2.5-pro") == .icon("gemini"))
         #expect(ProviderMark(modelName: "deepseek-chat") == .deepSeek)
         #expect(ProviderMark(modelName: "openrouter/auto") == .openRouter)
+        #expect(ProviderMark(modelName: "meta-llama/llama-3.3-70b") == .icon("meta-color"))
+        #expect(ProviderMark(modelName: "solar-pro2") == .icon("upstage-color"))
+    }
+
+    /// Hermes Agent's built-in and plugin provider slugs. Only these have no published mark.
+    @Test func everyHermesProviderHasAMark() {
+        let unmarked: Set = ["moa", "custom", "actual", "router"]
+        let slugs = [
+            "nous", "fireworks", "openrouter", "novita", "lmstudio", "anthropic", "openai-codex", "openai-api",
+            "alibaba", "alibaba-coding-plan", "xai-oauth", "xiaomi", "tencent-tokenhub", "tencent-tokenplan",
+            "nvidia", "huggingface", "vertex", "deepseek", "xai", "zai", "kimi-coding", "kimi-coding-cn", "stepfun",
+            "minimax", "minimax-oauth", "minimax-cn", "ollama-cloud", "arcee", "gmi", "kilocode", "opencode-zen",
+            "opencode-go", "bedrock", "azure-foundry", "ai-gateway", "qwen-oauth", "commandcode", "deepinfra",
+            "meta-ai", "nebius-token-factory", "upstage",
+        ]
+        for slug in slugs + unmarked {
+            let mark = ProviderMark(hermesProvider: slug)
+            if case .monogram = mark {
+                #expect(unmarked.contains(slug), "\(slug) has no mark")
+            } else if case .icon(let name) = mark {
+                #expect(ProviderMark.image(named: name) != nil, "\(name).svg is not bundled")
+            }
+        }
     }
 
     @Test func unknownModelsShowNoMark() {

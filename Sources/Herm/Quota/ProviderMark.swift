@@ -68,10 +68,11 @@ extension ProviderMark {
     private static let modelFamilies: [(prefix: String, provider: String)] = [
         ("gpt", "openai"), ("chatgpt", "openai"), ("o1", "openai"), ("o3", "openai"), ("o4", "openai"),
         ("gemma", "gemini"), ("nemotron", "nvidia"), ("mimo", "xiaomi"), ("hermes", "nous"),
+        ("llama", "meta"), ("solar", "upstage"),
     ]
 
     /// Hermes provider slug prefixes → bundled icon. Providers without one
-    /// (Mixture of Agents, GMI…) keep the letter tile.
+    /// (Mixture of Agents, Actual, Router…) keep the letter tile.
     private static let bundledIcons: [(prefixes: [String], icon: String)] = [
         (["nous"], "nousresearch"),
         (["fireworks"], "fireworks-color"),
@@ -94,6 +95,12 @@ extension ProviderMark {
         (["bedrock", "aws"], "bedrock-color"),
         (["azure"], "azureai-color"),
         (["ai-gateway", "vercel"], "vercel"),
+        (["deepinfra", "deep-infra"], "deepinfra-color"),
+        (["meta"], "meta-color"),
+        (["nebius"], "nebius"),
+        (["upstage"], "upstage-color"),
+        (["gmi"], "gmicloud"),
+        (["commandcode"], "commandcode"),
     ]
 
     /// A vector mark's artwork: its 24 × 24 path, the badge inset as a fraction of
