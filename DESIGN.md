@@ -2659,16 +2659,16 @@ previews, and project names case-insensitively in the selected Bot scope. Nonemp
 search replaces the normal sections with deduplicated results in newest-first order,
 including pins and project sessions, independent of section disclosure and the recent
 row limit. A count and no-match state describe loaded sessions; projection failures
-remain visible. Clearing search or pressing Escape restores existing disclosures.
+remain visible. Above them, matching Agents and Group chats list only gateways with a
+match; a section or gateway with none is left out rather than showing its own empty or
+loading line. Clearing search or pressing Escape restores existing disclosures.
 While the first search runs, use its results heading for the loading status.
 Search is transient presentation state and does not fetch transcript history.
-The sidebar ellipsis also offers Agent switcher layout.
-Show sidebar sections remembers each section's visibility and stays open while
-checkboxes update the list. Pinned is a filter only. Its button opens chats and
-message bookmarks directly, without a section header or disclosure. Keep it out
-of the section visibility menu and ignore saved Pinned disclosure preferences.
-Unread, Needs you
-(approval), Running, and Archived collapse independently in the selected Bot scope.
+Keep Chat tiles in the sidebar title row. Put agent layout and order in the
+chat view toolbar. Preserve previously saved section visibility.
+The pin filter opens chats and message bookmarks directly without a section header
+or disclosure. Ignore saved Pinned disclosure preferences in this filter.
+When visible, Unread, Needs you, Running, and Archived collapse independently in the selected agent scope.
 They start collapsed. Recents cannot be hidden. Expanded live sections share one
 active-session read per profile while visible. Opening Archived loads the archive
 on demand. Keep its disclosure available during search and match archived rows

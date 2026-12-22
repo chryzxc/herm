@@ -552,7 +552,7 @@ struct SessionNavQueue: View, Equatable {
     }
 
     @ViewBuilder
-    private func titleActions(style: DockThemePalette) -> some View {
+    private func chatTilesButton(style: DockThemePalette) -> some View {
         if let onOpenTiles {
             Button(action: onOpenTiles) {
                 DockIcon(.squaresFour, size: DockLayout.toolbarIconSize, color: style.secondaryText)
@@ -563,37 +563,6 @@ struct SessionNavQueue: View, Equatable {
             .help("Show all chats as tiles")
             .accessibilityLabel("Chat tiles")
         }
-
-        DockMenu {
-            if showsAgentLayoutOptions {
-                DockMenu {
-                    agentLayoutChoices
-                } label: {
-                    Text("Agent switcher layout")
-                }
-            }
-            DockMenu {
-                ForEach([SessionRailSection.unread, .running, .archived], id: \.self) { option in
-                    Toggle(
-                        option.title,
-                        isOn: Binding(
-                            get: { option.isVisible(in: hiddenSidebarOptions) },
-                            set: { visible in
-                                guard visible != option.isVisible(in: hiddenSidebarOptions) else { return }
-                                hiddenSidebarOptions = option.toggled(in: hiddenSidebarOptions)
-                            })
-                    )
-                    .dockMenuKeepOpen()
-                }
-            } label: {
-                Text("Show sidebar sections")
-            }
-        } label: {
-            DockIcon(.dotsThreeVertical, size: DockLayout.toolbarIconSize, color: style.secondaryText)
-                .frame(width: DockLayout.iconControlSize, height: DockLayout.iconControlSize)
-        }
-        .help("Sidebar options")
-        .accessibilityLabel("Sidebar options")
     }
 
     /// Secondary panel: identity, new conversation, and the session lists.
@@ -606,7 +575,7 @@ struct SessionNavQueue: View, Equatable {
                     Spacer(minLength: 0)
                         .frame(maxHeight: .infinity)
                         .background { TitlebarDoubleClickArea() }
-                    titleActions(style: style)
+                    chatTilesButton(style: style)
                 }
                 .dockPadding(.leading, DockWindowChrome.sidebarToggleLeading)
                 .dockPadding(.trailing, 8)
@@ -830,7 +799,7 @@ struct SessionNavQueue: View, Equatable {
                 HStack(spacing: 2) {
                     DockSidebarToggle(isCollapsed: $isSidebarCollapsed)
                     Spacer(minLength: 0)
-                    titleActions(style: style)
+                    chatTilesButton(style: style)
                 }
                 .dockPadding(.leading, 6)
                 .dockPadding(.trailing, 12)
