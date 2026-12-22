@@ -123,7 +123,8 @@ final class SessionNavigationSelectionState: ObservableObject {
 /// Kept for the navigation lifetime, but observed only by the Chats list.
 @MainActor
 final class SessionSidebarDisclosureState: ObservableObject {
-    @Published private(set) var expandedSections: Set<SessionRailSection> = [.recents, .automations]
+    /// Automations start collapsed: scheduled runs rarely need attention at launch.
+    @Published private(set) var expandedSections: Set<SessionRailSection> = [.recents]
 
     func binding(for section: SessionRailSection, rendered isExpanded: Bool) -> Binding<Bool> {
         Binding(
