@@ -9,12 +9,17 @@ final class HermesRemoteProviderLoginService: ObservableObject {
         let url: URL
         let expires: TimeInterval
         let interval: TimeInterval
+        /// The provider redirects to the backend's own loopback address, which this
+        /// Mac cannot reach, so the user pastes the final address back.
+        var needsCallback = false
     }
 
     @Published private(set) var startInfo: Start?
-    @Published private(set) var message = "Start sign-in to check whether this backend supports device codes."
+    @Published private(set) var message = "Start sign-in to check whether this backend supports it."
     @Published private(set) var approved = false
     @Published private(set) var busy = false
+    @Published private(set) var submitting = false
+    private var submitCode: ((String) async throws -> Void)?
     @Published private(set) var cancellationInDoubt = false
     private var task: Task<Void, Never>?
     private var generation = 0
@@ -39,17 +44,22 @@ final class HermesRemoteProviderLoginService: ObservableObject {
     }
 
     static func decodeStart(_ json: [String: Any]) throws -> Start {
-        guard json["flow"] as? String == "device_code",
+        let flow = json["flow"] as? String
+        let pkce = flow == "pkce"
+        guard pkce || flow == "device_code",
             let session = json["session_id"] as? String, !session.isEmpty, session.count <= 128,
             session.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
-            let code = json["user_code"] as? String, !code.isEmpty, code.count <= 128,
-            let rawURL = json["verification_url"] as? String, let parts = URLComponents(string: rawURL),
+            let code = pkce ? "" : json["user_code"] as? String, pkce || !code.isEmpty, code.count <= 128,
+            let rawURL = json[pkce ? "auth_url" : "verification_url"] as? String,
+            let parts = URLComponents(string: rawURL),
             parts.scheme?.lowercased() == "https", parts.host?.isEmpty == false,
             parts.user == nil, parts.password == nil, let url = parts.url,
             let expires = (json["expires_in"] as? NSNumber)?.doubleValue, expires.isFinite, expires > 0,
             let interval = (json["poll_interval"] as? NSNumber)?.doubleValue, interval.isFinite, interval > 0
         else { throw unavailable() }
-        return Start(session: session, code: code, url: url, expires: min(expires, 3600), interval: max(interval, 1))
+        return Start(
+            session: session, code: code, url: url, expires: min(expires, 3600), interval: max(interval, 1),
+            needsCallback: pkce)
     }
 
     func begin(
@@ -70,7 +80,9 @@ final class HermesRemoteProviderLoginService: ObservableObject {
                 let catalog = try await client.fetchHTTP(Self.path(base, profile: profile))
                 guard token == generation, current(), !Task.isCancelled else { throw CancellationError() }
                 guard let rows = catalog["providers"] as? [[String: Any]],
-                    rows.contains(where: { $0["id"] as? String == provider && $0["flow"] as? String == "device_code" })
+                    rows.contains(where: {
+                        $0["id"] as? String == provider && ["device_code", "pkce"].contains($0["flow"] as? String)
+                    })
                 else { throw Self.unavailable() }
                 startRequested = true
                 let requestedAt = now()
@@ -82,7 +94,18 @@ final class HermesRemoteProviderLoginService: ObservableObject {
                     throw CancellationError()
                 }
                 startInfo = info
-                message = "Open the verification page and enter this code."
+                message =
+                    info.needsCallback
+                    ? "Sign in, then paste the address of the page your browser ends on. That page may fail to load."
+                    : "Open the verification page and enter this code."
+                if info.needsCallback {
+                    let submitPath = Self.path(base + [provider, "submit"], profile: profile)
+                    submitCode = { code in
+                        guard token == self.generation, current() else { throw CancellationError() }
+                        _ = try await client.sendHTTP(
+                            "POST", path: submitPath, body: ["session_id": info.session, "code": code])
+                    }
+                }
                 let deadline = requestedAt.addingTimeInterval(info.expires)
                 while now() < deadline {
                     try await sleep(min(info.interval, max(0, deadline.timeIntervalSince(now()))))
@@ -98,6 +121,7 @@ final class HermesRemoteProviderLoginService: ObservableObject {
                     case "pending": continue
                     case "approved":
                         startInfo = nil
+                        submitCode = nil
                         approved = true
                         busy = false
                         message = "Signed in on the Hermes backend."
@@ -117,12 +141,24 @@ final class HermesRemoteProviderLoginService: ObservableObject {
                     cancellationInDoubt = true
                 }
                 startInfo = nil
+                submitCode = nil
                 busy = false
                 message =
                     cancellationInDoubt
                     ? "Cancellation could not be confirmed. This sign-in may still complete on the original backend and profile."
                     : "Backend sign-in stopped. You can retry or sign in on the backend host."
             }
+        }
+    }
+
+    /// Sends the pasted code or callback address. The poll loop reports the outcome.
+    func submit(_ pasted: String) async {
+        let code = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty, !submitting, let submitCode else { return }
+        submitting = true
+        defer { submitting = false }
+        do { try await submitCode(code) } catch {
+            if startInfo != nil { message = "Hermes did not accept that address. Check it and try again." }
         }
     }
 

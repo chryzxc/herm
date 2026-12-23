@@ -39,7 +39,11 @@ extension ControlCenterModel {
             providerQuotaReaderIDs = providerQuotaReaderIDs.filter { !removed.contains($0.key) }
             providerQuotaFreshness.checkedAt = providerQuotaFreshness.checkedAt.filter { !removed.contains($0.key) }
             applyProviderQuotaPresentation()
-            hermesActiveCredentialKeys = []
+            let pooledKeys = Set(
+                reportedProviderQuotas.compactMap { $0.hermesCredential.map(Self.hermesActiveCredentialKey) })
+            if !hermesActiveCredentialKeys.isSubset(of: pooledKeys) {
+                hermesActiveCredentialKeys.formIntersection(pooledKeys)
+            }
         }
         let quotaState = projectionRefreshStates["provider.quota"]
         let quiet = quiet && quotaState?.lastSuccess != nil && quotaState?.error == nil && quotaState?.isStale == false
@@ -142,6 +146,13 @@ extension ControlCenterModel {
                     }
                     let retainedIDs = Set(retained.map(\.provider))
                     let snapshots = result.snapshots.filter { !retainedIDs.contains($0.provider) }
+                    // A kept reading still takes the current pool entry, so its actions never go stale.
+                    for index in reportedProviderQuotas.indices
+                    where retainedIDs.contains(reportedProviderQuotas[index].provider) {
+                        let id = reportedProviderQuotas[index].provider
+                        reportedProviderQuotas[index].hermesCredential =
+                            result.snapshots.first { $0.provider == id }?.hermesCredential
+                    }
                     let replaced = Set(previous.map(\.provider)).subtracting(retainedIDs)
                     reportedProviderQuotas.removeAll { replaced.contains($0.provider) }
                     for id in replaced {
@@ -245,7 +256,7 @@ extension ControlCenterModel {
             if !errors.isEmpty {
                 recordProjectionFailure("provider.quota", error: errors[0])
             } else if !seen.isEmpty || (!isLocalBackend && readerIDs == nil && remoteClient != nil) {
-                if isLocalBackend { refreshHermesActiveCredentials() }
+                refreshHermesActiveCredentials()
                 if !quiet || changed { recordProjectionSuccess("provider.quota") }
             } else {
                 recordProjectionFailure("provider.quota", error: errors.first ?? "Provider quota data is unavailable.")
@@ -676,9 +687,16 @@ extension ControlCenterModel {
     /// account next in line, since Hermes rotates the order after each pick.
     func refreshHermesActiveCredentials() {
         guard let cli, reportedProviderQuotas.contains(where: { $0.hermesCredential != nil }) else { return }
+        let bindingGeneration = clientBindingGeneration
+        let clientIdentity = dockModel.map { ObjectIdentifier($0.controlRPCClient) }
+        let profile = dockModel?.profileScopeID
+        let remoteProfile = usesMacSources ? nil : HermesRemoteProviderService.profileName(profile)
         Task {
             await restoreHermesPrimaryCredentials(cli)
-            guard let result = try? await cli.authList(), result.succeeded else { return }
+            guard let result = try? await cli.authList(profileID: remoteProfile), result.succeeded,
+                isCurrentClient(clientIdentity, bindingGeneration: bindingGeneration),
+                dockModel?.profileScopeID == profile
+            else { return }
             let active = Self.hermesActiveCredentialKeys(fromAuthList: result.stdout)
             if active != hermesActiveCredentialKeys { hermesActiveCredentialKeys = active }
         }
@@ -686,8 +704,19 @@ extension ControlCenterModel {
 
     /// Primary picked through Make primary, `provider -> pool entry id`.
     var hermesPrimaryCredentials: [String: String] {
-        get { presentationDefaults.dictionary(forKey: Self.hermesPrimaryCredentialsKey) as? [String: String] ?? [:] }
-        set { presentationDefaults.set(newValue, forKey: Self.hermesPrimaryCredentialsKey) }
+        get { presentationDefaults.dictionary(forKey: hermesPrimaryCredentialsScope) as? [String: String] ?? [:] }
+        set { presentationDefaults.set(newValue, forKey: hermesPrimaryCredentialsScope) }
+    }
+
+    /// Each remote gateway and profile has its own pool, so its picks never mix with this Mac's.
+    private var hermesPrimaryCredentialsScope: String {
+        guard !usesMacSources, let dockModel else { return Self.hermesPrimaryCredentialsKey }
+        return Self.hermesPrimaryCredentialsKey(
+            gateway: HermIntentEntityID.gatewayKey(for: dockModel.gatewaySettings), profile: dockModel.profileScopeID)
+    }
+
+    static func hermesPrimaryCredentialsKey(gateway: String, profile: String?) -> String {
+        "\(hermesPrimaryCredentialsKey).\(gateway).\(profile ?? "default")"
     }
 
     /// Hermes saves a pool with each process's in-memory priorities, so a
@@ -697,18 +726,26 @@ extension ControlCenterModel {
     /// order is meant to be stable; a pick whose account is gone is forgotten.
     func restoreHermesPrimaryCredentials(_ cli: HermesCLIAdapter) async {
         let pins = hermesPrimaryCredentials
+        let scope = hermesPrimaryCredentialsScope
         guard !pins.isEmpty else { return }
-        if configEditor.state == .idle { await configEditor.load() }
-        guard configEditor.state == .ready else { return }
+        // A remote editor may still hold another gateway's or profile's strategies.
+        if usesMacSources {
+            if configEditor.state == .idle { await configEditor.load() }
+        } else {
+            await configEditor.loadIfNeeded()
+        }
+        guard configEditor.state == .ready, scope == hermesPrimaryCredentialsScope else { return }
         let credentials = reportedProviderQuotas.compactMap(\.hermesCredential)
         let plan = Self.hermesPrimaryRestorePlan(pins: pins, credentials: credentials) {
             self.poolStrategy(for: $0)
         }
-        if plan.forget.isEmpty == false {
+        // Remotely an unmatched account looks the same as a removed one, so its pick is kept.
+        if usesMacSources, plan.forget.isEmpty == false {
             hermesPrimaryCredentials = pins.filter { !plan.forget.contains($0.key) }
         }
         for credential in plan.restore {
-            _ = try? await cli.authPriority(provider: credential.provider, credentialID: credential.id, priority: 0)
+            _ = try? await cli.authPriority(
+                provider: credential.provider, credentialID: credential.id, priority: 0, profileID: credential.profile)
         }
     }
 
@@ -781,6 +818,7 @@ extension ControlCenterModel {
                 "Hermes is not connected, so the account order could not be changed."
             return
         }
+        let scope = hermesPrimaryCredentialsScope
         let actionID = Self.hermesCredentialPrimaryActionID(providerID)
         guard beginAction(actionID) else { return }
         providerQuotaActionErrors[providerID] = nil
@@ -788,14 +826,17 @@ extension ControlCenterModel {
             defer { finishAction(actionID) }
             do {
                 let result = try await cli.authPriority(
-                    provider: credential.provider, credentialID: credential.id, priority: 0)
+                    provider: credential.provider, credentialID: credential.id, priority: 0,
+                    profileID: credential.profile)
                 guard result.succeeded else {
                     let message = Self.safeUserDiagnostic(result.stderr)
                     providerQuotaActionErrors[providerID] =
                         message.isEmpty ? "Hermes could not reorder this account." : message
                     return
                 }
-                hermesPrimaryCredentials[credential.provider] = credential.id
+                if scope == hermesPrimaryCredentialsScope {
+                    hermesPrimaryCredentials[credential.provider] = credential.id
+                }
                 refreshProviderQuota()
             } catch {
                 providerQuotaActionErrors[providerID] = HermesDiagnosticsService.safeSummary(
@@ -820,7 +861,8 @@ extension ControlCenterModel {
         Task {
             defer { finishAction(actionID) }
             do {
-                let result = try await cli.authRemove(provider: credential.provider, credentialID: credential.id)
+                let result = try await cli.authRemove(
+                    provider: credential.provider, credentialID: credential.id, profileID: credential.profile)
                 guard result.succeeded else {
                     let message = Self.safeUserDiagnostic(result.stderr)
                     providerQuotaActionErrors[providerID] =

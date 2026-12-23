@@ -99,7 +99,95 @@ enum HermesRemoteProviderService {
         let result = try await client.request(
             HermesFeatureIDs.ID.modelOptions.rawValue,
             params: ["include_unconfigured": true, "profile": profileName(profile)])
-        return try partial(result, profile: profile)
+        var output = try partial(result, profile: profile)
+        guard !output.snapshots.isEmpty else { return output }
+        let credentials = await poolCredentials(client: client, catalog: result, profile: profile)
+        for index in output.snapshots.indices {
+            output.snapshots[index].hermesCredential = credentials[output.snapshots[index].provider]
+        }
+        return output
+    }
+
+    /// Pool entries behind the catalog's account rows, keyed by snapshot id. Cards
+    /// stay read-only when the backend has no pool endpoint or a read fails.
+    private static func poolCredentials(
+        client: HermesRPCClientProtocol, catalog: [String: Any], profile: String?
+    ) async -> [String: HermesPooledCredential] {
+        func read(_ profile: String?) async -> [String: Any]? {
+            try? await client.fetchHTTP(poolPath(profile: profile))
+        }
+        guard let pool = await read(profile) else { return [:] }
+        var inherited: [String: Any]?
+        if profileName(profile) != "default" {
+            guard let root = await read(nil) else { return [:] }
+            inherited = root
+        }
+        return matchedCredentials(catalog: catalog, pool: pool, inherited: inherited, profile: profile)
+    }
+
+    static func poolPath(profile: String?) -> String {
+        HermesRemoteProviderLoginService.path(["api", "credentials", "pool"], profile: profile)
+    }
+
+    /// Hermes reports quota per account identity, not per pool entry, and folds
+    /// several entries of one account into one row. An entry is attached only when
+    /// the pairing is certain, because Remove acts on it: an exact `entry:<id>`, or
+    /// a label unique on both sides of a pool where every entry has its own row.
+    /// A named profile can also show the default profile's entries (`inherited`);
+    /// those are not the profile's to change.
+    static func matchedCredentials(
+        catalog: [String: Any], pool: [String: Any], inherited: [String: Any]?, profile: String?
+    ) -> [String: HermesPooledCredential] {
+        func entries(_ pool: [String: Any]?, _ slug: String) -> [[String: Any]] {
+            let rows = pool?["providers"] as? [[String: Any]] ?? []
+            return rows.first { $0["provider"] as? String == slug }?["entries"] as? [[String: Any]] ?? []
+        }
+        var matches: [String: HermesPooledCredential] = [:]
+        for row in catalog["providers"] as? [[String: Any]] ?? [] {
+            guard let slug = row["slug"] as? String,
+                let mapped = QuotaWorkspacePresentation.quotaProviderID(for: slug),
+                let accounts = (row["usage"] as? [String: Any])?["accounts"] as? [[String: Any]]
+            else { continue }
+            let pooled = entries(pool, slug)
+            let inheritedIDs = Set(entries(inherited, slug).compactMap { $0["id"] as? String })
+            for account in accounts {
+                guard let accountID = account["id"] as? String else { continue }
+                let label = account["label"] as? String ?? ""
+                let candidates = pooled.filter { entry in
+                    if accountID.hasPrefix("entry:") { return entry["id"] as? String == String(accountID.dropFirst(6)) }
+                    return !label.isEmpty && entry["label"] as? String == label
+                }
+                let certain =
+                    accountID.hasPrefix("entry:")
+                    || (accounts.count == pooled.count
+                        && accounts.filter { $0["label"] as? String == label }.count == 1)
+                guard certain, candidates.count == 1, let entry = candidates.first,
+                    let id = entry["id"] as? String, !id.isEmpty, !inheritedIDs.contains(id),
+                    let position = (entry["index"] as? NSNumber)?.intValue
+                else { continue }
+                let snapshot = snapshotID(
+                    mapped == "codex" ? "codex-hermes" : mapped, profile: profile, slug: slug, account: accountID)
+                matches[snapshot] = HermesPooledCredential(
+                    provider: slug, id: id, label: ControlCenterModel.boundedQuotaText(entry["label"]) ?? id,
+                    position: position, profile: profileName(profile))
+            }
+        }
+        return matches
+    }
+
+    /// Adds an API key to the profile's pool on the backend; the key travels in
+    /// the request body, never on a command line.
+    static func addPoolKey(
+        client: HermesRPCClientProtocol, profile: String?, provider: String, label: String, apiKey: String
+    ) async throws {
+        var body: [String: Any] = ["provider": provider, "api_key": apiKey]
+        if !label.isEmpty { body["label"] = label }
+        let result = try await client.sendHTTP("POST", path: poolPath(profile: profile), body: body)
+        guard result["ok"] as? Bool == true else {
+            throw NSError(
+                domain: "HermesRemoteProvider", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Hermes did not confirm the new account."])
+        }
     }
 
     static func partial(_ result: [String: Any], profile: String?) throws -> PartialRead {

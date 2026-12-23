@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Backend-owned device sign-in; no credentials are returned to Herm.
+/// Backend-owned device-code or browser sign-in; no credentials are returned to Herm.
 struct RemoteProviderLoginSheet: View {
     @ObservedObject var control: ControlCenterModel
     let provider: String
@@ -11,6 +11,7 @@ struct RemoteProviderLoginSheet: View {
     @State private var profile: String?
     @State private var identity: ObjectIdentifier?
     @State private var closing = false
+    @State private var callback = ""
 
     var body: some View {
         DockModal(
@@ -23,12 +24,28 @@ struct RemoteProviderLoginSheet: View {
                     .dockFont(.body)
                     .foregroundStyle(Color.dockMetadataText)
                 if let info = login.startInfo {
-                    Text(info.code).dockFont(.rowTitle, weight: .semibold)
+                    if !info.needsCallback { Text(info.code).dockFont(.rowTitle, weight: .semibold) }
                     ViewThatFits(in: .horizontal) {
                         HStack { verificationActions(info) }
                         VStack(alignment: .leading) { verificationActions(info) }
                     }
+                    if info.needsCallback {
+                        // The address carries a one-time sign-in code, so it stays hidden.
+                        SecureField("Paste the final address or code", text: $callback)
+                            .textFieldStyle(.dockGlass)
+                            .onSubmit { submitCallback() }
+                        Button("Finish Sign-In") { submitCallback() }
+                            .buttonStyle(.dockPrimary)
+                            .disabled(
+                                login.submitting
+                                    || callback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
                 } else if !login.approved {
+                    if provider == "openai-codex" {
+                        ModalNote(
+                            text: "This replaces the profile's current Codex sign-in. To keep both accounts, run "
+                                + "hermes auth add openai-codex on the backend host.", icon: .warning)
+                    }
                     Text(ProviderBackendAvailability.remoteAuthMessage)
                         .dockFont(.body)
                         .foregroundStyle(Color.dockMetadataText)
@@ -73,8 +90,18 @@ struct RemoteProviderLoginSheet: View {
     }
 
     @ViewBuilder private func verificationActions(_ info: HermesRemoteProviderLoginService.Start) -> some View {
-        Button("Open Verification Page") { ExternalOpen.open(info.url) }.buttonStyle(.dockPrimary)
-        DockCopyButton(info.code, accessibilityLabel: "Copy sign-in code")
+        if info.needsCallback {
+            Button("Open Sign-In Page") { ExternalOpen.open(info.url) }.buttonStyle(.dockSecondary)
+        } else {
+            Button("Open Verification Page") { ExternalOpen.open(info.url) }.buttonStyle(.dockPrimary)
+            DockCopyButton(info.code, accessibilityLabel: "Copy sign-in code")
+        }
+    }
+
+    private func submitCallback() {
+        let pasted = callback
+        callback = ""
+        Task { await login.submit(pasted) }
     }
 
     private var isCurrent: Bool {

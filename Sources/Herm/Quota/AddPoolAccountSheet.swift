@@ -14,6 +14,9 @@ struct AddPoolAccountSheet: View {
     @State private var useAPIKey = false
     @State private var showsLogin = false
     @State private var showsRemoteLogin = false
+    @State private var savingRemoteKey = false
+    @State private var remoteKeyAdded = false
+    @State private var remoteError: String?
     @Environment(\.dismiss) private var dismiss
 
     private static let commonProviders = ["openai-codex", "anthropic", "nous", "openrouter", "xai-oauth", "deepseek"]
@@ -58,7 +61,9 @@ struct AddPoolAccountSheet: View {
     }
 
     private var allowsLocalAuth: Bool { control.usesMacSources }
-    private var accountAdded: Bool { allowsLocalAuth && login.exitStatus == 0 && !login.isRunning }
+    private var accountAdded: Bool {
+        allowsLocalAuth ? login.exitStatus == 0 && !login.isRunning : remoteKeyAdded
+    }
 
     var body: some View {
         DockModal(
@@ -67,13 +72,15 @@ struct AddPoolAccountSheet: View {
         ) {
             Group {
                 if !allowsLocalAuth {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ModalNote(text: ProviderBackendAvailability.remoteAuthMessage, icon: .info)
-                        DockTextField("Provider id", text: $provider).textFieldStyle(.dockGlass)
-                        Button("Backend Sign-In") { showsRemoteLogin = true }
-                            .buttonStyle(.dockPrimary)
-                            .disabled(providerID.isEmpty)
-                        DockCopyButton("hermes auth add <provider>", accessibilityLabel: "Copy command")
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            if let remoteError { ModalNote(text: remoteError, icon: .warning, tone: .dockWarning) }
+                            if remoteKeyAdded {
+                                ModalNote(text: "\(providerID) was added on the Hermes backend.", icon: .info)
+                            } else {
+                                accountForm.disabled(savingRemoteKey)
+                            }
+                        }
                     }
                 } else if showsLogin {
                     ProviderSignInFlow(
@@ -96,9 +103,16 @@ struct AddPoolAccountSheet: View {
             }
             Spacer()
             if !allowsLocalAuth {
-                Button("Done") { dismiss() }
-                    .buttonStyle(.dockPrimary)
-                    .keyboardShortcut(.defaultAction)
+                if remoteKeyAdded {
+                    Button("Done") { dismiss() }
+                        .buttonStyle(.dockPrimary)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button(usesKey ? "Add Account" : "Sign In") { startRemote() }
+                        .buttonStyle(.dockPrimary)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(command == nil || savingRemoteKey)
+                }
             } else if login.isRunning {
                 Button("Cancel Sign-In") { login.cancel() }
                     .buttonStyle(.dockSecondary)
@@ -132,8 +146,41 @@ struct AddPoolAccountSheet: View {
         .onDisappear { login.cancel() }
     }
 
+    private func startRemote() {
+        guard command != nil, !savingRemoteKey, let model = control.dockModel else { return }
+        remoteError = nil
+        guard usesKey else {
+            showsRemoteLogin = true
+            return
+        }
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = providerID
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profile = model.profileScopeID
+        let client = model.quickWorkflowClient
+        let binding = control.clientBindingGeneration
+        let identity = ObjectIdentifier(model.controlRPCClient)
+        apiKey = ""
+        savingRemoteKey = true
+        Task {
+            defer { savingRemoteKey = false }
+            do {
+                try await HermesRemoteProviderService.addPoolKey(
+                    client: client, profile: profile, provider: id, label: name, apiKey: key)
+                remoteKeyAdded = true
+                guard control.isCurrentClient(identity, bindingGeneration: binding) else { return }
+                control.refreshProviderQuota()
+                onAdded?()
+            } catch {
+                remoteError = HermesDiagnosticsService.safeSummary(
+                    ControlCenterModel.safeUserDiagnostic(error.localizedDescription))
+            }
+        }
+    }
+
     private func start() {
-        guard allowsLocalAuth, let command else { return }
+        guard allowsLocalAuth else { return startRemote() }
+        guard let command else { return }
         showsLogin = true
         login.start(command: command)
     }
@@ -164,9 +211,12 @@ struct AddPoolAccountSheet: View {
                     }
                 }
             }
-            labeledField("Label", hint: "Optional") {
-                DockTextField("work", text: $label)
-                    .textFieldStyle(.dockGlass)
+            // Backend browser sign-in has no label parameter.
+            if allowsLocalAuth || usesKey {
+                labeledField("Label", hint: "Optional") {
+                    DockTextField("work", text: $label)
+                        .textFieldStyle(.dockGlass)
+                }
             }
             if keyOnly {
                 ModalNote(text: "\(providerID) signs in with an API key.", icon: .key)

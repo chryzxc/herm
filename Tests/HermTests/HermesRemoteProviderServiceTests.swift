@@ -22,6 +22,68 @@ struct HermesRemoteProviderServiceTests {
         #expect(read.snapshots.count == 1)
     }
 
+    private func codexCatalog(_ accounts: [(id: String, label: String)]) -> [String: Any] {
+        let rows = accounts.map { account -> [String: Any] in
+            [
+                "id": account.id, "label": account.label, "state": "ready",
+                "windows": [["label": "Week", "used_percent": 10]],
+            ]
+        }
+        return ["providers": [["slug": "openai-codex", "authenticated": true, "usage": ["accounts": rows]]]]
+    }
+
+    private func codexPool(_ entries: [(id: String, label: String)]) -> [String: Any] {
+        let rows = entries.enumerated().map { index, entry -> [String: Any] in
+            ["index": index + 1, "id": entry.id, "label": entry.label]
+        }
+        return ["providers": [["provider": "openai-codex", "entries": rows]]]
+    }
+
+    private func matchedIDs(
+        _ accounts: [(id: String, label: String)], _ entries: [(id: String, label: String)],
+        inherited: [(id: String, label: String)]? = nil, profile: String? = nil
+    ) -> Set<String> {
+        Set(
+            HermesRemoteProviderService.matchedCredentials(
+                catalog: codexCatalog(accounts), pool: codexPool(entries), inherited: inherited.map(codexPool),
+                profile: profile
+            ).values.map(\.id))
+    }
+
+    @Test func poolEntriesAttachToTheirOwnAccount() {
+        let matches = HermesRemoteProviderService.matchedCredentials(
+            catalog: codexCatalog([("codex:1", "home"), ("codex:2", "work")]),
+            pool: codexPool([("aaa", "work"), ("bbb", "home")]), inherited: nil, profile: nil)
+        let work = HermesRemoteProviderService.snapshotID(
+            "codex-hermes", profile: nil, slug: "openai-codex", account: "codex:2")
+        #expect(matches.count == 2)
+        #expect(matches[work]?.id == "aaa")
+        #expect(matches[work]?.position == 1)
+        #expect(matches[work]?.profile == "default")
+        #expect(matchedIDs([("entry:bbb", "x")], [("aaa", "x"), ("bbb", "x")]) == ["bbb"])
+    }
+
+    @Test func ambiguousPoolEntriesStayReadOnly() {
+        // Same label twice, two entries folded into one account, and a renamed entry.
+        #expect(matchedIDs([("codex:1", "a"), ("codex:2", "a")], [("x", "a"), ("y", "b")]).isEmpty)
+        #expect(matchedIDs([("codex:1", "a"), ("codex:2", "b")], [("x", "a"), ("y", "a")]).isEmpty)
+        #expect(matchedIDs([("codex:1", "a")], [("x", "a"), ("y", "b")]).isEmpty)
+        #expect(matchedIDs([("codex:1", "a")], [("x", "b")]).isEmpty)
+        #expect(matchedIDs([("codex:1", "")], [("x", "")]).isEmpty)
+    }
+
+    @Test func profileCannotChangeEntriesInheritedFromDefault() {
+        #expect(matchedIDs([("codex:1", "a")], [("x", "a")], inherited: [("x", "a")], profile: "work").isEmpty)
+        #expect(matchedIDs([("codex:1", "a")], [("y", "a")], inherited: [("x", "a")], profile: "work") == ["y"])
+    }
+
+    @Test func primaryPicksAreSeparatePerGatewayAndProfile() {
+        let keys = [("one", nil), ("one", "work"), ("two", "work")].map {
+            ControlCenterModel.hermesPrimaryCredentialsKey(gateway: $0.0, profile: $0.1)
+        }
+        #expect(Set(keys + [ControlCenterModel.hermesPrimaryCredentialsKey]).count == 4)
+    }
+
     @Test func missingUsageIsDistinguishedFromMalformedData() throws {
         let read = try HermesRemoteProviderService.partial(
             ["providers": [["slug": "openai-codex"]]], profile: nil)

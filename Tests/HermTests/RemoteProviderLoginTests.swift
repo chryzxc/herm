@@ -137,6 +137,24 @@ struct RemoteProviderLoginTests {
         #expect(throws: (any Error).self) { try HermesRemoteProviderLoginService.decodeStart(unsafe) }
     }
 
+    @Test func browserSignInSubmitsThePastedAddress() async throws {
+        let client = BrowserLoginClient()
+        let login = HermesRemoteProviderLoginService(sleep: { _ in await Task.yield() })
+        login.begin(client: client, profile: "work", provider: "xai-oauth", current: { true }, onApproved: {})
+        for _ in 0..<1_000 where login.startInfo == nil { await Task.yield() }
+        let info = try #require(login.startInfo)
+        #expect(info.needsCallback)
+        #expect(info.url.absoluteString == "https://example.com/authorize")
+        await login.submit("  ")
+        #expect(client.submitted == nil)
+        await login.submit(" http://127.0.0.1:1/callback?code=abc ")
+        #expect(client.submitted?["code"] as? String == "http://127.0.0.1:1/callback?code=abc")
+        #expect(client.submitted?["session_id"] as? String == "session-1")
+        #expect(client.submitPath?.contains("/xai-oauth/submit?profile=work") == true)
+        for _ in 0..<1_000 where !login.approved { await Task.yield() }
+        #expect(login.approved)
+    }
+
     @Test func encodesProfileAndPath() {
         let path = HermesRemoteProviderLoginService.path(["api", "providers", "oauth", "a/b"], profile: "work & home")
         #expect(path.contains("a%2Fb"))
@@ -243,5 +261,30 @@ private final class ExpiringLoginClient: HermesRPCClientProtocol {
     func waitForDelete() async {
         if deleted { return }
         await withCheckedContinuation { deleteWaiter = $0 }
+    }
+}
+
+@MainActor
+private final class BrowserLoginClient: HermesRPCClientProtocol {
+    var onEvent: ((String, [String: Any]) -> Void)?
+    var submitted: [String: Any]?
+    var submitPath: String?
+    func connect() async throws {}
+    func close() {}
+    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] { [:] }
+    func fetchHTTP(_ path: String) async throws -> [String: Any] {
+        if path.contains("/poll/") { return ["status": submitted == nil ? "pending" : "approved"] }
+        return ["providers": [["id": "xai-oauth", "flow": "pkce"]]]
+    }
+    func sendHTTP(_ method: String, path: String, body: [String: Any]) async throws -> [String: Any] {
+        if path.contains("/submit") {
+            submitPath = path
+            submitted = body
+            return ["ok": true]
+        }
+        return [
+            "session_id": "session-1", "flow": "pkce", "auth_url": "https://example.com/authorize",
+            "expires_in": 300, "poll_interval": 1,
+        ]
     }
 }

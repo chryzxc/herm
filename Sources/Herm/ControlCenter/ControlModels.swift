@@ -1263,6 +1263,8 @@ struct HermesPooledCredential: Equatable {
     let label: String
     /// 1-based position as `hermes auth list` numbers it.
     let position: Int
+    /// Profile whose pool owns the entry on a remote backend; nil on this Mac.
+    var profile: String? = nil
 }
 
 enum ProviderQuotaThreshold: Equatable {

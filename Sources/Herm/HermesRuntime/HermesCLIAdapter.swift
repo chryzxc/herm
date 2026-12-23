@@ -576,13 +576,21 @@ final class HermesCLIAdapter {
     /// Removes one entry from Hermes' credential pool. Hermes performs any
     /// source-specific cleanup (such as its singleton device-code login).
     /// Read-only: Hermes peeks each pool and marks the credential it would pick with `←`.
-    func authList() async throws -> HermesCLIResult { try await run(["hermes", "auth", "list"]) }
-    /// Moves a pooled credential to `priority` (0 = first pick under `fill_first`).
-    func authPriority(provider: String, credentialID: String, priority: Int) async throws -> HermesCLIResult {
-        try await run(["hermes", "auth", "priority", provider, credentialID, String(priority)])
+    /// `profileID` nil keeps the gateway's own profile.
+    func authList(profileID: String? = nil) async throws -> HermesCLIResult {
+        try await run(authWords(profileID) + ["list"])
     }
-    func authRemove(provider: String, credentialID: String) async throws -> HermesCLIResult {
-        try await run(["hermes", "auth", "remove", provider, credentialID])
+    private func authWords(_ profileID: String?) -> [String] {
+        ["hermes"] + (profileID.map { ["--profile", $0] } ?? []) + ["auth"]
+    }
+    /// Moves a pooled credential to `priority` (0 = first pick under `fill_first`).
+    func authPriority(
+        provider: String, credentialID: String, priority: Int, profileID: String? = nil
+    ) async throws -> HermesCLIResult {
+        try await run(authWords(profileID) + ["priority", provider, credentialID, String(priority)])
+    }
+    func authRemove(provider: String, credentialID: String, profileID: String? = nil) async throws -> HermesCLIResult {
+        try await run(authWords(profileID) + ["remove", provider, credentialID])
     }
 
     func profileDeleteHelp() async throws -> HermesCLIResult {

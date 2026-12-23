@@ -31,7 +31,10 @@ extension ControlCenterModel {
         }
         if !pooled.isEmpty {
             let active = pooled.filter { $0.hermesCredential.map(isHermesActiveCredential) == true }
-            return QuotaWorkspacePresentation.reading(active, for: provider, preferShortWindow: preferShortWindow)
+            // A remote backend can report accounts that match no pool entry; the active one may be among them.
+            if usesMacSources || !active.isEmpty {
+                return QuotaWorkspacePresentation.reading(active, for: provider, preferShortWindow: preferShortWindow)
+            }
         }
         return QuotaWorkspacePresentation.reading(providerQuotas, for: provider, preferShortWindow: preferShortWindow)
     }

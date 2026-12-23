@@ -292,8 +292,7 @@ struct ProvidersSettingsView: View {
                     Button {
                         addingAccountFor = row.slug
                     } label: {
-                        DockIconLabel(
-                            control.usesMacSources ? "Add Pool Account" : "Backend Sign-In", icon: .plus)
+                        DockIconLabel("Add Pool Account", icon: .plus)
                     }
                     .buttonStyle(.dockSecondary)
                 }
