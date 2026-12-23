@@ -142,7 +142,7 @@ struct LiveActivityRecordTests {
         #expect(state("stale") == .unknown)
         #expect(state("running") == .running)
         let bot = BotActivityRecord(
-            originSessionID: "session", botID: "forge", botName: "Forge", summary: "Fix it", state: .failed)
+            originSessionID: "session", botID: "builder", botName: "Builder", summary: "Fix it", state: .failed)
         #expect(RichHostActionRouter.ResolvedRecord(bot: bot).status == .failed)
     }
 }
