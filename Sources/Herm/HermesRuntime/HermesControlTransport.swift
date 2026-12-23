@@ -740,7 +740,7 @@ final class HermesControlRPC {
                 }
             }
             for await (owner, approval) in group {
-                if approval == true { statuses[.needsYou]?.attention[owner] = .needsApproval }
+                statuses[.needsYou]?.attention[owner] = SessionAttentionPolicy.waiting(pendingApproval: approval)
                 if approval == nil { statuses[.needsYou]?.isIncomplete = true }
             }
         }

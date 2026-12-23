@@ -23,6 +23,18 @@ enum SessionAttentionPolicy {
         }
     }
 
+    /// Hermes reports a bare `waiting` for any open request. The listing can confirm only an approval;
+    /// a clarify or value prompt counts once Herm holds it (`DockModel.sidebarPrompts`), the same
+    /// prompt the notch and chat answer, so an answered request never lingers in Needs you.
+    /// An unknown approval (failed read) keeps the generic wait rather than inventing a clear state.
+    static func waiting(pendingApproval: Bool?) -> SidebarSessionStatus? {
+        switch pendingApproval {
+        case true?: .needsApproval
+        case false?: nil
+        case nil: .needsInput
+        }
+    }
+
     static func priority(_ status: SidebarSessionStatus) -> Int {
         switch status {
         case .needsApproval: 4

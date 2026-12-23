@@ -147,7 +147,6 @@ struct HermesControlTransportTests {
         #expect(
             status.attention == [
                 .init(profileID: "work", resourceID: "same"): .needsApproval,
-                .init(profileID: "personal", resourceID: "same"): .needsInput,
                 .init(profileID: "unavailable", resourceID: "same"): .needsInput,
             ])
         #expect(status.isIncomplete)
@@ -259,7 +258,8 @@ struct HermesControlTransportTests {
             for: [.needsYou], profiles: ["work"], connectionEpoch: 1, promptRevision: 2)
         let (active, waiting) = await (running, needsYou)
         #expect(active[.running]?.ids == [.init(profileID: "personal", resourceID: "personal")])
-        #expect(waiting[.needsYou]?.attention == [.init(profileID: "work", resourceID: "work"): .needsInput])
+        // A bare wait with no pending approval is a prompt only Herm's own state can show.
+        #expect(waiting[.needsYou]?.attention.isEmpty == true)
         #expect(client.calls.filter { $0.method == "session.active_list" }.count == 2)
         #expect(client.calls.filter { $0.method == "approval.pending" }.count == 1)
     }
