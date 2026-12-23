@@ -37,7 +37,61 @@ extension DockModel {
     /// The notch's one-tap answer for any session's approval or single clarify question.
     /// `freeText` lets a typed reply (notification quick-reply) answer a clarify question outside its listed choices.
     func answerAttention(_ request: AttentionRequest, choice: String, freeText: Bool = false) {
-        submitAttention(request, choice: choice, freeText: freeText, inlineApproval: false)
+        guard let (chat, target) = chatShowing(request),
+            let sent = chat.submitAttention(target, choice: choice, freeText: freeText, inlineApproval: false)
+        else {
+            submitAttention(request, choice: choice, freeText: freeText, inlineApproval: false)
+            return
+        }
+        // A pane or window projection owns the visible card; answering there updates its transcript,
+        // and this runtime's notch row settles from the result.
+        attentionAnswers[request] = .sending(choice)
+        Task {
+            let delivered = await sent.value
+            guard sessionAttention[request.sessionID]?.responseTarget == request else { return }
+            // A closed or answered request leaves the chat; only a retryable failure keeps it there.
+            if delivered || !chat.sessionAttention.values.contains(where: { $0.responseTarget == target }) {
+                settleAnsweredAttention(request)
+            } else {
+                attentionAnswers[request] = chat.attentionAnswers[target]
+            }
+        }
+    }
+
+    /// Another live chat on this gateway that shows the same request in its open conversation.
+    func chatShowing(_ request: AttentionRequest) -> (DockModel, AttentionRequest)? {
+        guard let attention = sessionAttention[request.sessionID], attention.responseTarget == request else {
+            return nil
+        }
+        // Projections borrow their runtime's client, so the same client means the same gateway connection.
+        for chat in Self.liveModels.allObjects
+        where chat !== self && !chat.hasShutDown && chat.sessionRPCClient === sessionRPCClient {
+            for owner in chat.promptSessionIDs {
+                guard let shown = chat.sessionAttention[owner], shown.status == attention.status,
+                    let target = shown.responseTarget, target.requestID == request.requestID,
+                    target.profileID == nil || request.profileID == nil || target.profileID == request.profileID
+                else { continue }
+                return (chat, target)
+            }
+        }
+        return nil
+    }
+
+    /// The open chat's card shows this exact request, even when Hermes named the session by a runtime alias.
+    func showsClarification(_ request: AttentionRequest) -> Bool {
+        clarificationRequestID == request.requestID
+            && (currentSessionIDs.contains(request.sessionID) || activeClarification?.responseTarget == request
+                || pendingClarificationAliasesBySessionID[request.sessionID]?.isDisjoint(with: promptSessionIDs)
+                    == false)
+    }
+
+    private func settleAnsweredAttention(_ request: AttentionRequest) {
+        if sessionAttention[request.sessionID]?.status == .needsApproval {
+            resolveApproval(for: request.sessionID, requestID: request.requestID)
+        } else {
+            markClarificationResolved(request.requestID)
+            _ = removePendingClarification(for: request.sessionID, requestID: request.requestID)
+        }
     }
 
     /// Returns a task that reports whether Hermes acknowledged the exact request.
@@ -69,7 +123,9 @@ extension DockModel {
         }
         guard allowed, attentionAnswers[request]?.blocksSubmission != true
         else { return nil }
-        if currentSessionIDs.contains(request.sessionID) || rowSessionID(request.sessionID) == navigationSessionID {
+        if currentSessionIDs.contains(request.sessionID) || rowSessionID(request.sessionID) == navigationSessionID
+            || showsClarification(request)
+        {
             guard sessionActionsReady, !isRespondingToApproval, !isRespondingToClarification else { return nil }
         }
         attentionAnswers[request] = .sending(choice)
@@ -156,8 +212,7 @@ extension DockModel {
                     expired = answerStatus == "expired"
                     markClarificationResolved(request.requestID)
                     _ = removePendingClarification(for: request.sessionID, requestID: request.requestID)
-                    guard currentSessionIDs.contains(request.sessionID), clarificationRequestID == request.requestID
-                    else { return false }
+                    guard showsClarification(request) else { return false }
                     guard sessionResumeGeneration == responseGeneration else {
                         clearAnsweredClarification()
                         return !expired
@@ -283,7 +338,8 @@ extension DockModel {
     func closeClarification(_ requestID: String, sessionID: String) {
         markClarificationResolved(requestID)
         _ = removePendingClarification(for: sessionID, requestID: requestID)
-        guard currentSessionIDs.contains(sessionID), clarificationRequestID == requestID else { return }
+        // Request IDs are unique; a runtime alias of the open chat still names its card.
+        guard clarificationRequestID == requestID else { return }
         removePendingClarificationResumeMessage()
         showClarification(nil)
         let turnIsLive = streamingMessageID != nil

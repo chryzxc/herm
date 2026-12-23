@@ -856,6 +856,32 @@ struct AttentionAnswerTests {
         Issue.record("Timed out waiting for the answer")
     }
 
+    @Test(arguments: [false, true])
+    func notchAnswerReachesThePaneThatShowsTheRequest(approval: Bool) async throws {
+        let rpc = AttentionAnswerRPC()
+        let runtime = makeModel(rpc)
+        let pane = makeModel(rpc)
+        defer {
+            runtime.shutdown()
+            pane.shutdown()
+        }
+        runtime.sessionID = "elsewhere"
+        let request = try ask(runtime, approval: approval)
+        _ = try ask(pane, approval: approval)
+        let choice = approval ? ApprovalChoice.once : "Staging"
+        runtime.answerAttention(request, choice: choice)
+        try await waitUntil { rpc.pending != nil }
+        #expect(runtime.attentionAnswers[request] == .sending(choice))
+        rpc.pending?.resume(returning: approval ? ["resolved": 1] : ["status": "ok"])
+        rpc.pending = nil
+        try await waitUntil { runtime.sessionAttention["current"] == nil && pane.sessionAttention["current"] == nil }
+        #expect(rpc.requests.filter { ["approval.respond", "request.answer"].contains($0.0) }.count == 1)
+        if !approval {
+            #expect(pane.clarificationQuestion == nil)
+            #expect(pane.messages.contains { $0.role == .user && $0.text == "Staging" })
+        }
+    }
+
     @Test func reconnectRestoresAnOpenQuestionMissingFromEventHistory() async throws {
         let rpc = AttentionAnswerRPC()
         let model = makeModel(rpc)

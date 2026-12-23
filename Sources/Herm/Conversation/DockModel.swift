@@ -1040,6 +1040,8 @@ final class DockModel: ObservableObject {
     /// Session recorder controls must reach Hermes in order, including cleanup.
     var voiceRequestChain: Task<Void, Never>?
     var hasShutDown = false
+    /// Every live model, so an answer from the notch reaches the pane or window that shows its request.
+    static let liveModels = NSHashTable<DockModel>.weakObjects()
     let completionNotificationsKey = "hermes.control.notifications.completion.v1"
     let lastSessionIDKey = "hermes.session.last-active.v1"
     static let selectedProfileKey = "hermes.dock.selected-profile.v1"
@@ -1136,6 +1138,7 @@ final class DockModel: ObservableObject {
             .bool(forKey: completionNotificationsKey)
         if loadArchives { restoreBotActivityArchive(botActivityStore.load()) }
         DebugLog.write("model: initialized")
+        Self.liveModels.add(self)
         voiceStage.observe(self)
         if let gateway { observeOwnedGateway(gateway) }
         observeGatewayAuthentication()
