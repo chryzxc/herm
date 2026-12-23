@@ -16,9 +16,16 @@ extension DockPopover {
     func sessionIdentity(style: DockThemePalette) -> some View {
         let status = model.sessionTranscriptLoadState.statusText ?? model.status.title
         let detail = model.sessionTranscriptLoadState.failureMessage ?? OnDeviceAssist.sessionTitleHelp
+        // A Bot's main chat carries Hermes' canonical "Bot Chat" title; the Bot's avatar and name identify it.
+        let bot = model.workspaceChatBot(in: botMode.botsByID)
+        let title = bot?.name ?? model.currentSessionTitle ?? "Untitled chat"
         return Button(action: { model.toggleSessions() }) {
             HStack(spacing: 8) {
-                Text(model.currentSessionTitle ?? "Untitled chat")
+                if let bot {
+                    BotAvatarView(bot: bot, imageData: botMode.avatarImages[bot.id], size: 24, statusMotion: false)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
                     .dockFont(.navigation, weight: .semibold)
                     .foregroundStyle(style.primaryText)
                     .lineLimit(1)
@@ -42,10 +49,10 @@ extension DockPopover {
         .onHover { isSessionIdentityHovering = $0 }
         .animation(reduceMotion ? nil : .dockEase(duration: 0.16), value: isSessionIdentityHovering)
         .help(
-            "\(model.currentSessionTitle ?? "Untitled chat") — \(status)\n\(detail)"
+            "\(title) — \(status)\n\(detail)"
         )
         .accessibilityLabel(
-            "Choose session: \(model.currentSessionTitle ?? "Untitled chat"), \(status)"
+            "Choose session: \(title), \(status)"
         )
         .dockPopover(
             isPresented: Binding(get: { model.isShowingSessions }, set: { model.isShowingSessions = $0 }),
@@ -194,15 +201,16 @@ extension DockPopover {
 
     func sessionViewMenu(includesInspector: Bool, style: DockThemePalette) -> some View {
         conversationActionsMenu(style: style, isPending: sessionActionPending) {
-            // A bot's main chat edits the bot instead: its profile editor opens as a workspace tab.
-            if fullscreenSurface == .bots, openGroupRoom == nil,
-                let bot = botMode.botsByID[model.activeBotProfileID ?? ""]
+            // A bot's main chat edits the bot too: its profile editor opens as a workspace tab.
+            if openGroupRoom == nil,
+                let bot = fullscreenSurface == .bots
+                    ? botMode.botsByID[model.activeBotProfileID ?? ""] : model.workspaceChatBot(in: botMode.botsByID)
             {
                 Button("Agent settings", icon: .gear) {
                     SessionMessageTabs.shared.open(.botSettings(bot), in: WorkspaceIdentity.session(model))
                     if !inspectorPanelIsVisible { toggleInspectorPanel() }
                 }
-                if let drag = SessionPaneDrag(bot: bot) {
+                if fullscreenSurface == .bots, let drag = SessionPaneDrag(bot: bot) {
                     Button("Pop out conversation", icon: .arrowSquareOut) {
                         ConversationWindowStore.shared.open(drag.destination)
                     }
