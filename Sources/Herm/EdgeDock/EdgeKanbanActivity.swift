@@ -48,20 +48,21 @@ struct EdgeKanbanActivity {
         changes.removeValue(forKey: Self.identity(task))
     }
 
-    func rows(isCurrent: Bool) -> [EdgeNotchTask] {
+    /// `boardNames` maps slug to the board's display name ("crx" → "CRX").
+    func rows(isCurrent: Bool, boardNames: [String: String] = [:]) -> [EdgeNotchTask] {
         var result: [EdgeNotchTask] = []
         for (identity, task) in previous ?? [:] {
             let change = changes[identity]
             guard let phase = Self.phase(task.status), change != nil || phase != .finished else { continue }
-            // The default board is implied; only name boards the user created.
-            let board = task.boardSlug == "default" ? nil : task.boardSlug
-            let context = [change?.detail, board, task.assignee].compactMap { $0 }.filter { !$0.isEmpty }
+            // The board is named by the row's pill, not repeated here.
+            let context = [change?.detail, task.assignee].compactMap { $0 }.filter { !$0.isEmpty }
             result.append(
                 EdgeNotchTask(
                     id: Self.rowID(identity), title: task.title, phase: phase,
                     statusLabel: Self.label(task.status), detail: context.joined(separator: " · "),
                     updatedAt: change?.observedAt ?? task.latestEventAt ?? task.startedAt,
-                    isCurrent: false, isStatusCurrent: isCurrent, session: nil, kanbanTask: task))
+                    isCurrent: false, isStatusCurrent: isCurrent, session: nil, kanbanTask: task,
+                    kanbanBoardName: task.boardSlug.flatMap { boardNames[$0] }))
         }
         let changedIDs = Set(changes.keys.map(Self.rowID))
         return result.sorted {

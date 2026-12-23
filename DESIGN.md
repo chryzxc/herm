@@ -1757,6 +1757,9 @@ while hovered, and collapses directly on exit without consuming the request.
 
 **Tasks tab.** Sessions and Kanban cards share one activity list. The trailing
 controls offer Quiet and refresh. List and grid controls belong to Quota.
+A Kanban card row carries a compact board pill after its title, using the board's
+display name ("CRX board"), or "Kanban" for the default board. The detail line
+does not repeat the board.
 
 Activity lists every session that is working, waiting on the user, or finished
 with a result the user has not opened. The list has no cap; the body scrolls.

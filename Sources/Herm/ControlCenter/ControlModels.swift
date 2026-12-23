@@ -967,6 +967,10 @@ struct KanbanStatsSummary: Equatable {
 }
 
 struct KanbanBoardSummary: Identifiable, Equatable {
+    static func names(_ boards: [KanbanBoardSummary]) -> [String: String] {
+        Dictionary(boards.map { ($0.slug, $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
+
     let slug: String
     let name: String
     let description: String?

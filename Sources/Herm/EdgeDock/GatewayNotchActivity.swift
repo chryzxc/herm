@@ -109,6 +109,8 @@ final class GatewayNotchActivity {
             nextPollIndex = index + 1
             let control = peer.control
             control.refreshGlobalKanban(trigger: .background)
+            // Board display names for the rows' board pills.
+            if slowPoll, control.kanbanBoards.isEmpty { control.refreshKanbanBoards() }
             if slowPoll
                 || HermNotificationPreferences.enabled(HermNotificationPreferences.automationKey, defaults: .standard)
             {
@@ -224,7 +226,9 @@ final class GatewayNotchActivity {
         workflows[workspace.id] = flow
 
         var tasks = Self.project(workspace, failures: failures)
-        for var row in flow.kanban.rows(isCurrent: freshBoard) {
+        for var row in flow.kanban.rows(
+            isCurrent: freshBoard, boardNames: KanbanBoardSummary.names(control.kanbanBoards))
+        {
             row.gatewayID = workspace.id
             row.gatewayName = workspace.settings.name
             tasks.append(row)

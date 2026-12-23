@@ -856,7 +856,9 @@ final class EdgeDockController: NSObject {
                     records: model.botActivityBySessionID[model.sessionStorageID ?? model.sessionID ?? "", default: []],
                     steps: model.botLiveSteps, isOnline: activity.status != .offline,
                     listedSessionIDs: Set(latestSessions.filter { $0.isWorking || $0.hasUnreadUpdate }.map(\.id)))
-                + kanbanActivity.rows(isCurrent: kanbanStatusCurrent && activity.status != .offline)
+                + kanbanActivity.rows(
+                    isCurrent: kanbanStatusCurrent && activity.status != .offline,
+                    boardNames: KanbanBoardSummary.names(controlCenter.kanbanBoards))
                 + deliveryQuestions.map(\.row)
                 + controlCenter.routineReferences.filter {
                     $0.needsAttention || state.preferences.routinePins.contains($0.id)

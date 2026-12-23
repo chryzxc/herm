@@ -84,6 +84,19 @@ struct EdgeKanbanActivityTests {
         #expect(activity.rows(isCurrent: true).map(\.kanbanTask?.boardSlug) == ["b"])
     }
 
+    @Test func rowsNameTheirBoardInAPillInsteadOfTheDetail() {
+        var activity = EdgeKanbanActivity()
+        _ = activity.ingest([card(board: "crx"), card("other", board: "default")])
+        let rows = Dictionary(
+            uniqueKeysWithValues: activity.rows(isCurrent: true, boardNames: ["crx": "CRX"]).map {
+                ($0.kanbanTask!.id, $0)
+            })
+        #expect(rows["task"]?.kanbanBoardLabel == "CRX board")
+        #expect(rows["task"]?.detail?.contains("crx") == false)
+        #expect(rows["other"]?.kanbanBoardLabel == "Kanban")
+        #expect(activity.rows(isCurrent: true).first { $0.kanbanTask?.id == "task" }?.kanbanBoardLabel == "crx board")
+    }
+
     @Test func openingAnActiveCardKeepsItVisibleAndFinishedCardsDisappear() {
         var activity = EdgeKanbanActivity()
         _ = activity.ingest([])

@@ -87,6 +87,7 @@ struct EdgeNotchTask: Identifiable, Equatable {
     let isStatusCurrent: Bool
     let session: HermesSession?
     var kanbanTask: KanbanTaskSummary? = nil
+    var kanbanBoardName: String? = nil
     /// One-tap answers shown under an attention row (approval, clarify, queued card question).
     var choices: [String] = []
     var deliveryQuestion: EdgeDeliveryQuestion? = nil
@@ -107,6 +108,14 @@ struct EdgeNotchTask: Identifiable, Equatable {
     var isBotMainChat = false
 
     var botProfileID: String? { session?.profileID ?? profileID ?? attentionRequest?.profileID }
+
+    /// "CRX board" for a Kanban row; the default board reads as plain "Kanban".
+    var kanbanBoardLabel: String? {
+        guard let task = kanbanTask else { return nil }
+        guard let slug = task.boardSlug, !slug.isEmpty, slug != "default" else { return "Kanban" }
+        let name = kanbanBoardName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return "\(name.isEmpty ? slug : name) board"
+    }
 
     func liveBotWork(scopeProfileID: String?, currentSessionID: String?) -> BotLiveWork? {
         guard isStatusCurrent, !isQueued, !isFailure, !isBotStatusOnly,
@@ -804,7 +813,7 @@ struct EdgeTaskPreview: View {
         )
         .accessibilityLabel(
             [
-                task.previewTitle(in: bots), task.gatewayName.map { "Gateway: \($0)" },
+                task.previewTitle(in: bots), task.kanbanBoardLabel, task.gatewayName.map { "Gateway: \($0)" },
                 task.isCurrent ? "current session" : nil, task.displayStatus, task.detail,
             ]
             .compactMap { $0 }.joined(separator: ". ")
@@ -855,6 +864,16 @@ struct EdgeTaskPreview: View {
                     Text(task.previewTitle(in: bots))
                         .dockFont(.body, weight: .semibold)
                         .lineLimit(1)
+                    if let board = task.kanbanBoardLabel {
+                        Text(board)
+                            .lineLimit(1)
+                            .foregroundStyle(Color.dockSecondaryText)
+                            .frame(maxWidth: 108)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .dockPill(compact: true)
+                            .help(
+                                "From Kanban board \(task.kanbanBoardName ?? task.kanbanTask?.boardSlug ?? "default")")
+                    }
                     if let gateway = task.gatewayName {
                         GatewaySessionPill(name: gateway)
                     }
