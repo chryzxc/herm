@@ -125,6 +125,26 @@ final class SessionNavigationSelectionState: ObservableObject {
 final class SessionSidebarDisclosureState: ObservableObject {
     /// Automations start collapsed: scheduled runs rarely need attention at launch.
     @Published private(set) var expandedSections: Set<SessionRailSection> = [.recents]
+    /// All-view section heights the user dragged to; absent sections split automatically.
+    @Published private(set) var sectionHeights: [SessionRailSection: CGFloat] = {
+        let stored = UserDefaults.standard.dictionary(forKey: heightsKey) as? [String: Double] ?? [:]
+        return Dictionary(
+            uniqueKeysWithValues: stored.compactMap { key, value in
+                SessionRailSection(rawValue: key).map { ($0, CGFloat(value)) }
+            })
+    }()
+    private static let heightsKey = "sessionSidebarSectionHeights"
+
+    func heightBinding(for section: SessionRailSection) -> Binding<CGFloat?> {
+        Binding(
+            get: { self.sectionHeights[section] },
+            set: { height in
+                self.sectionHeights[section] = height
+                UserDefaults.standard.set(
+                    Dictionary(uniqueKeysWithValues: self.sectionHeights.map { ($0.rawValue, Double($1)) }),
+                    forKey: Self.heightsKey)
+            })
+    }
 
     func binding(for section: SessionRailSection, rendered isExpanded: Bool) -> Binding<Bool> {
         Binding(

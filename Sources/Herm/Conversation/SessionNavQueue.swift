@@ -1803,7 +1803,8 @@ struct SessionNavQueue: View, Equatable {
             open && (section == .recents || section == .automations)
             ? conversationList(type == .automation ? automations : conversations, type: type, statuses: statuses) : nil
         return SessionSidebarOverviewSection(
-            expanded: open, divider: open || followsOpenSection ? style.divider : nil
+            expanded: open, divider: open || followsOpenSection ? style.divider : nil,
+            resizedHeight: disclosure.heightBinding(for: section)
         ) {
             if let list {
                 conversationListRows(list, type: type, statuses: statuses, style: style)
@@ -1904,6 +1905,9 @@ struct SessionNavQueue: View, Equatable {
                                 conversations: conversations, automations: automations, statuses: statuses,
                                 style: style
                             )
+                            .layoutValue(
+                                key: SessionSidebarSectionStack.PreferredHeight.self,
+                                value: expandedSections.contains(section) ? disclosure.sectionHeights[section] : nil)
                         }
                     }
                 }

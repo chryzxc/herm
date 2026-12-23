@@ -22,4 +22,16 @@ struct SessionSidebarSectionStackTests {
     @Test func noSpaceGivesZeroHeights() {
         #expect(SessionSidebarSectionStack.heights(ideals: [40, 100], available: 0) == [0, 0])
     }
+
+    @Test func resizedSectionKeepsItsHeightAndOthersSplitTheRest() {
+        let heights = SessionSidebarSectionStack.heights(
+            ideals: [900, 2_000], available: 600, preferred: [150, nil], minimums: [30, 30])
+        #expect(heights == [150, 450])
+    }
+
+    @Test func resizedSectionLeavesOtherHeadersRoom() {
+        let heights = SessionSidebarSectionStack.heights(
+            ideals: [900, 2_000, 40], available: 600, preferred: [nil, 1_000, nil], minimums: [30, 30, 30])
+        #expect(heights == [30, 540, 30])
+    }
 }
