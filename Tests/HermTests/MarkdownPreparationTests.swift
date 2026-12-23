@@ -40,6 +40,19 @@ struct MarkdownPreparationTests {
             })
     }
 
+    @Test func indentedLinesAfterABlankLineRenderAsCode() throws {
+        let source =
+            "To activate:\n\n    cd ~/repo\n\n    git switch main\n\nDone.\n\n- item\n\n    item continuation"
+        let key = MarkdownMessageView.renderKey(for: source)
+        let sections = MarkdownRenderDocumentBuilder.build(source: source, key: key).sections
+        let code = sections.filter { $0.kind == .code(language: nil) }
+        try #require(code.count == 1)
+        #expect(NativeMarkdownCodeView.parsedCode(code[0].source) == ("cd ~/repo\n\ngit switch main", true))
+        #expect(sections.contains { $0.source.contains("Done.") && $0.kind == .prose })
+        let lazy = MarkdownRenderDocumentBuilder.build(source: "Line one\n    still prose", key: key).sections
+        #expect(!lazy.contains { $0.kind == .code(language: nil) })
+    }
+
     @Test func backgroundMarkdownPreparationPreservesInlineSemantics() async {
         let source =
             "# Heading\n\nText **bold**, 👩‍💻 and [web](https://example.invalid) "

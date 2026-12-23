@@ -223,6 +223,39 @@ enum MarkdownRenderDocumentBuilder {
                 continue
             }
 
+            if paragraph.isEmpty, listMarker == nil, quoteBuffer.isEmpty, Self.indentedCodeLine(line) != nil {
+                // CommonMark indented code. It cannot interrupt a paragraph, and
+                // after a list it is the item's continuation, not code.
+                var afterList = false
+                if case .list = sections.last?.kind { afterList = true }
+                if !afterList {
+                    var end = index
+                    var cursor = index
+                    while cursor < lines.count {
+                        if Self.indentedCodeLine(lines[cursor]) != nil {
+                            end = cursor + 1
+                        } else if !lines[cursor].trimmingCharacters(in: .whitespaces).isEmpty {
+                            break
+                        }
+                        cursor += 1
+                    }
+                    let raw = lines[index..<end].map { $0 + "\n" }.joined()
+                    let body = lines[index..<end].map { Self.indentedCodeLine($0) ?? "" }.joined(separator: "\n")
+                    // Re-fenced so the code view, spacing and Copy treat it as an opened block.
+                    var fence = "```"
+                    while body.contains(fence) { fence += "`" }
+                    let code = fence + "\n" + body + "\n" + fence + "\n"
+                    let consumed = end < lines.count ? raw.utf8.count : raw.utf8.count - 1
+                    sections.append(
+                        MarkdownRenderSection(
+                            id: sections.count, sourceRange: offset..<(offset + consumed), source: code,
+                            kind: .code(language: nil), continuation: .markdown))
+                    offset += consumed
+                    index = end
+                    continue
+                }
+            }
+
             if MarkdownTableSyntax.isTableStart(lines, at: index) {
                 flushBlocks()
                 let start = offset
@@ -294,6 +327,14 @@ enum MarkdownRenderDocumentBuilder {
             ]
         }
         return MarkdownRenderDocument(key: key, source: source, sections: sections)
+    }
+
+    /// The line without its code indent (four spaces or a tab), or nil when it is not indented code.
+    static func indentedCodeLine(_ line: String) -> String? {
+        guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        if line.hasPrefix("\t") { return String(line.dropFirst()) }
+        if line.hasPrefix("    ") { return String(line.dropFirst(4)) }
+        return nil
     }
 
     static func headingLevel(_ line: String) -> Int? {
