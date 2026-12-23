@@ -135,7 +135,6 @@ struct SessionSubagentMap: View {
         let selected = worker.id == selection
         let bot = worker.profileID.flatMap { bots[$0] }
         let title = bot?.name ?? SessionSubagentJournalProjection.title(worker)
-        let tint = DockAccentColor.identity(for: worker.id).color
         let group = status(worker)
         let preview = SessionSubagentJournalProjection.preview(worker, title: title)
         return Button {
@@ -146,8 +145,9 @@ struct SessionSubagentMap: View {
                     if let bot {
                         BotAvatarView(bot: bot, imageData: avatars[bot.id], size: 32, animated: false, orbits: false)
                     } else {
-                        DockIcon(.robot, size: 19, color: tint)
-                            .frame(width: 32, height: 32).dockWell()
+                        BotAvatarView(
+                            bot: SubagentAvatar.face(for: worker), imageData: nil, size: 32, animated: false,
+                            orbits: false)
                     }
                 }
                 .accessibilityHidden(true)

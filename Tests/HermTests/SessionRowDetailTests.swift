@@ -52,7 +52,7 @@ struct SessionModelMarkTests {
         #expect(ProviderMark(modelName: "anthropic/claude-opus-4") == .claude)
         #expect(ProviderMark(modelName: "gpt-5.1-codex") == .openAI)
         #expect(ProviderMark(modelName: "o3-mini") == .openAI)
-        #expect(ProviderMark(modelName: "gemini-2.5-pro") == .icon("gemini"))
+        #expect(ProviderMark(modelName: "gemini-2.5-pro") == .icon("gemini-color"))
         #expect(ProviderMark(modelName: "deepseek-chat") == .deepSeek)
         #expect(ProviderMark(modelName: "openrouter/auto") == .openRouter)
         #expect(ProviderMark(modelName: "meta-llama/llama-3.3-70b") == .icon("meta-color"))

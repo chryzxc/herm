@@ -61,8 +61,55 @@ struct TurnActivityVisualTests {
         #expect(SubagentWorkerList.metrics(bare).isEmpty)
         let full = HermesSubagent(
             id: "b", goal: "B", status: "failed", model: "vendor/model-x", toolCount: 1, filesWritten: ["a", "b"])
-        #expect(SubagentWorkerList.metrics(full) == "model-x · 1 tool · 2 files written")
+        #expect(SubagentWorkerList.metrics(full) == "1 tool · 2 files written")
         #expect(SubagentWorkerList.tally([bare, full]).contains("1 "))
+    }
+
+    @Test func workerFaceSurvivesItsTemporaryIDAndDiffersByTask() {
+        let placeholder = HermesSubagent(id: "tmp-1", goal: "Audit the schema", status: "running")
+        let native = HermesSubagent(id: "sa-9", goal: "Audit the schema", status: "running")
+        let other = HermesSubagent(id: "sa-8", goal: "Check the callers", status: "running")
+        #expect(SubagentAvatar.face(for: placeholder).id == SubagentAvatar.face(for: native).id)
+        #expect(SubagentAvatar.face(for: native).id != SubagentAvatar.face(for: other).id)
+        #expect(ProviderMark(modelName: "gpt-6.3-astra") == .openAI)
+    }
+
+    @Test(arguments: [
+        ("terminal", "cd app && git status", ToolArtwork.Source.file("git")),
+        ("terminal", "gh pr view 4", .brand("github")), ("terminal", "ls -la", .file("console")),
+        ("terminal", "", .file("console")), ("execute_code", "print(1)", .file("python")),
+        ("mcp__slack__post_message", "", .brand("slack-color")),
+    ])
+    func stepsShowTheRealMarkOfWhatTheyUsed(tool: String, context: String, expected: ToolArtwork.Source) {
+        #expect(ToolArtwork.source(tool: tool, context: context) == expected)
+        switch expected {
+        case .file(let key): #expect(ArtifactFileIcon.inlineImage(named: key, size: 14) != nil)
+        case .brand(let name): #expect(ProviderMark.image(named: name) != nil)
+        }
+    }
+
+    /// AppKit draws an SVG it cannot fully parse as a speck instead of failing to load it.
+    @Test(arguments: ["gemini-color", "github", "slack-color", "jira-color", "gitlab-color"])
+    func brandArtworkFillsItsFrame(name: String) throws {
+        let image = try #require(ProviderMark.image(named: name))
+        let side = 48
+        let bitmap = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        let columns = (0..<side).filter { x in
+            (0..<side).contains { y in (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.3 }
+        }
+        #expect(columns.count > side / 2)
+    }
+
+    @Test func stepsWithoutBundledArtworkKeepTheirPlainIcon() {
+        #expect(ToolArtwork.source(tool: "memory", context: "") == nil)
+        #expect(ToolArtwork.source(tool: "mcp__unknown__run", context: "") == nil)
     }
 
     /// Opt-in: set `CHAT_SNAPSHOT_DIR` to a writable directory.
@@ -83,10 +130,11 @@ struct TurnActivityVisualTests {
                 inputTokens: 41200, outputTokens: 2300),
             HermesSubagent(
                 id: "w2", goal: "Check every caller of the upload route for missing access checks", status: "running",
-                model: "openai/gpt", startedAt: ago(138), toolCount: 9,
+                model: "gpt-6.3-astra", startedAt: ago(138), toolCount: 9,
                 latestActivity: "Reading server/routes/uploads.ts", inputTokens: 18000, outputTokens: 900),
             HermesSubagent(
-                id: "w3", name: "Browser pass", goal: "Browser", status: "failed", startedAt: ago(96),
+                id: "w3", name: "Browser pass", goal: "Browser", profileID: "reviewer", status: "failed",
+                model: "google/gemini-3-pro", startedAt: ago(96),
                 durationSeconds: 22, toolCount: 3, summary: "The preview server did not answer"),
         ]
         var download = call("p", "terminal", "npm run build", from: 0, to: nil)
@@ -128,7 +176,7 @@ struct TurnActivityVisualTests {
         ]
         let running = [search, finished[2], finished[3], download]
         let replied = BotActivityRecord(
-            originSessionID: "s", botID: "b", botName: "Sentry", summary: "Review the upload fix", state: .completed,
+            originSessionID: "s", botID: "b", botName: "Reviewer", summary: "Review the upload fix", state: .completed,
             createdAt: ago(90), updatedAt: ago(12), result: "Approved. Both routes check access first.\nDetails follow."
         )
         let changes = (1...3).map { index in

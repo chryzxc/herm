@@ -1213,7 +1213,9 @@ struct TurnActivityView: View, Equatable {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(segments.filter { !$0.records.isEmpty || openWorkers[$0.id] != nil }) { segment in
                             if !segment.records.isEmpty { card(segment) }
-                            if let started = openWorkers[segment.id] { SubagentWorkerList(workers: started) }
+                            if let started = openWorkers[segment.id] {
+                                SubagentWorkerList(workers: started, botsByID: botsByID, avatars: avatars)
+                            }
                         }
                     }
                 }
@@ -1324,7 +1326,8 @@ struct TurnActivityView: View, Equatable {
                             ToolEvidenceDetail(evidence: evidence).dockPadding(.leading, 24)
                         }
                         if let started = workers[call.id] {
-                            SubagentWorkerList(workers: started).dockPadding(.leading, 24)
+                            SubagentWorkerList(workers: started, botsByID: botsByID, avatars: avatars)
+                                .dockPadding(.leading, 24)
                         }
                     }
                 )
@@ -1442,6 +1445,8 @@ struct TurnActivityView: View, Equatable {
                 if Self.isFileTool(call.name), let image = ArtifactFileIcon.inlineImage(forPath: call.context, size: 14)
                 {
                     Image(nsImage: image).frame(width: 16, height: 16)
+                } else if let artwork = ToolArtwork(tool: call.name, context: call.context) {
+                    artwork.frame(width: 16, height: 16)
                 } else {
                     stepIcon(Self.icon(for: call.name))
                 }

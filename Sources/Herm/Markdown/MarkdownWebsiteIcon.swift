@@ -60,35 +60,43 @@ enum MarkdownWebsiteIcon {
             cached
             ?? (host == "github.com" ? Ph.githubLogo : Ph.globe).appKitMenuImage(size: size, color: color)
         guard let faviconURL, let pending = attachment as? PendingAttachment else { return attachment }
-        let task: Task<NSImage?, Never>
-        if let existing = loads.object(forKey: host as NSString) {
-            task = existing.task
-        } else {
-            task = Task {
-                var request = URLRequest(url: faviconURL)
-                request.timeoutInterval = 5
-                request.httpShouldHandleCookies = false
-                guard let (bytes, response) = try? await session.bytes(for: request),
-                    (response as? HTTPURLResponse)?.statusCode == 200
-                else { return nil }
-                var data = Data()
-                do {
-                    for try await byte in bytes {
-                        guard data.count < 256 * 1024 else { return nil }
-                        data.append(byte)
-                    }
-                } catch { return nil }
-                guard let image = NSImage(data: data) else { return nil }
-                cache.setObject(image, forKey: host as NSString)
-                return image
-            }
-            loads.setObject(Load(task), forKey: host as NSString)
-        }
+        let task = load(host: host, from: faviconURL)
         Task { [weak pending] in
             let image = await task.value
             pending?.complete(with: image)
         }
         return attachment
+    }
+
+    static func image(for url: URL) async -> NSImage? {
+        guard let host = host(for: url), host != "github.com", let faviconURL = faviconURL(for: url) else { return nil }
+        if let cached = cache.object(forKey: host as NSString) { return cached }
+        return await load(host: host, from: faviconURL).value
+    }
+
+    /// One request per site, shared by every place that shows its icon.
+    private static func load(host: String, from faviconURL: URL) -> Task<NSImage?, Never> {
+        if let existing = loads.object(forKey: host as NSString) { return existing.task }
+        let task = Task<NSImage?, Never> {
+            var request = URLRequest(url: faviconURL)
+            request.timeoutInterval = 5
+            request.httpShouldHandleCookies = false
+            guard let (bytes, response) = try? await session.bytes(for: request),
+                (response as? HTTPURLResponse)?.statusCode == 200
+            else { return nil }
+            var data = Data()
+            do {
+                for try await byte in bytes {
+                    guard data.count < 256 * 1024 else { return nil }
+                    data.append(byte)
+                }
+            } catch { return nil }
+            guard let image = NSImage(data: data) else { return nil }
+            cache.setObject(image, forKey: host as NSString)
+            return image
+        }
+        loads.setObject(Load(task), forKey: host as NSString)
+        return task
     }
 
     static func faviconURL(for url: URL) -> URL? {

@@ -476,14 +476,19 @@ controls do not compress. Existing skin-specific feedback curves remain in use.
 - While a turn runs, step counts by kind sit on the elapsed-time line so a new step never
   changes its height. They are dropped when they do not fit.
 - A finished Bot message shows the first line of its reply, or why it failed, below the pill.
-- A step that started subagents lists them beneath it in one well: status glyph, name,
-  latest activity or summary, model, tools, files written, tokens and elapsed time. Two
+- A step that started subagents lists them beneath it in one well: avatar, name,
+  latest activity or summary, the model with its provider's mark, tools, files written, tokens and elapsed time. Two
   or more add a count by state and a shared time axis, so parallel and sequential work
   look different. Only running lanes carry a sweep, on one clock for the group. Rows keep
   their start order, six show before "Show more", and unreported facts are omitted.
-  Each opens the worker's journal. Once every worker of a step finishes, its rows fold into
+  A worker running as a Bot shows that Bot's avatar; any other gets a face seeded by its task,
+  the same one the Subagents tab shows. The working ring marks a running worker and a corner badge
+  names every other state. Each opens the worker's journal. Once every worker of a step finishes, its rows fold into
   the collapsed turn, which keeps their count. A worker that cannot be matched to one call is left out
   of the chat and stays in the Subagents list.
+- Steps show the real mark of what they used when Herm bundles it (`ToolArtwork`): the file type,
+  terminal, Git, GitHub, npm, Python or a connected app. Search sources show the site's own icon.
+  Anything else keeps its plain icon; never substitute a lookalike.
 - Tool rows show reported progress while running, as a determinate line in place of the
   sweep when Hermes gives a percentage, "Failed" with its reason, and a
   warning pill when Hermes flags the output as risky. Web and session searches show

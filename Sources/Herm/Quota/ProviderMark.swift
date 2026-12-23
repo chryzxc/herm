@@ -85,7 +85,7 @@ extension ProviderMark {
         (["nvidia"], "nvidia-color"),
         (["copilot", "github"], "githubcopilot"),
         (["huggingface"], "huggingface-color"),
-        (["gemini", "google"], "gemini"),
+        (["gemini", "google"], "gemini-color"),
         (["vertex"], "vertexai-color"),
         (["stepfun"], "stepfun-color"),
         (["minimax"], "minimax-color"),

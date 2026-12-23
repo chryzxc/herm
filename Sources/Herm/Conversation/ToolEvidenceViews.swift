@@ -12,10 +12,9 @@ struct TurnOutcomesCard: View {
                 Button {
                     openURL(pullRequest.url)
                 } label: {
-                    row(
-                        .gitPullRequest, color: .dockSuccess,
-                        title: "Opened pull request #\(String(pullRequest.number))"
-                    ) {
+                    row(title: "Opened pull request #\(String(pullRequest.number))") {
+                        ToolArtwork.brand("github")
+                    } detail: {
                         Text(pullRequest.repository).truncationMode(.middle)
                         DockIcon(.arrowSquareOut, size: 11, color: .dockMetadataText)
                     }
@@ -24,7 +23,9 @@ struct TurnOutcomesCard: View {
                 .help(pullRequest.url.absoluteString)
             }
             ForEach(outcomes.commits.suffix(Self.visibleCommits), id: \.hash) { commit in
-                row(.gitCommit, color: .dockSecondaryText, title: commit.subject) {
+                row(title: commit.subject) {
+                    ToolArtwork.file("git")
+                } detail: {
                     if commit.added + commit.removed > 0 {
                         Text("+\(commit.added)").foregroundStyle(Color.dockSuccess)
                         Text("−\(commit.removed)").foregroundStyle(Color.dockDestructive)
@@ -56,10 +57,9 @@ struct TurnOutcomesCard: View {
     }
 
     private func testRow(_ tests: ToolEvidence.Tests, meter: Bool) -> some View {
-        row(
-            tests.succeeded ? .checkCircle : .xCircle, color: tests.succeeded ? .dockSuccess : .dockDestructive,
-            title: tests.succeeded ? "Tests passed" : "Tests failed"
-        ) {
+        row(title: tests.succeeded ? "Tests passed" : "Tests failed") {
+            DockStatusIcon(state: tests.succeeded ? .complete : .failed)
+        } detail: {
             if meter {
                 DockSegmentMeter(segments: [
                     .init(count: tests.passed, state: .complete), .init(count: tests.failed, state: .failed),
@@ -71,11 +71,11 @@ struct TurnOutcomesCard: View {
         }
     }
 
-    private func row<Detail: View>(
-        _ icon: Ph, color: Color, title: String, @ViewBuilder detail: () -> Detail
+    private func row<Icon: View, Detail: View>(
+        title: String, @ViewBuilder icon: () -> Icon, @ViewBuilder detail: () -> Detail
     ) -> some View {
         HStack(spacing: DockSpacing.tight) {
-            DockIcon(icon, size: 14, color: color).frame(width: 16)
+            icon().frame(width: 16, height: 16).accessibilityHidden(true)
             Text(title).dockFont(.body, weight: .medium).foregroundStyle(Color.dockPrimaryText)
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: DockSpacing.control)
@@ -104,7 +104,11 @@ struct ToolEvidenceDetail: View {
                         Button {
                             openURL(source.url)
                         } label: {
-                            DockMetadataPill(text: source.host, compact: true)
+                            HStack(spacing: DockSpacing.micro) {
+                                WebsiteIcon(url: source.url)
+                                Text(source.host).foregroundStyle(Color.dockPrimaryText)
+                            }
+                            .dockPill(compact: true, outline: .dockBorderLight)
                         }
                         .buttonStyle(.dockHover)
                         .help("\(source.title)\n\(source.url.absoluteString)")
@@ -163,4 +167,94 @@ struct LiveStepCounts: View {
     }
 
     private var spoken: String { counts.map { $0.kind.label($0.count) }.joined(separator: ", ") }
+}
+
+/// The real mark of what a step used: the terminal, Git, Python, or a connected app.
+/// Nil when Herm bundles no artwork for it, so the row keeps its plain icon.
+struct ToolArtwork: View {
+    enum Source: Equatable {
+        case file(String)
+        case brand(String)
+    }
+    let source: Source
+
+    init(_ source: Source) { self.source = source }
+
+    static func file(_ key: String) -> ToolArtwork { .init(.file(key)) }
+    static func brand(_ name: String) -> ToolArtwork { .init(.brand(name)) }
+
+    init?(tool: String, context: String) {
+        guard let source = Self.source(tool: tool, context: context) else { return nil }
+        self.source = source
+    }
+
+    static func source(tool: String, context: String) -> Source? {
+        let name = tool.lowercased().replacingOccurrences(of: "-", with: "_")
+        switch name {
+        case "terminal", "shell", "exec", "exec_command":
+            // The program a command starts with, after any `cd … &&`.
+            let command = context.components(separatedBy: "&&").first {
+                !$0.trimmingCharacters(in: .whitespaces).hasPrefix("cd ")
+            }
+            switch command?.split(whereSeparator: \.isWhitespace).first {
+            case "git": return .file("git")
+            case "gh": return .brand("github")
+            case "npm", "npx": return .file("npm")
+            case "pnpm": return .file("pnpm")
+            case "yarn": return .file("yarn")
+            case "bun", "bunx": return .file("bun")
+            case "node": return .file("nodejs")
+            case "python", "python3", "pytest": return .file("python")
+            case "swift", "xcodebuild": return .file("swift")
+            case "docker": return .file("docker")
+            case "make": return .file("makefile")
+            default: return .file("console")
+            }
+        case "execute_code": return .file("python")
+        default:
+            // Connected apps name themselves: `mcp__slack__post_message`, `connectors__jira__search`.
+            let parts = name.components(separatedBy: "__")
+            guard parts.count > 2, ["mcp", "connectors"].contains(parts[0]) else { return nil }
+            return parts.dropFirst().dropLast().lazy.compactMap { apps[$0] }.first.map(Source.brand)
+        }
+    }
+
+    private static let apps = [
+        "github": "github", "gitlab": "gitlab-color", "slack": "slack-color", "jira": "jira-color",
+        "asana": "asana-color", "clickup": "clickup-color", "discord": "discord-color",
+        "telegram": "telegram-color", "teams": "teams-color", "vercel": "vercel", "huggingface": "huggingface-color",
+    ]
+
+    var body: some View {
+        switch source {
+        case .file(let key):
+            if let image = ArtifactFileIcon.inlineImage(named: key, size: 14) { Image(nsImage: image) }
+        case .brand(let name):
+            if let image = ProviderMark.image(named: name) {
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                    .foregroundStyle(Color.dockPrimaryText).frame(width: 14, height: 14)
+            }
+        }
+    }
+}
+
+/// A site's own icon, shared with links in messages. A globe holds its place until it loads.
+struct WebsiteIcon: View {
+    let url: URL
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if MarkdownWebsiteIcon.host(for: url) == "github.com" {
+                ToolArtwork.brand("github")
+            } else if let image {
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+            } else {
+                DockIcon(.globe, size: 12, color: .dockMetadataText)
+            }
+        }
+        .frame(width: 13, height: 13)
+        .task(id: url) { image = await MarkdownWebsiteIcon.image(for: url) }
+        .accessibilityHidden(true)
+    }
 }

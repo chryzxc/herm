@@ -212,11 +212,56 @@ struct SubagentLanes: Equatable {
     }
 }
 
+/// A worker's Bot when it runs as one, otherwise a face of its own seeded by its task, so
+/// parallel workers are told apart at a glance and look the same wherever they appear.
+struct SubagentAvatar: View {
+    let worker: HermesSubagent
+    var bot: BotSummary?
+    var imageData: Data?
+    let state: DockStatusIconState
+    var size: CGFloat = 26
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func face(for worker: HermesSubagent) -> BotSummary {
+        // The goal survives a worker's temporary ID being replaced by Hermes' own.
+        BotSummary(
+            id: worker.goal.isEmpty ? worker.id : worker.goal, name: worker.name ?? "Subagent", title: nil,
+            description: nil, model: nil, isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
+            isHidden: false, hasAvatar: false, isDefault: false)
+    }
+
+    var body: some View {
+        let identity = bot ?? Self.face(for: worker)
+        // The working ring already says running; an uploaded picture has no ring.
+        let showsBadge = state != .running || !BotAvatarView.showsHermFace(imageData, id: identity.id)
+        BotAvatarView(
+            bot: identity, imageData: imageData, size: size, animated: false, animatesToolRing: true,
+            mood: state == .running ? .tool : .idle, orbits: false
+        )
+        .frame(width: size, height: size)
+        .overlay(alignment: .bottomTrailing) {
+            if showsBadge {
+                DockStatusIcon(state: state, size: 11)
+                    .padding(1)
+                    .background(Circle().fill(Color.dockOpaqueCanvas))
+                    .offset(x: 3, y: 3)
+                    .id(state)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
+        .animation(DockMotion.animation(reduceMotion: reduceMotion), value: state)
+        .help(bot?.name ?? "")
+        .accessibilityHidden(true)
+    }
+}
+
 /// Workers one step started, from Hermes' own subagent state. Each opens its journal.
 /// Rows keep their start order so finishing workers never move under the pointer.
 struct SubagentWorkerList: View {
     static let visibleLimit = 6
     let workers: [HermesSubagent]
+    var botsByID: [String: BotSummary] = [:]
+    var avatars: [String: Data] = [:]
     @State private var showsAll = false
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -252,7 +297,6 @@ struct SubagentWorkerList: View {
 
     private var header: some View {
         HStack(spacing: DockSpacing.tight) {
-            DockIcon(.usersThree, size: 13, color: .dockSecondaryText).frame(width: 14)
             Text("\(workers.count) subagents").dockFont(.body, weight: .medium)
                 .foregroundStyle(Color.dockPrimaryText)
             Spacer(minLength: DockSpacing.tight)
@@ -277,7 +321,6 @@ struct SubagentWorkerList: View {
     static func metrics(_ worker: HermesSubagent) -> String {
         let tokens = (worker.inputTokens ?? 0) + (worker.outputTokens ?? 0)
         return [
-            worker.model.map { $0.split(separator: "/").last.map(String.init) ?? $0 },
             worker.toolCount > 0 ? "\(worker.toolCount) tool\(worker.toolCount == 1 ? "" : "s")" : nil,
             worker.filesWritten.isEmpty
                 ? nil : "\(worker.filesWritten.count) file\(worker.filesWritten.count == 1 ? "" : "s") written",
@@ -315,13 +358,10 @@ struct SubagentWorkerList: View {
                 }
         // Running and finished read from the icon and time; anything else is named.
         let label = [.running, .complete].contains(state) && elapsed != nil ? nil : record.statusLabel
-        return HStack(alignment: .top, spacing: DockSpacing.tight) {
-            DockStatusIcon(state: state)
-                .id(state)
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
-                .animation(DockMotion.animation(reduceMotion: reduceMotion), value: state)
-                .dockPadding(.top, 1)
-                .accessibilityHidden(true)
+        let bot = worker.profileID.flatMap { botsByID[$0] }
+        return HStack(alignment: .top, spacing: DockSpacing.control) {
+            SubagentAvatar(worker: worker, bot: bot, imageData: bot.flatMap { avatars[$0.id] }, state: state)
+                .dockPadding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: DockSpacing.control) {
                     Text(title).dockFont(.body).foregroundStyle(Color.dockPrimaryText)
@@ -332,7 +372,7 @@ struct SubagentWorkerList: View {
                         .foregroundStyle(state == .failed ? Color.dockDestructive : Color.dockSecondaryText)
                         .fixedSize()
                 }
-                secondLine(detail == title ? "" : detail, metrics: Self.metrics(worker))
+                secondLine(detail == title ? "" : detail, worker: worker)
                 if hasLane { DockLaneBar(range: range, tint: state.color, isRunning: state == .running) }
             }
         }
@@ -345,13 +385,31 @@ struct SubagentWorkerList: View {
 
     /// Activity and metrics share a line when both stay readable, else metrics drop below.
     @ViewBuilder
-    private func secondLine(_ detail: String, metrics: String) -> some View {
-        let activity = Text(detail).lineLimit(1).truncationMode(.tail)
-        let facts = Text(metrics).monospacedDigit().lineLimit(1)
+    private func secondLine(_ detail: String, worker: HermesSubagent) -> some View {
+        let model = worker.model.flatMap { $0.isEmpty ? nil : $0 }
+        let metrics = Self.metrics(worker)
+        // "Reading server/routes/uploads.ts" shows the file's own icon.
+        let file = detail.split(separator: " ").last.flatMap {
+            ArtifactFileIcon.inlineImage(forPath: String($0), size: 12)
+        }
+        let activity = HStack(spacing: DockSpacing.micro) {
+            if let file { Image(nsImage: file).accessibilityHidden(true) }
+            Text(detail).lineLimit(1).truncationMode(.tail)
+        }
+        let facts = HStack(spacing: DockSpacing.micro) {
+            if let model {
+                if let mark = ProviderMark(modelName: model) { ProviderMarkBadge(mark: mark, size: 15, tile: false) }
+                Text(model.split(separator: "/").last.map(String.init) ?? model)
+                    .foregroundStyle(Color.dockSecondaryText).help(model)
+            }
+            if !metrics.isEmpty { Text(model == nil ? metrics : "· \(metrics)").monospacedDigit() }
+        }
+        .lineLimit(1)
+        let hasFacts = model != nil || !metrics.isEmpty
         Group {
             if detail.isEmpty {
-                if !metrics.isEmpty { facts }
-            } else if metrics.isEmpty {
+                if hasFacts { facts }
+            } else if !hasFacts {
                 activity
             } else {
                 ViewThatFits(in: .horizontal) {

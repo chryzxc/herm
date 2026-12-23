@@ -118,7 +118,7 @@ enum ArtifactFileIcon {
         inlineImage(named: name(for: fileName), size: size)
     }
 
-    private static func inlineImage(named key: String, size: CGFloat) -> NSImage? {
+    static func inlineImage(named key: String, size: CGFloat) -> NSImage? {
         guard let base = image(named: key) else { return nil }
         let cacheKey = "\(key)@\(size)" as NSString
         if let cached = cache.object(forKey: cacheKey) { return cached }
