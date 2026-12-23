@@ -70,7 +70,7 @@ struct SessionNavConversationSessionRow: View, Equatable {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(session.displayTitle)
-                    .dockFont(.rowTitle)
+                    .dockFont(.navigation, weight: .medium)
                     .foregroundStyle(
                         style.sessionTitleColor(
                             selected: isSelected, unread: session.hasUnreadUpdate || attentionDot != nil)
@@ -581,7 +581,7 @@ struct SessionNavBotSessionRow: View, Equatable {
                 HStack(spacing: 6) {
                     Text(bot.name)
                         .underline(rowFocused)
-                        .dockFont(.rowTitle)
+                        .dockFont(.navigation, weight: .medium)
                         .foregroundStyle(
                             style.sessionTitleColor(
                                 selected: isSelected || rowFocused, unread: session.hasUnreadUpdate,
@@ -860,7 +860,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             if isEditingTitle {
                 DockTextField("Session title", text: $titleDraft)
                     .textFieldStyle(.plain)
-                    .dockFont(.rowTitle)
+                    .dockFont(.navigation, weight: .medium)
                     .foregroundStyle(style.primaryText)
                     .focused($titleFieldFocused)
                     .onSubmit { submitRename() }
@@ -872,7 +872,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                 }
             } else {
                 Text(session.displayTitle)
-                    .dockFont(.rowTitle)
+                    .dockFont(.navigation, weight: .medium)
                     .foregroundStyle(
                         style.sessionTitleColor(
                             selected: isSelected || isHovered || rowFocused,
