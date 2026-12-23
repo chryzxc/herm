@@ -396,6 +396,9 @@ struct TaskCurrentWorkView: View {
 
     @ViewBuilder private func taskActionOptions(_ task: KanbanTaskSummary) -> some View {
         Button("Details", icon: .fileText) { onSelect(task) }
+        KanbanSendToChatMenu(
+            task: task, originalID: gatewayRows?[task.id]?.original.id,
+            gateway: gatewayRows?[task.id]?.gateway ?? gatewayBadge)
         if let row = gatewayRows?[task.id] {
             GatewayTaskMoveOptions(row: row, control: row.source.control)
         } else if let moveTargets {

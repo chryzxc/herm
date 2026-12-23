@@ -366,6 +366,34 @@ struct AttachToChatMenu: View {
     }
 }
 
+/// "Send to chat" for a Kanban task: stages a reference in a new or Bot chat on the task's own gateway.
+/// Hidden when that gateway has no chat to send to.
+struct KanbanSendToChatMenu: View {
+    let task: KanbanTaskSummary
+    /// The Hermes ID when `task.id` is scoped for a combined list.
+    var originalID: String?
+    var gateway: GatewayPagePicker.Option?
+    @Environment(\.chatContextRouter) private var chatRouter
+
+    var body: some View {
+        if let router = chatRouter?.router(forGatewayID: gateway?.id) {
+            SendToChatButton(defaultTitle: "New chat", primary: false, currentGatewayOnly: true) { destination in
+                let context = ChatContext(
+                    kanbanReference: task, originalID: originalID,
+                    gatewayName: gateway?.name ?? router.workspaceModel?.gatewaySettings.name)
+                if let destination {
+                    router.attach(context, toBot: destination)
+                } else {
+                    router.attach(context, to: nil)
+                }
+            } label: {
+                DockIconLabel("Send to chat", icon: .chatCircleText)
+            }
+            .environment(\.chatContextRouter, router)
+        }
+    }
+}
+
 struct BotChatDestinationMenu: View {
     let router: ChatContextRouter
     var currentGatewayOnly = false

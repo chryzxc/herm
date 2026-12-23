@@ -471,7 +471,6 @@ private struct KanbanTaskCard: View, Equatable {
     // Hover is local so it re-renders one card, not the board.
     @State private var isHovered = false
     @GestureState private var isDragging = false
-    @Environment(\.chatContextRouter) private var chatRouter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if DEBUG
         @Environment(\.kanbanCardEvaluations) private var evaluations
@@ -710,21 +709,7 @@ private struct KanbanTaskCard: View, Equatable {
             Button("Edit task…", icon: .pencilSimple) { onEdit(task) }
                 .disabled(isMutationPending)
         }
-        if let router = chatRouter?.router(forGatewayID: gateway?.id) {
-            SendToChatButton(defaultTitle: "New chat", primary: false, currentGatewayOnly: true) { destination in
-                let context = ChatContext(
-                    kanbanReference: task, originalID: originalID,
-                    gatewayName: gateway?.name ?? router.workspaceModel?.gatewaySettings.name)
-                if let destination {
-                    router.attach(context, toBot: destination)
-                } else {
-                    router.attach(context, to: nil)
-                }
-            } label: {
-                DockIconLabel("Send to chat", icon: .chatCircleText)
-            }
-            .environment(\.chatContextRouter, router)
-        }
+        KanbanSendToChatMenu(task: task, originalID: originalID, gateway: gateway)
         let destinations = actions.destinations(for: task.status)
         if !destinations.isEmpty {
             DockMenu("Move to", icon: .arrowRight) {

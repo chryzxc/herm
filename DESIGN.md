@@ -4155,7 +4155,8 @@ gateway while the page picker stays on All gateways. Selecting a project
 filters by both project and gateway. Opening a task uses the shared Kanban
 inspector without changing the selected gateway. The Owner control uses the
 shared Bot picker, scoped to the task's gateway. The Current work row menu
-offers the same moves as the inspector, including Move to Ready when available.
+offers the same moves as the inspector, including Move to Ready when available,
+and the Kanban card's Send to chat, staged on the task's own gateway.
 New task uses the shared composer. In All tasks and Needs you it asks which
 gateway to use, and in a gateway or project scope it uses that gateway. Task rows show
 their gateway pill when multiple gateways are available. To plan and Sources
