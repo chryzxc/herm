@@ -96,19 +96,30 @@ struct PullRequestWorkspace: View {
                     if center.isInitialLoad || (center.isRefreshing && center.browsing != loadedBrowse) {
                         ForEach(0..<6, id: \.self) { index in listLoadingRow(index: index) }
                     } else if center.visible.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("No pull requests match this view").dockFont(.body, weight: .semibold)
-                            Text("Change the scope or filters, or create a draft pull request using New.").dockFont(
-                                .body
-                            ).foregroundStyle(Color.dockMetadataText)
-                            Button("Clear filters") {
-                                center.query = ""
-                                center.filter = .all
-                                center.browsing = GitHubBrowseOptions()
-                                refreshID += 1
-                            }.buttonStyle(.dockCompact)
-                            Button("Retry") { refreshID += 1 }.buttonStyle(.dockCompact)
-                        }.dockPadding(16)
+                        Group {
+                            if center.errorMessage != nil {
+                                // The warning line above already carries the error detail.
+                                DockEmptyState(title: "Pull requests unavailable", icon: .warningCircle) {
+                                    Button("Retry") { refreshID += 1 }.buttonStyle(.dockCompact)
+                                }
+                            } else {
+                                DockEmptyState(
+                                    title: "No pull requests match this view",
+                                    detail: "Change the scope or filters, or create a draft pull request using New.",
+                                    icon: .gitPullRequest
+                                ) {
+                                    Button("Clear filters") {
+                                        center.query = ""
+                                        center.filter = .all
+                                        center.browsing = GitHubBrowseOptions()
+                                        refreshID += 1
+                                    }.buttonStyle(.dockCompact)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .dockPadding(.horizontal, 8)  // + list's 10 = the status line's 18
+                        .dockPadding(.vertical, 12)
                     } else {
                         ForEach(center.visible) { pr in
                             Button {
