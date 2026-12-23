@@ -1,11 +1,25 @@
+import Combine
 import SwiftUI
 
 @MainActor
 final class RichHostActionRouter: ObservableObject {
     struct ResolvedRecord {
+        struct Step: Identifiable {
+            let id: Int
+            let title: String
+            let status: DockStatusIconState
+        }
         let title: String
         let detail: String
-        let open: @MainActor () -> Void
+        var status: DockStatusIconState? = nil
+        var statusLabel: String? = nil
+        var facts: [String] = []
+        var steps: [Step] = []
+        /// Drawn only when the record reports a real total.
+        var meter: [DockSegmentMeter.Segment] = []
+        var hiddenSteps = 0
+        /// Nil when Herm has no page that shows this record.
+        let open: (@MainActor () -> Void)?
     }
     struct TerminalAction {
         let directory: String
@@ -20,12 +34,16 @@ final class RichHostActionRouter: ObservableObject {
         let resolve: @MainActor (String) -> ResolvedRecord?
     }
     let features: [Feature]
+    /// Fires when runtime-owned records change without a new router being built.
+    let changes: AnyPublisher<Void, Never>
     init(
         scope: ProfileScopedID? = nil,
         openSource: @escaping @MainActor (RichArtifactReference) async throws -> Void = { _ in
             throw QuickDraftError.message("Open the source session to inspect this reply.")
-        }, terminal: TerminalAction? = nil, features: [Feature]
+        }, terminal: TerminalAction? = nil, features: [Feature],
+        changes: AnyPublisher<Void, Never> = Empty().eraseToAnyPublisher()
     ) {
+        self.changes = changes
         self.terminal = terminal
         self.scope = scope
         self.openSource = openSource
@@ -59,7 +77,8 @@ final class RichHostActionRouter: ObservableObject {
                 return RichGenerationContext(profileID: destination.profileID, sessionID: destination.sessionID)
             }
             let records = readers.flatMap { kind, ids in
-                ids().sorted().prefix(20).map { RichRecordTarget(kind: kind, id: $0) }
+                // Readers list the most recent records first.
+                ids().prefix(20).map { RichRecordTarget(kind: kind, id: $0) }
             }
             return RichGenerationContext(
                 profileID: scope.profileID, sessionID: scope.resourceID,
@@ -84,16 +103,53 @@ struct RichConnectedRecordView: View {
     let target: RichRecordTarget
     @Environment(\.richHostActionRouter) private var router
     @Environment(\.richArtifactReference) private var reference
+    @State private var revision = 0
     var body: some View {
+        content(revision: revision)
+            .onReceive(router?.changes ?? Empty().eraseToAnyPublisher()) { revision &+= 1 }
+    }
+
+    @ViewBuilder private func content(revision _: Int) -> some View {
         if let router,
             reference.map({ router.scope == ProfileScopedID(profileID: $0.profileID, resourceID: $0.sessionID) })
                 ?? true,
             let record = router.resolve(target)
         {
             VStack(alignment: .leading, spacing: 8) {
-                Text(record.title).fontWeight(.semibold)
-                Text(record.detail).foregroundStyle(Color.dockSecondaryText)
-                Button("Open in Herm", action: record.open).buttonStyle(.dockSecondary)
+                // Status glyphs have no shared text baseline: the running one is a native view.
+                HStack(alignment: .top, spacing: DockSpacing.tight) {
+                    if let status = record.status {
+                        DockStatusIcon(state: status).dockPadding(.top, 2).accessibilityHidden(true)
+                    }
+                    Text(record.title).fontWeight(.semibold).lineLimit(3)
+                    Spacer(minLength: DockSpacing.tight)
+                    if let label = record.statusLabel {
+                        Text(label).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).fixedSize()
+                    }
+                }
+                // A plan's current step already leads its list.
+                if record.detail != record.steps.first?.title {
+                    Text(record.detail).foregroundStyle(Color.dockSecondaryText).lineLimit(4)
+                }
+                if !record.meter.isEmpty { DockSegmentMeter(segments: record.meter) }
+                ForEach(record.steps) { step in
+                    HStack(alignment: .top, spacing: DockSpacing.tight) {
+                        DockStatusIcon(state: step.status).dockPadding(.top, 2)
+                        Text(step.title)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if record.hiddenSteps > 0 {
+                    Text("\(record.hiddenSteps) more").foregroundStyle(Color.dockSecondaryText)
+                }
+                if !record.facts.isEmpty {
+                    DockChipFlow {
+                        ForEach(Array(record.facts.enumerated()), id: \.offset) {
+                            DockMetadataPill(text: $0.element, compact: true)
+                        }
+                    }
+                }
+                if let open = record.open { Button("Open in Herm", action: open).buttonStyle(.dockSecondary) }
             }
         } else {
             Text("This \(target.kind.rawValue) record is unavailable in the current workspace.")

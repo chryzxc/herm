@@ -301,6 +301,10 @@ through the actions menu.
 
 Registered connected navigation covers loaded PRs/issues, available Kanban tasks,
 Calendar automation/task items, usage reports, and the current session Timeline.
+Session records also cover subagents, the working plan, background tasks, goals, loops,
+and Bot messages, plus loaded automations. Each lists its most recent records first
+and shows only facts Hermes or GitHub has already returned.
+Pull requests, plans, goals and loops add a segmented bar when they report a real total.
 Mac EventKit items remain local to Calendar. Missing CI reruns, network capture, and
 deployment adapters use supplied snapshots or normal agent follow-ups instead.
 

@@ -166,7 +166,10 @@ struct RichDatasetChart: Codable, Equatable, Sendable {
     let style: String
 }
 struct RichRecordTarget: Codable, Equatable, Sendable {
-    enum Kind: String, Codable, CaseIterable, Sendable { case pullRequest, issue, kanban, calendar, usage, trace }
+    enum Kind: String, Codable, CaseIterable, Sendable {
+        case pullRequest, issue, kanban, calendar, usage, trace
+        case subagent, plan, backgroundTask, automation, goal, loop, bot
+    }
     let kind: Kind
     let id: String
 }

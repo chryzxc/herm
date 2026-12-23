@@ -67,13 +67,14 @@ extension DockPopover {
                     kind: .pullRequest,
                     ids: { [weak prs] in
                         guard let prs, isCurrentRepository(prs.scopedRepositoryPath) else { return [] }
-                        return prs.records.map(\.id)
+                        return prs.records.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+                            .map(\.id)
                     }
                 ) { id in
                     guard isCurrentRepository(sessionPullRequestCenter.scopedRepositoryPath),
                         let record = sessionPullRequestCenter.records.first(where: { $0.id == id })
                     else { return nil }
-                    return .init(title: record.title, detail: "Last loaded pull request · \(record.state)") {
+                    return .init(pullRequest: record) {
                         guard isCurrentRepository(sessionPullRequestCenter.scopedRepositoryPath),
                             sessionPullRequestCenter.records.contains(where: { $0.id == record.id })
                         else { return }
@@ -85,7 +86,8 @@ extension DockPopover {
                     kind: .issue,
                     ids: { [weak issues] in
                         guard let issues, isCurrentRepository(issues.scopedRepositoryPath) else { return [] }
-                        return issues.records.map(\.id)
+                        return issues.records.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+                            .map(\.id)
                     }
                 ) { id in
                     guard isCurrentRepository(sessionIssueCenter.scopedRepositoryPath),
@@ -93,7 +95,7 @@ extension DockPopover {
                     else {
                         return nil
                     }
-                    return .init(title: record.title, detail: "Last loaded issue · \(record.state)") {
+                    return .init(issue: record) {
                         guard isCurrentRepository(sessionIssueCenter.scopedRepositoryPath),
                             sessionIssueCenter.records.contains(where: { $0.id == record.id })
                         else { return }
@@ -104,13 +106,19 @@ extension DockPopover {
                 .init(
                     kind: .kanban,
                     ids: { [weak control] in
-                        control?.capabilityAvailable("kanban") == true ? control?.kanbanTasks.map(\.id) ?? [] : []
+                        guard let control, control.capabilityAvailable("kanban") else { return [] }
+                        func latest(_ task: KanbanTaskSummary) -> Date {
+                            [task.latestEventAt, task.completedAt, task.startedAt, task.createdAt].compactMap { $0 }
+                                .max()
+                                ?? .distantPast
+                        }
+                        return control.kanbanTasks.sorted { latest($0) > latest($1) }.map(\.id)
                     }
                 ) { id in
                     guard isCurrent(), controlCenter.capabilityAvailable("kanban"),
                         let record = controlCenter.kanbanTasks.first(where: { $0.id == id })
                     else { return nil }
-                    return .init(title: record.title, detail: "Last loaded task · \(record.status)") {
+                    return .init(task: record) {
                         guard isCurrent(), controlCenter.capabilityAvailable("kanban") else { return }
                         controlCenter.revealKanbanTask(record)
                         openRichGlobal(.kanban)
@@ -152,7 +160,64 @@ extension DockPopover {
                         ensureInspectorPanelVisible()
                     }
                 },
-            ])
+                .init(kind: .subagent, ids: { [weak dock] in dock?.displayedSubagents.map(\.id) ?? [] }) { id in
+                    guard isCurrent(), let agent = model.displayedSubagents.first(where: { $0.id == id }) else {
+                        return nil
+                    }
+                    return .init(subagent: agent) {
+                        guard isCurrent() else { return }
+                        inspectorScope = .session
+                        SessionMessageTabs.shared.open(.subagents(.init(workerID: id)), in: identity)
+                        ensureInspectorPanelVisible()
+                    }
+                },
+                .init(kind: .plan, ids: { [weak dock] in dock?.currentTodoPlan == nil ? [] : ["plan"] }) { id in
+                    guard isCurrent(), id == "plan", let plan = model.currentTodoPlan else { return nil }
+                    return .init(plan: plan)
+                },
+                .init(
+                    kind: .backgroundTask,
+                    ids: { [weak dock] in
+                        dock?.currentSessionBackgroundTasks.sorted { $0.startedAt > $1.startedAt }.map(\.id) ?? []
+                    }
+                ) { id in
+                    guard isCurrent(), let task = model.currentSessionBackgroundTasks.first(where: { $0.id == id })
+                    else { return nil }
+                    return .init(backgroundTask: task)
+                },
+                .init(kind: .automation, ids: { [weak control] in control?.cronJobs.map(\.id) ?? [] }) { id in
+                    // Two profiles can own the same job ID; an ambiguous one is not shown.
+                    let jobs = controlCenter.cronJobs.filter { $0.id == id }
+                    guard isCurrent(), jobs.count == 1, let job = jobs.first else { return nil }
+                    return .init(automation: job) {
+                        guard isCurrent() else { return }
+                        openRichGlobal(.automations)
+                    }
+                },
+                .init(kind: .goal, ids: { [weak dock] in dock?.currentSessionControl?.goal == nil ? [] : ["goal"] }) {
+                    id in
+                    guard isCurrent(), id == "goal", let goal = model.currentSessionControl?.goal else { return nil }
+                    return .init(goal: goal)
+                },
+                .init(kind: .loop, ids: { [weak dock] in dock?.currentSessionControl?.loop == nil ? [] : ["loop"] }) {
+                    id in
+                    guard isCurrent(), id == "loop", let loop = model.currentSessionControl?.loop else { return nil }
+                    return .init(loop: loop)
+                },
+                .init(kind: .bot, ids: { [weak dock] in dock?.currentBotActivity.map(\.id) ?? [] }) { id in
+                    guard isCurrent(), let record = model.currentBotActivity.first(where: { $0.id == id }) else {
+                        return nil
+                    }
+                    return .init(bot: record)
+                },
+            ],
+            changes: dock.activityPresentation.objectWillChange.map { _ in () }
+                .merge(
+                    with: dock.$todoPlan.map { _ in () }, dock.$backgroundTasks.map { _ in () },
+                    dock.$sessionControl.map { _ in () }, dock.$sessionControlStale.map { _ in () },
+                    dock.$botActivityRevision.map { _ in () }
+                )
+                .receive(on: RunLoop.main).eraseToAnyPublisher())
     }
 
     private func openRichGlobal(_ tab: ControlTab) {
