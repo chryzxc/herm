@@ -567,6 +567,31 @@ extension DockModel {
         return activeSubagents + historical
     }
 
+    /// Goal and loop state only while it is current and owned by this session.
+    var currentSessionControl: HermesSessionControl? {
+        guard let sessionID, !sessionControlStale,
+            sessionControlOwner
+                == sessionControlKey(sessionID: sessionID, profileID: sessionProfileID ?? profileScopeID)
+        else { return nil }
+        return sessionControl
+    }
+
+    var currentBotActivity: [BotActivityRecord] {
+        guard let id = sessionStorageID ?? sessionID else { return [] }
+        return (botActivityBySessionID[id] ?? []).sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// Workers grouped by the visible tool call that started them.
+    func spawnedWorkers(for callIDs: @autoclosure () -> Set<String>) -> [String: [HermesSubagent]] {
+        guard
+            activeSubagents.contains(where: { $0.spawnCallID != nil })
+                || sessionAgents.contains(where: { $0.spawnCallID != nil })
+        else { return [:] }
+        let visible = callIDs()
+        let linked = displayedSubagents.filter { $0.spawnCallID.map(visible.contains) == true }
+        return Dictionary(grouping: linked) { $0.spawnCallID ?? "" }
+    }
+
     var agentPresentationSnapshot: AgentPresentationSnapshot {
         let displayed = displayedSubagents
         let inputs = (displayed, agentActivities, activeToolCalls)

@@ -377,6 +377,7 @@ extension DockModel {
                 resolveApproval(for: eventSessionID, requestID: id)
             }
         }
+        if type == "approval.cancelled" { cancelApprovals(noticePayload) }
         let changesRecency = type == "message.start" || type == "message.complete" || type == "sessions.changed"
         let provesWorking = type == "message.start" || Self.isMidTurnEvent(type)
         let changesUnread = Self.isUnreadUpdateEvent(type)
@@ -1464,6 +1465,18 @@ extension DockModel {
                 label: SystemEvent.humanized((payload["kind"] as? String) ?? level ?? "notification"),
                 tone: level == "warning" || level == "error" ? .attention : .inactive)
             appendSystemEvent(event, text: payload["text"] as? String ?? "", key: payload["key"] as? String)
+        case "notification.clear":
+            if let key = payload["key"] as? String { removeSystemEvent(key: key) }
+        case "plugin.card":
+            // Sent after its row is stored, so the stored row is the only copy shown.
+            syncStoredSystemRows()
+        case "review.summary":
+            appendSystemEvent(SystemEvent(label: "Turn review"), text: payload["text"] as? String ?? "")
+        case "browser.progress":
+            let level = payload["level"] as? String
+            appendSystemEvent(
+                SystemEvent(label: "Browser", tone: level == "warn" || level == "error" ? .attention : .inactive),
+                text: payload["message"] as? String ?? "", key: "browser.progress")
         case "message.interim":
             flushVoiceNarration()
             completeLiveReasoning()
@@ -2045,6 +2058,22 @@ extension DockModel {
                 refreshDelegationStatus()
             }
             recordBotDispatch(toolCallID: id, toolName: name, args: argsDict)
+        case "tool.progress":
+            if let id = payload["tool_id"] as? String, let index = activeToolCallIndex(id),
+                !activeToolCalls[index].isComplete, let progress = ToolCallProgress(payload: payload)
+            {
+                var call = activeToolCalls[index]
+                call.progress = progress
+                recordActiveToolCall(call)
+            }
+        case "tool.output_risk":
+            if let id = payload["tool_id"] as? String, let index = activeToolCallIndex(id),
+                let risk = ToolOutputRisk(payload: payload)
+            {
+                var call = activeToolCalls[index]
+                call.outputRisk = risk
+                recordActiveToolCall(call)
+            }
         case "tool.result", "tool_result", "tool.complete", "tool_complete":
             let id =
                 (payload["id"] as? String)
@@ -2117,8 +2146,7 @@ extension DockModel {
                 call.completedAt =
                     dateValue(params["timestamp"]) ?? dateValue(payload["timestamp"]) ?? Date()
                 call.traceDuration = SessionTraceProjection.measuredDuration(payload["duration_s"])
-                call.traceOutcome = SessionTraceProjection.outcome(
-                    payload["result"] ?? payload["output"])
+                call.applyOutcome(payload["result"] ?? payload["output"])
                 if params["herm_trace_replayed"] as? Bool == true && dateValue(params["timestamp"]) == nil
                     && dateValue(payload["timestamp"]) == nil
                 {
@@ -2372,6 +2400,12 @@ extension DockModel {
         } else {
             messages.append(message)
         }
+    }
+
+    /// Withdraws a keyed notice Hermes says no longer applies.
+    func removeSystemEvent(key: String) {
+        guard let id = systemEventMessageIDs.removeValue(forKey: key) else { return }
+        messages.removeAll { $0.id == id }
     }
 
     func appendBelowLiveTurn(_ message: ChatMessage) {

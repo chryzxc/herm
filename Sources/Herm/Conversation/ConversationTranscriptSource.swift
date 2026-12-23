@@ -56,6 +56,7 @@ struct ConversationTranscriptSnapshot: Equatable {
         let restoring: Bool
         let actionsReady: Bool
         let dispatches: [String: BotActivityRecord]
+        let workers: [String: [HermesSubagent]]
         let workingBots: [BotActivityRecord]
         let mentions: [BotActivityRecord]
         let mentionMoods: [String: BotMood]
@@ -330,7 +331,7 @@ final class ConversationTranscriptSource: ObservableObject {
         observe(model.$profileScopeID)
         observe(model.$compactingSessionID)
         model.activityPresentation.$revision.dropFirst().sink { [weak self] _ in
-            guard let self, hasVisibleActivityChanges else { return }
+            guard let self, hasVisibleActivityChanges || hasVisibleWorkerChanges else { return }
             scheduleRefresh()
         }.store(in: &subscriptions)
         model.botArchiveChanges.sink { [weak self] sessionID in
@@ -401,6 +402,18 @@ final class ConversationTranscriptSource: ObservableObject {
         return snapshot.context.streamingStartedAt != model.streamingResponseStartedAt
             || snapshot.context.streamingPhase != model.conversationActivityPhase
             || snapshot.context.streamingActivity != model.streamingTurnActivity
+    }
+
+    /// Background workers outlive the turn that started them, so any mounted row can change.
+    private var hasVisibleWorkerChanges: Bool {
+        guard isActive, !snapshot.isPreview else { return false }
+        let context = snapshot.context
+        return context.workers
+            != model.spawnedWorkers(
+                for: Set(
+                    snapshot.rows.lazy.flatMap { row in
+                        row.message.id == context.streamingID ? context.streamingActivity : row.message.activity
+                    }.map(\.id)))
     }
 
     private func scheduleRefresh() {
@@ -603,6 +616,13 @@ final class ConversationTranscriptSource: ObservableObject {
         } else {
             dispatches = [:]
         }
+        let workers =
+            preview == nil
+            ? model.spawnedWorkers(
+                for: Set(
+                    range.lazy.flatMap { index in
+                        messages[index].id == streamingID ? streamingActivity : messages[index].activity
+                    }.map(\.id))) : [:]
         let workingBots = model.workingBotDispatches
         let mentions = model.pendingBotMentions
         let mentionMoods = Dictionary(
@@ -669,7 +689,7 @@ final class ConversationTranscriptSource: ObservableObject {
                 valuePrompt: model.valuePrompt, valuePromptError: model.valuePromptError,
                 respondingToValuePrompt: model.isRespondingToValuePrompt, restoring: model.isRestoringSession,
                 actionsReady: model.sessionActionsReady,
-                dispatches: dispatches, workingBots: workingBots,
+                dispatches: dispatches, workers: workers, workingBots: workingBots,
                 mentions: mentions, mentionMoods: mentionMoods, botSteps: botSteps,
                 rosterRevision: bots.rosterRevision, selectedProfileID: bots.selectedProfileID,
                 pinSupport: model.messagePinsSupported, pinnedIDs: model.pinnedMessageUIDs,

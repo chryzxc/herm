@@ -910,6 +910,13 @@ struct BotDispatchCard: View {
                     previewWorkspace != nil
                         ? "Preview task for \(bot?.name ?? record.botName)"
                         : canOpen ? (isOpen ? "Hide reply" : "Show reply") : "Messaged \(bot?.name ?? record.botName)")
+                if !isOpen, !record.isLive, let reply, let line = Self.preview(reply) {
+                    Text(line)
+                        .dockFont(.metadata)
+                        .foregroundStyle(record.state == .failed ? Color.dockDestructive : Color.dockMetadataText)
+                        .lineLimit(1).truncationMode(.tail)
+                        .dockPadding(.horizontal, DockSpacing.group)
+                }
                 if isOpen, let reply {
                     Text(DockModel.botReply(from: reply).reply)
                         .dockFont(.body)
@@ -964,6 +971,13 @@ struct BotDispatchCard: View {
         .animation(DockMotion.animation(reduceMotion: reduceMotion), value: record.state)
     }
 
+    /// First line of the reply, or why it failed, so the answer shows without opening it.
+    static func preview(_ reply: String) -> String? {
+        let line = DockModel.botReply(from: reply).reply.split(whereSeparator: \.isNewline)
+            .lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+        return line.map { DockModel.safeUserDiagnostic(String($0.prefix(200))) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// "45s", "2m 14s", "1h 5m".
     static func clock(_ seconds: TimeInterval) -> String {
         let s = max(0, Int(seconds))
@@ -992,6 +1006,14 @@ final class TurnActivityPreparation {
     private var previousDispatches: [String: BotActivityRecord] = [:]
     private var projection: [TurnActivitySegment] = []
     private(set) var preparationCount = 0
+    private var digested: (activity: [ActiveToolCall], digest: TurnActivityDigest)?
+
+    func digest(_ activity: [ActiveToolCall]) -> TurnActivityDigest {
+        if let digested, digested.activity == activity { return digested.digest }
+        let digest = TurnActivityDigest(activity)
+        digested = (activity, digest)
+        return digest
+    }
 
     func value(activity: [ActiveToolCall], dispatches: [String: BotActivityRecord]) -> [TurnActivitySegment] {
         guard previousActivity != activity || previousDispatches != dispatches else { return projection }
@@ -1020,6 +1042,7 @@ final class TurnActivityPreparation {
 
 private struct EquatableActivityStep<Content: View>: View, Equatable {
     let segment: TurnActivitySegment
+    let workers: [HermesSubagent]
     let thoughtOpen: Bool
     let diffOpen: Bool
     let rosterRevision: Int
@@ -1030,7 +1053,8 @@ private struct EquatableActivityStep<Content: View>: View, Equatable {
     let content: Content
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.segment == rhs.segment && lhs.thoughtOpen == rhs.thoughtOpen && lhs.diffOpen == rhs.diffOpen
+        lhs.segment == rhs.segment && lhs.workers == rhs.workers && lhs.thoughtOpen == rhs.thoughtOpen
+            && lhs.diffOpen == rhs.diffOpen
             && lhs.rosterRevision == rhs.rosterRevision && lhs.workspace == rhs.workspace
             && lhs.reasoningID == rhs.reasoningID && lhs.motionEnabled == rhs.motionEnabled
             && lhs.themeRevision == rhs.themeRevision
@@ -1046,6 +1070,8 @@ struct TurnActivityView: View, Equatable {
     /// Turn start while streaming; nil once the response is complete.
     let runningSince: Date?
     let duration: TimeInterval?
+    /// Sits under its reply, whose footer already shows the duration.
+    var isAttached = false
     var expandsByDefault = false
     var bot: BotSummary? = nil
     var botAvatar: Data? = nil
@@ -1053,6 +1079,8 @@ struct TurnActivityView: View, Equatable {
     var streamingPhase: ConversationActivityPhase = .idle
     /// Bot DMs keyed by the tool call that sent them; those calls render as a card.
     var dispatches: [String: BotActivityRecord] = [:]
+    /// Workers keyed by the tool call that started them; they list under that step.
+    var workers: [String: [HermesSubagent]] = [:]
     /// What each working DM's Bot is doing, keyed by record id.
     var botLiveSteps: [String: String] = [:]
     /// Bots this session messaged that are still working, shown in the huddle.
@@ -1077,11 +1105,13 @@ struct TurnActivityView: View, Equatable {
     /// turns skip their body instead of re-laying out each tool row.
     nonisolated static func == (lhs: TurnActivityView, rhs: TurnActivityView) -> Bool {
         lhs.activity == rhs.activity && lhs.runningSince == rhs.runningSince
-            && lhs.duration == rhs.duration && lhs.expandsByDefault == rhs.expandsByDefault
+            && lhs.duration == rhs.duration && lhs.isAttached == rhs.isAttached
+            && lhs.expandsByDefault == rhs.expandsByDefault
             && lhs.bot == rhs.bot && lhs.crew == rhs.crew && lhs.crewSteps == rhs.crewSteps
             && lhs.streamingMood == rhs.streamingMood && lhs.streamingPhase == rhs.streamingPhase
             && lhs.crewMoods == rhs.crewMoods
             && lhs.dispatches == rhs.dispatches && lhs.botLiveSteps == rhs.botLiveSteps
+            && lhs.workers == rhs.workers
             && lhs.rosterRevision == rhs.rosterRevision
     }
 
@@ -1130,14 +1160,22 @@ struct TurnActivityView: View, Equatable {
                                     .dockFont(.body, weight: .semibold)
                                     .lineLimit(1)
                             }
-                            ConversationRoughElapsedTime(since: runningSince) { elapsed in
-                                Text(
-                                    "Running for about \(elapsed)"
-                                        + (crew.isEmpty
-                                            ? "" : " · \(crew.count + 1) Agents working")
-                                )
-                                .dockFont(.metadata)
-                                .foregroundStyle(Color.dockMetadataText)
+                            HStack(spacing: DockSpacing.group) {
+                                ConversationRoughElapsedTime(since: runningSince) { elapsed in
+                                    Text(
+                                        "Running for about \(elapsed)"
+                                            + (crew.isEmpty
+                                                ? "" : " · \(crew.count + 1) Agents working")
+                                    )
+                                    .dockFont(.metadata)
+                                    .foregroundStyle(Color.dockMetadataText)
+                                    .lineLimit(1)
+                                }
+                                // Same line as the time, so a new step never changes the height.
+                                ViewThatFits(in: .horizontal) {
+                                    LiveStepCounts(counts: TurnActivityDigest.counts(activity))
+                                    Color.clear.frame(width: 0, height: 0)
+                                }
                             }
                         }
                         .dockPadding(.leading, crew.isEmpty ? 0 : BotHuddle.leadInset)
@@ -1145,30 +1183,38 @@ struct TurnActivityView: View, Equatable {
                     .dockPadding(.vertical, 6)
                 }
             } else {
+                let outcomes = TurnOutcomes(activity)
                 HStack {
                     Button {
                         expansionOverride = !isExpanded
                     } label: {
                         HStack(spacing: 6) {
-                            Text(summary).dockFont(.body, weight: .medium)
+                            Text(summary(outcomes)).dockFont(.metadata).monospacedDigit().lineLimit(1)
                             DockIcon(.caretRight, size: 10)
                                 .rotationEffect(.degrees(isExpanded ? 90 : 0))
                                 .animation(disclosureMotion, value: isExpanded)
                         }
-                        .foregroundStyle(Color.dockSecondaryText)
+                        .foregroundStyle(Color.dockMetadataText)
                         .dockPadding(.vertical, 6)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.dockHover)
                     .accessibilityLabel(isExpanded ? "Hide activity" : "Show activity")
+                    .accessibilityValue(summary(outcomes))
                 }
+                let openWorkers = workers.filter { $0.value.contains(where: \.isRunning) }
                 if isExpanded {
+                    if activity.count >= 3 { TurnActivityRibbon(digest: preparation.digest(activity)) }
+                    if !outcomes.isEmpty { TurnOutcomesCard(outcomes: outcomes) }
                     steps(segments)
                         .transition(.dockPanelReveal)
-                } else if segments.contains(where: { !$0.records.isEmpty }) {
-                    // Bot interactions stay in the conversation as pills, collapsed or not.
+                } else if segments.contains(where: { !$0.records.isEmpty || openWorkers[$0.id] != nil }) {
+                    // Bot interactions and unfinished workers stay visible while collapsed.
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(segments.filter { !$0.records.isEmpty }) { card($0) }
+                        ForEach(segments.filter { !$0.records.isEmpty || openWorkers[$0.id] != nil }) { segment in
+                            if !segment.records.isEmpty { card(segment) }
+                            if let started = openWorkers[segment.id] { SubagentWorkerList(workers: started) }
+                        }
                     }
                 }
             }
@@ -1216,8 +1262,17 @@ struct TurnActivityView: View, Equatable {
         return BotDispatchCard.clock(s)
     }
 
-    private var summary: String {
-        let count = "\(activity.count) step\(activity.count == 1 ? "" : "s")"
+    /// The one line a finished turn shows until it is opened.
+    private func summary(_ outcomes: TurnOutcomes) -> String {
+        // Failures stay plain text here: the reply says whether they mattered.
+        let failed = activity.filter(\.didFail).count
+        let crew = workers.values.reduce(0) { $0 + $1.count }
+        let count = [
+            "\(activity.count) step\(activity.count == 1 ? "" : "s")",
+            outcomes.summary, crew > 0 ? "\(crew) subagent\(crew == 1 ? "" : "s")" : nil,
+            failed > 0 ? "\(failed) failed step\(failed == 1 ? "" : "s")" : nil,
+        ].compactMap { $0 }.joined(separator: " · ")
+        if isAttached { return count }
         return duration.map { "Worked for \(Self.roughDuration($0)) · \(count)" } ?? "Worked · \(count)"
     }
 
@@ -1239,7 +1294,8 @@ struct TurnActivityView: View, Equatable {
             ForEach(segments) { segment in
                 let call = segment.calls[0]
                 EquatableActivityStep(
-                    segment: segment, thoughtOpen: expandedThoughtIDs.contains(call.id),
+                    segment: segment, workers: workers[call.id] ?? [],
+                    thoughtOpen: expandedThoughtIDs.contains(call.id),
                     diffOpen: expandedDiffIDs.contains(call.id), rosterRevision: rosterRevision,
                     workspace: previewWorkspace, reasoningID: liveReasoning.map(ObjectIdentifier.init),
                     motionEnabled: motionEnabled, themeRevision: DockThemeRuntime.revision,
@@ -1260,6 +1316,15 @@ struct TurnActivityView: View, Equatable {
                             .help("Preview full activity details")
                         } else {
                             toolRow(call)
+                        }
+                        // Detail belongs to a turn someone opened, not to steps streaming past.
+                        if runningSince == nil, let evidence = call.evidence,
+                            !evidence.sources.isEmpty || !evidence.failureTail.isEmpty
+                        {
+                            ToolEvidenceDetail(evidence: evidence).dockPadding(.leading, 24)
+                        }
+                        if let started = workers[call.id] {
+                            SubagentWorkerList(workers: started).dockPadding(.leading, 24)
                         }
                     }
                 )
@@ -1370,7 +1435,9 @@ struct TurnActivityView: View, Equatable {
     }
 
     private func toolLabel(_ call: ActiveToolCall) -> some View {
-        DockLiveActivityDecoration(active: !call.isComplete) {
+        // A reported percentage replaces the indeterminate sweep on the same line.
+        let percent = call.isComplete ? nil : call.progress?.percent
+        return DockLiveActivityDecoration(active: !call.isComplete && percent == nil) {
             HStack(spacing: 8) {
                 if Self.isFileTool(call.name), let image = ArtifactFileIcon.inlineImage(forPath: call.context, size: 14)
                 {
@@ -1383,7 +1450,22 @@ struct TurnActivityView: View, Equatable {
                     .foregroundStyle(call.isComplete ? Color.dockSecondaryText : Color.dockPrimaryText)
                     .lineLimit(1).truncationMode(.tail)
                 title
+                if call.isComplete, let note = call.resultNote {
+                    Text(note).dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                        .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+                } else if !call.isComplete, let progress = call.progress {
+                    Text(progress.label).dockFont(.metadata).monospacedDigit()
+                        .foregroundStyle(Color.dockMetadataText)
+                        .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+                }
                 Spacer(minLength: 8)
+                if let risk = call.outputRisk {
+                    Text(risk.label).foregroundStyle(Color.dockWarning).dockPill(tint: .dockWarning)
+                        .help(risk.detail).accessibilityLabel("\(risk.label). \(risk.detail)")
+                }
+                if call.didFail {
+                    Text("Failed").dockFont(.metadata).foregroundStyle(Color.dockDestructive).fixedSize()
+                }
                 if call.isComplete {
                     if let completedAt = call.completedAt {
                         Text(Self.stepDuration(completedAt.timeIntervalSince(call.startedAt)))
@@ -1401,6 +1483,13 @@ struct TurnActivityView: View, Equatable {
                 }
             }
             .help(Self.tooltip(for: call))
+        }
+        .overlay(alignment: .bottom) {
+            if let percent {
+                DockProgressBar(fraction: Double(percent) / 100, height: 2, minFill: 2)
+                    .offset(y: 2)
+                    .allowsHitTesting(false)
+            }
         }
     }
 

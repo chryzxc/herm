@@ -238,6 +238,13 @@ enum TranscriptHistoryPaging {
                 )
                 if let invocation = skillInvocationText(text) { text = invocation }
             }
+            // A plugin card stores an opaque reference for the model; its own words are display metadata.
+            var pluginID: String?
+            if row["display_kind"] as? String == "plugin_card", let metadata = displayMetadata(row["display_metadata"])
+            {
+                text = metadata["display_text"] as? String ?? text
+                pluginID = (metadata["plugin_card"] as? [String: Any])?["plugin_id"] as? String
+            }
             if !includeActivity, role != "system", text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 let parts = row["content"] as? [[String: Any]],
                 parts.contains(where: { ($0["type"] as? String) == "image_url" || ($0["type"] as? String) == "image" })
@@ -259,18 +266,21 @@ enum TranscriptHistoryPaging {
             if let uid = row["message_uid"] as? String { display["message_uid"] = uid }
             if let timestamp = row["timestamp"] { display["timestamp"] = timestamp }
             if let kind = row["display_kind"] as? String { display["display_kind"] = kind }
+            if let pluginID { display["plugin_id"] = pluginID }
             if role == "user", isQueuedUserRow(metadata: row["display_metadata"]) { display["_queued_prompt"] = true }
             return display
         }
     }
 
-    private static func isQueuedUserRow(metadata value: Any?) -> Bool {
-        let metadata =
-            value as? [String: Any]
+    private static func displayMetadata(_ value: Any?) -> [String: Any]? {
+        value as? [String: Any]
             ?? (value as? String).flatMap {
                 (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
             }
-        return metadata?["_queued_prompt"] as? Bool == true
+    }
+
+    private static func isQueuedUserRow(metadata value: Any?) -> Bool {
+        displayMetadata(value)?["_queued_prompt"] as? Bool == true
     }
 
     private static func storedText(_ value: Any?) -> String {

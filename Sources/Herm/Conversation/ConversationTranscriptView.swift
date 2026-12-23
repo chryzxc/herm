@@ -427,6 +427,51 @@ struct ConversationTranscriptView: View, Equatable {
 
     var workingCrewIDs: [String] { mentionedBots.map { "@" + $0.id } + workingCrew.map(\.id) }
 
+    private func turnActivity(
+        _ message: ChatMessage, activity: [ActiveToolCall], context: ConversationTranscriptSnapshot.Context,
+        isStreaming: Bool,
+        isAttached: Bool, streamingMood: BotMood?, workingBot: BotSummary?
+    ) -> TurnActivityView {
+        let rowDispatches = Dictionary(
+            activity.compactMap { call in
+                context.dispatches[call.id].map { (call.id, $0) }
+            }, uniquingKeysWith: { first, _ in first })
+        let rowSteps = Dictionary(
+            rowDispatches.values.compactMap { record in
+                context.botSteps[record.id].map { (record.id, $0) }
+            }, uniquingKeysWith: { first, _ in first })
+        return TurnActivityView(
+            activity: activity,
+            runningSince: isStreaming ? (context.streamingStartedAt ?? message.timestamp) : nil,
+            duration: message.responseDuration,
+            isAttached: isAttached,
+            expandsByDefault: !message.hasBodyText && !message.hasImages,
+            bot: isStreaming ? workingBot : nil,
+            botAvatar: workingBot.flatMap { botMode.avatarImages[$0.id] },
+            streamingMood: streamingMood,
+            streamingPhase: isStreaming ? context.streamingPhase : .idle,
+            dispatches: rowDispatches,
+            workers: context.workers.isEmpty
+                ? [:]
+                : Dictionary(
+                    activity.compactMap { call in context.workers[call.id].map { (call.id, $0) } },
+                    uniquingKeysWith: { first, _ in first }),
+            botLiveSteps: rowSteps,
+            crew: isStreaming ? context.streamingCrew(botsByID: botMode.botsByID) : [],
+            crewSteps: isStreaming
+                ? Dictionary(
+                    (context.mentions + context.workingBots).compactMap { record in
+                        context.botSteps[record.id].map { (record.botID, $0) }
+                    }, uniquingKeysWith: { first, _ in first }) : [:],
+            crewMoods: isStreaming
+                ? context.mentionMoods.merging(context.dispatchMoods) { first, _ in first } : [:],
+            botsByID: botMode.botsByID,
+            avatars: botMode.avatarImages,
+            rosterRevision: botMode.rosterRevision,
+            liveReasoning: isStreaming ? model.liveReasoning : nil
+        )
+    }
+
     @ViewBuilder
     func messageRow(
         _ message: ChatMessage, changes: [ConversationChangeSummary.File], snapshot: ConversationTranscriptSnapshot,
@@ -447,44 +492,21 @@ struct ConversationTranscriptView: View, Equatable {
             ?? botMode.selectedProfileID
         // An unknown or unset profile falls back to the default Bot, as the handoff row does.
         let workingBot = workingBotID.flatMap { botMode.botsByID[$0] } ?? defaultBot
-        if message.role == .hermes, isStreaming || !activity.isEmpty {
-            let rowDispatches = Dictionary(
-                activity.compactMap { call in
-                    context.dispatches[call.id].map { (call.id, $0) }
-                }, uniquingKeysWith: { first, _ in first })
-            let rowSteps = Dictionary(
-                rowDispatches.values.compactMap { record in
-                    context.botSteps[record.id].map { (record.id, $0) }
-                }, uniquingKeysWith: { first, _ in first })
-            TurnActivityView(
-                activity: activity,
-                runningSince: isStreaming ? (context.streamingStartedAt ?? message.timestamp) : nil,
-                duration: message.responseDuration,
-                expandsByDefault: !message.hasBodyText && !message.hasImages,
-                bot: isStreaming ? workingBot : nil,
-                botAvatar: workingBot.flatMap { botMode.avatarImages[$0.id] },
-                streamingMood: streamingMood,
-                streamingPhase: isStreaming ? context.streamingPhase : .idle,
-                dispatches: rowDispatches,
-                botLiveSteps: rowSteps,
-                crew: isStreaming ? context.streamingCrew(botsByID: botMode.botsByID) : [],
-                crewSteps: isStreaming
-                    ? Dictionary(
-                        (context.mentions + context.workingBots).compactMap { record in
-                            context.botSteps[record.id].map { (record.botID, $0) }
-                        }, uniquingKeysWith: { first, _ in first }) : [:],
-                crewMoods: isStreaming
-                    ? context.mentionMoods.merging(context.dispatchMoods) { first, _ in first } : [:],
-                botsByID: botMode.botsByID,
-                avatars: botMode.avatarImages,
-                rosterRevision: botMode.rosterRevision,
-                liveReasoning: isStreaming ? model.liveReasoning : nil
-            )
-            .equatable()
-            .dockPadding(.horizontal, conversationMetrics.contentInset + 4)
-            .dockPadding(.top, 8)
+        // A finished reply leads its row, with the work behind it underneath. Live steps
+        // stay above, where the reply streams in below them.
+        let hidesReply = message.role == .hermes && !message.hasBodyText && !message.hasImages && !isStreaming
+        let turn =
+            message.role == .hermes && (isStreaming || !activity.isEmpty)
+            ? turnActivity(
+                message, activity: activity, context: context, isStreaming: isStreaming,
+                isAttached: !isStreaming && !hidesReply, streamingMood: streamingMood, workingBot: workingBot) : nil
+        if let turn, !turn.isAttached {
+            turn
+                .equatable()
+                .dockPadding(.horizontal, conversationMetrics.contentInset + 4)
+                .dockPadding(.top, 8)
         }
-        if message.role == .hermes && !message.hasBodyText && !message.hasImages && !isStreaming {
+        if hidesReply {
             EmptyView()
         } else {
             let owner = model.composerDraftKey
@@ -561,7 +583,13 @@ struct ConversationTranscriptView: View, Equatable {
             .equatable()
             .generativeUIMessage(model: model, message: message)
         }
-
+        // Outside the row, so a Bot's step updates never re-evaluate the reply.
+        if let turn, turn.isAttached {
+            turn
+                .equatable()
+                .dockPadding(.horizontal, conversationMetrics.contentInset + 4)
+                .dockPadding(.bottom, DockSpacing.control)
+        }
     }
 
 }

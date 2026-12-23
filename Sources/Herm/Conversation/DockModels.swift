@@ -94,11 +94,113 @@ struct ActiveToolCall: Identifiable, Equatable, Codable, Sendable {
     var traceOutcome: String? = nil
     /// MCP Apps receipt: the cached view this call renders (`MCPApp.receiptID`).
     var app: String? = nil
+    /// Latest `tool.progress` report while the call runs.
+    var progress: ToolCallProgress? = nil
+    /// Set when Hermes classified this call's output as risky.
+    var outputRisk: ToolOutputRisk? = nil
+
+    var didFail: Bool { isComplete && didFailOutcome }
+    private var didFailOutcome: Bool { traceOutcome == "Failed" }
+
+    /// One line about the result: why it failed, or what a web, memory, skill or schedule call returned.
+    var resultNote: String? = nil
+    /// Tests, commits, pull requests, sources or failing output this call reported.
+    var evidence: ToolEvidence? = nil
+
+    /// Reads outcome and note from the full result, before it is truncated for storage.
+    mutating func applyOutcome(_ value: Any?) {
+        var result = value as? [String: Any]
+        if result == nil, let raw = value as? String, raw.utf8.count <= 131_072 {
+            // Hermes wraps web output in an untrusted-content notice; the JSON sits inside it.
+            var text = raw[...]
+            if raw.hasPrefix("<untrusted_tool_result"), let open = raw.range(of: "\n{"),
+                let close = raw.range(of: "}", options: .backwards), open.lowerBound < close.lowerBound
+            {
+                text = raw[raw.index(after: open.lowerBound)..<close.upperBound]
+            }
+            if text.hasPrefix("{") {
+                result = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+            }
+        }
+        traceOutcome = SessionTraceProjection.outcome(result)
+        resultNote = result.flatMap(note)
+        evidence = result.flatMap {
+            ToolEvidence(
+                name: name, command: args?["command"] ?? (input.isEmpty ? context : input), result: $0,
+                failed: didFailOutcome)
+        }
+    }
+
+    private func note(_ result: [String: Any]) -> String? {
+        func line(_ value: Any?) -> String? {
+            (value as? String)?.split(whereSeparator: \.isNewline).first
+                .map { DockModel.safeUserDiagnostic(String($0.prefix(160))) }
+        }
+        func count(_ value: Any?, _ noun: String) -> String? {
+            (value as? [Any]).map { "\($0.count) \(noun)\($0.count == 1 ? "" : "s")" }
+        }
+        if didFailOutcome {
+            return line(result["error"]) ?? (result["exit_code"] as? Int).map { "Exit code \($0)" }
+        }
+        let data = result["data"] as? [String: Any]
+        switch name {
+        case "web_search": return count(data?["web"], "result")
+        case "web_extract": return count(result["results"] ?? data?["results"], "page")
+        case "session_search": return count(result["results"], "result")
+        case "search_files":
+            guard let total = result["total_count"] as? Int else { return nil }
+            let more = result["total_count_is_lower_bound"] as? Bool == true ? "+" : ""
+            return "\(total)\(more) match\(total == 1 && more.isEmpty ? "" : "es")"
+        case "read_file":
+            return (result["total_lines"] as? Int).map { "\($0) line\($0 == 1 ? "" : "s")" }
+        case "write_file":
+            return (result["bytes_written"] as? Int).map { Int64($0).formatted(.byteCount(style: .file)) }
+        case "memory", "skill_manage", "cronjob_manage": return line(result["message"])
+        default: return nil
+        }
+    }
 
     /// Marks a thinking segment in a response's activity log.
     static let thinkingName = "__thinking"
     /// Marks a context compaction in a response's activity log.
     static let compactionName = "__compaction"
+}
+
+/// One `tool.progress` report. Hermes omits the total when the tool does not know it.
+struct ToolCallProgress: Equatable, Codable, Sendable {
+    var percent: Int?
+    var message: String?
+
+    init?(payload: [String: Any]) {
+        let reported = (payload["percent"] as? NSNumber)?.intValue
+        percent = reported.map { min(100, max(0, $0)) }
+        let text = (payload["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        message = text.isEmpty ? nil : String(text.prefix(160))
+        if percent == nil, message == nil { return nil }
+    }
+
+    var label: String { [percent.map { "\($0)%" }, message].compactMap { $0 }.joined(separator: " · ") }
+}
+
+/// A `tool.output_risk` classification: possible prompt injection or secrets in a tool's output.
+struct ToolOutputRisk: Equatable, Codable, Sendable {
+    let level: String
+    let findings: [String]
+    let redacted: Bool
+
+    init?(payload: [String: Any]) {
+        guard let level = payload["risk"] as? String, !level.isEmpty, level.lowercased() != "low" else { return nil }
+        self.level = level.lowercased()
+        findings = Array((payload["findings"] as? [String] ?? []).prefix(8))
+        redacted = payload["redacted"] as? Bool ?? false
+    }
+
+    var label: String { redacted ? "Sensitive output hidden" : "Risky output" }
+    var detail: String {
+        let reasons = findings.map { $0.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", ")
+        let head = "Hermes rated this output \(level) risk"
+        return reasons.isEmpty ? head + "." : "\(head): \(reasons)."
+    }
 }
 
 /// Hermes' working plan for a session, from `todo.updated`.
@@ -201,6 +303,8 @@ struct HermesSubagent: Identifiable, Equatable, Codable {
     var apiCalls: Int?
     var filesRead: [String]
     var filesWritten: [String]
+    /// The tool call that started this worker, so chat can show it under that step.
+    var spawnCallID: String? = nil
 
     init(
         id: String, name: String? = nil, parentID: String? = nil, childSessionID: String? = nil, depth: Int = 0,

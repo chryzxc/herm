@@ -1,0 +1,209 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import Herm
+
+@MainActor
+struct TurnActivityVisualTests {
+    private let base = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    private func call(
+        _ id: String, _ name: String, _ context: String, from: Double, to: Double?, outcome: String? = nil,
+        timing: SessionTraceTiming? = .runtime, diff: String? = nil
+    ) -> ActiveToolCall {
+        var call = ActiveToolCall(
+            id: id, name: name, input: "", context: context, startedAt: base.addingTimeInterval(from),
+            isComplete: to != nil, completedAt: to.map { base.addingTimeInterval($0) }, diffPreview: diff,
+            traceTiming: timing)
+        call.traceOutcome = outcome
+        return call
+    }
+
+    @Test func digestCountsAndPlacesEveryRecordedStep() {
+        let digest = TurnActivityDigest([
+            call("a", "read_file", "A.swift", from: 0, to: 2),
+            call("b", "patch", "A.swift", from: 2, to: 4, diff: "--- a\n+++ b\n+one\n+two\n-old"),
+            call("c", "terminal", "swift test", from: 4, to: 10, outcome: "Failed"),
+        ])
+        #expect(digest.counts.map(\.kind) == [.reading, .editing, .command])
+        #expect(digest.added == 2 && digest.removed == 1 && digest.failures == 1)
+        #expect(digest.marks.map(\.start) == [0, 0.2, 0.4])
+        #expect(digest.marks.last?.end == 1 && digest.marks.last?.failed == true)
+        #expect(digest.spokenSummary == "1 read, 1 edit, 1 command, 2 lines added, 1 removed, 1 failed")
+    }
+
+    @Test func timelineIsOmittedWhenAnyStepLacksARecordedTime() {
+        let digest = TurnActivityDigest([
+            call("a", "read_file", "", from: 0, to: 2), call("b", "terminal", "", from: 2, to: 9),
+            call("c", "terminal", "", from: 9, to: 12, timing: .unavailable),
+        ])
+        #expect(digest.marks.isEmpty)
+        #expect(digest.counts.map(\.count) == [1, 2])
+    }
+
+    @Test func workerLanesUseReportedTimesOnly() throws {
+        let done = HermesSubagent(
+            id: "a", goal: "A", status: "completed", startedAt: base, durationSeconds: 10)
+        let running = HermesSubagent(id: "b", goal: "B", status: "running", startedAt: base.addingTimeInterval(10))
+        let unknownEnd = HermesSubagent(id: "c", goal: "C", status: "completed", startedAt: base)
+        let lanes = try #require(SubagentLanes([done, running, unknownEnd]))
+        let now = base.addingTimeInterval(20)
+        #expect(lanes.range(done, live: true, now: now) == 0...0.5)
+        #expect(lanes.range(running, live: true, now: now) == 0.5...1)
+        #expect(lanes.range(unknownEnd, live: true, now: now) == nil)
+        #expect(SubagentLanes([done]) == nil)
+        #expect(SubagentLanes([done, HermesSubagent(id: "d", goal: "D", status: "running")]) == nil)
+    }
+
+    @Test func workerSummaryShowsReportedFactsOnly() {
+        let bare = HermesSubagent(id: "a", goal: "A", status: "running")
+        #expect(SubagentWorkerList.metrics(bare).isEmpty)
+        let full = HermesSubagent(
+            id: "b", goal: "B", status: "failed", model: "vendor/model-x", toolCount: 1, filesWritten: ["a", "b"])
+        #expect(SubagentWorkerList.metrics(full) == "model-x · 1 tool · 2 files written")
+        #expect(SubagentWorkerList.tally([bare, full]).contains("1 "))
+    }
+
+    /// Opt-in: set `CHAT_SNAPSHOT_DIR` to a writable directory.
+    @Test func renderConversationActivity() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["CHAT_SNAPSHOT_DIR"] else { return }
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let old = DockThemeRuntime.current
+        defer {
+            DockThemeRuntime.current = old
+            DockThemeRuntime.revision &+= 1
+        }
+        let now = Date()
+        func ago(_ seconds: Double) -> Date { now.addingTimeInterval(-seconds) }
+        let workers = [
+            HermesSubagent(
+                id: "w1", name: "Schema audit", goal: "Audit the schema", status: "completed", model: "anthropic/opus",
+                startedAt: ago(140), durationSeconds: 71, toolCount: 14, summary: "Two unused columns in sessions",
+                inputTokens: 41200, outputTokens: 2300),
+            HermesSubagent(
+                id: "w2", goal: "Check every caller of the upload route for missing access checks", status: "running",
+                model: "openai/gpt", startedAt: ago(138), toolCount: 9,
+                latestActivity: "Reading server/routes/uploads.ts", inputTokens: 18000, outputTokens: 900),
+            HermesSubagent(
+                id: "w3", name: "Browser pass", goal: "Browser", status: "failed", startedAt: ago(96),
+                durationSeconds: 22, toolCount: 3, summary: "The preview server did not answer"),
+        ]
+        var download = call("p", "terminal", "npm run build", from: 0, to: nil)
+        download = ActiveToolCall(
+            id: "p", name: "terminal", input: "", context: "npm run build", startedAt: ago(12), isComplete: false)
+        download.progress = ToolCallProgress(payload: ["percent": 62, "message": "Bundling"])
+        var search = call("s", "web_search", "swiftui layout", from: 3, to: 8)
+        search.resultNote = "8 results"
+        var failed = call("t", "terminal", "swift test", from: 20, to: 44, outcome: "Failed")
+        failed.resultNote = "Exit code 1"
+        search.applyOutcome([
+            "data": [
+                "web": ["developer.apple.com", "swift.org", "github.com", "forums.swift.org", "wwdc.io", "a.dev"].map {
+                    ["url": "https://\($0)/x", "title": $0]
+                }
+            ]
+        ])
+        failed.applyOutcome([
+            "exit_code": 1,
+            "output":
+                "Building for debugging...\nApp.swift:12:9: error: cannot find 'route' in scope\nerror: fatalError",
+        ])
+        var retest = call("t2", "terminal", "npx vitest run", from: 46, to: 58)
+        retest.applyOutcome(["exit_code": 0, "output": "Tests  1 failed | 2 skipped | 86 passed (89)"])
+        var commit = call("g", "terminal", "git commit -m x", from: 58, to: 59)
+        commit.applyOutcome([
+            "exit_code": 0,
+            "output":
+                "[main 0bc92674] fix(uploads): check access before saving\n 2 files changed, 21 insertions(+), 4 deletions(-)",
+        ])
+        var opened = call("o", "terminal", "gh pr create --draft", from: 59, to: 62)
+        opened.applyOutcome(["exit_code": 0, "output": "https://github.com/acme/app/pull/4878"])
+        let delegate = call("d", "delegate_task", "Audit uploads", from: 44, to: 46)
+        let finished = [
+            call("h", ActiveToolCall.thinkingName, "", from: 0, to: 3), search,
+            call("r", "read_file", "Sources/App.swift", from: 8, to: 10),
+            call("e", "patch", "Sources/App.swift", from: 10, to: 20, diff: "+one\n+two\n+three\n-old"), failed,
+            delegate, retest, commit, opened,
+        ]
+        let running = [search, finished[2], finished[3], download]
+        let replied = BotActivityRecord(
+            originSessionID: "s", botID: "b", botName: "Sentry", summary: "Review the upload fix", state: .completed,
+            createdAt: ago(90), updatedAt: ago(12), result: "Approved. Both routes check access first.\nDetails follow."
+        )
+        let changes = (1...3).map { index in
+            ConversationChangeSummary.Row(
+                path: "Sources/File\(index).swift",
+                previews: [String(repeating: "+a\n", count: index * 7) + String(repeating: "-b\n", count: 4)])
+        }
+        let plan = TodoPlan(
+            sessionID: "s",
+            items: [
+                .init(content: "Read the routes", status: "completed"),
+                .init(content: "Add the access check", status: "in_progress"),
+                .init(content: "Cover it with tests", status: "pending"),
+            ])
+        let router = RichHostActionRouter(features: [
+            .init(kind: .plan, ids: { ["p"] }, resolve: { _ in .init(plan: plan) {} }),
+            .init(kind: .subagent, ids: { ["w"] }, resolve: { _ in .init(subagent: workers[0]) {} }),
+        ])
+        func reply(_ text: String, _ turn: TurnActivityView, seconds: Double) -> some View {
+            VStack(alignment: .leading, spacing: 0) {
+                ConversationMessageRow(
+                    message: ChatMessage(role: .hermes, text: text, responseDuration: seconds, activity: turn.activity),
+                    isStreamingMessage: false, streamingText: nil, activeBotProfileID: nil,
+                    botsByID: [:], avatarImages: [:], botRosterRevision: 0, onImagePreview: { _ in })
+                turn.dockPadding(.horizontal, 4)
+            }
+        }
+        let attached = TurnActivityView(
+            activity: finished, runningSince: nil, duration: 2400, isAttached: true, workers: ["d": [workers[0]]])
+        let plain = TurnActivityView(
+            activity: Array(finished.prefix(5)), runningSince: nil, duration: 1660, isAttached: true)
+        for theme: DockThemeID in [.warmLight, .island, .glass, .notebook] {
+            DockThemeRuntime.current = theme
+            DockThemeRuntime.revision &+= 1
+            for width: CGFloat in [360, 760] {
+                let height: CGFloat = 2500
+                let view = VStack(alignment: .leading, spacing: 18) {
+                    reply(
+                        "Review 3 exited 0, but the supervisor never recorded it. I'm reading the loop.", plain,
+                        seconds: 1660)
+                    reply(
+                        "The upload fix is in, and both routes now check access before saving.\n\n### What changed\n\nThe check runs first, so a refused upload no longer leaves a file behind.",
+                        attached, seconds: 2400)
+                    TurnActivityView(
+                        activity: finished, runningSince: nil, duration: 46, expandsByDefault: true,
+                        workers: ["d": workers])
+                    TurnActivityView(activity: finished, runningSince: nil, duration: 46, workers: ["d": [workers[1]]])
+                    TurnActivityView(activity: running, runningSince: ago(12), duration: nil)
+                    BotDispatchCard(records: [replied])
+                    ConversationChangesCard(files: changes)
+                    RichConnectedRecordView(target: .init(kind: .plan, id: "p"))
+                    RichConnectedRecordView(target: .init(kind: .subagent, id: "w"))
+                    Spacer(minLength: 0)
+                }
+                .dockPadding(16)
+                .frame(width: width, height: height, alignment: .topLeading)
+                .background(Color.dockCanvas)
+                .environment(\.richHostActionRouter, router)
+                .dockThemedRoot()
+                let host = NSHostingView(rootView: view)
+                host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+                let window = NSWindow(
+                    contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.contentView = host
+                window.orderFrontRegardless()
+                defer { window.orderOut(nil) }
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(500))
+                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let png = try #require(bitmap.representation(using: .png, properties: [:]))
+                try png.write(
+                    to: URL(fileURLWithPath: directory)
+                        .appendingPathComponent("activity-\(theme.rawValue)-\(Int(width)).png"))
+            }
+        }
+    }
+}

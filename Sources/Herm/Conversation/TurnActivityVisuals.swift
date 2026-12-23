@@ -1,0 +1,372 @@
+import SwiftUI
+
+/// What a finished turn spent its time on, from the recorded steps only.
+struct TurnActivityDigest: Equatable {
+    enum Kind: Int, CaseIterable {
+        case thinking, reading, editing, command, web, agents, other
+
+        init(_ toolName: String) {
+            if toolName == ActiveToolCall.thinkingName {
+                self = .thinking
+                return
+            }
+            switch TurnActivityView.icon(for: toolName) {
+            case .terminal: self = .command
+            case .pencilSimple: self = .editing
+            case .fileText, .magnifyingGlass, .image: self = .reading
+            case .usersThree: self = .agents
+            case .globe: self = .web
+            default: self = .other
+            }
+        }
+
+        var icon: Ph {
+            switch self {
+            case .thinking: .brain
+            case .reading: .fileText
+            case .editing: .pencilSimple
+            case .command: .terminal
+            case .web: .globe
+            case .agents: .usersThree
+            case .other: .wrench
+            }
+        }
+
+        /// Thinking stays neutral so the hues belong to work that touched something.
+        var accent: DockAccentColor? {
+            switch self {
+            case .thinking: nil
+            case .reading: .teal
+            case .editing: .amber
+            case .command: .blue
+            case .web: .violet
+            case .agents: .pink
+            case .other: .cyan
+            }
+        }
+
+        func label(_ count: Int) -> String {
+            let noun =
+                switch self {
+                case .thinking: "thought"
+                case .reading: "read"
+                case .editing: "edit"
+                case .command: "command"
+                case .web: "web step"
+                case .agents: "agent step"
+                case .other: "other step"
+                }
+            return "\(count) \(noun)\(count == 1 ? "" : "s")"
+        }
+    }
+
+    struct Count: Equatable, Identifiable {
+        let kind: Kind
+        var count: Int
+        var id: Int { kind.rawValue }
+    }
+
+    /// One step's place in the turn, as fractions of the measured span.
+    struct Mark: Equatable {
+        let kind: Kind
+        let start: Double
+        let end: Double
+        let failed: Bool
+    }
+
+    private(set) var counts: [Count] = []
+    private(set) var marks: [Mark] = []
+    private(set) var added = 0
+    private(set) var removed = 0
+    private(set) var failures = 0
+
+    init(_ activity: [ActiveToolCall]) {
+        let steps = activity.filter { $0.name != ActiveToolCall.compactionName }
+        counts = Self.counts(steps)
+        var timed: [(call: ActiveToolCall, end: Date)] = []
+        for call in steps {
+            if call.didFail { failures += 1 }
+            if let stats = call.diffStats {
+                added += stats.added
+                removed += stats.removed
+            }
+            if call.traceTiming != .unavailable, let end = call.completedAt, end >= call.startedAt {
+                timed.append((call, end))
+            }
+        }
+        // A partial timeline would misplace the remaining steps, so draw all of them or none.
+        guard steps.count >= 3, timed.count == steps.count,
+            let start = timed.map(\.call.startedAt).min(), let end = timed.map(\.end).max(),
+            end.timeIntervalSince(start) >= 1
+        else { return }
+        let span = end.timeIntervalSince(start)
+        marks = timed.map { call, end in
+            Mark(
+                kind: Kind(call.name), start: call.startedAt.timeIntervalSince(start) / span,
+                end: end.timeIntervalSince(start) / span, failed: call.didFail)
+        }
+    }
+
+    /// Counts alone, cheap enough for every update of a running turn.
+    static func counts(_ activity: [ActiveToolCall]) -> [Count] {
+        var totals: [Kind: Int] = [:]
+        for call in activity where call.name != ActiveToolCall.compactionName {
+            totals[Kind(call.name), default: 0] += 1
+        }
+        return Kind.allCases.compactMap { kind in totals[kind].map { Count(kind: kind, count: $0) } }
+    }
+
+    var spokenSummary: String {
+        var parts = counts.map { $0.kind.label($0.count) }
+        if added + removed > 0 { parts.append("\(added) lines added, \(removed) removed") }
+        if failures > 0 { parts.append("\(failures) failed") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// A finished turn at a glance: when each step ran, then what the steps were.
+struct TurnActivityRibbon: View {
+    let digest: TurnActivityDigest
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DockSpacing.tight) {
+            if !digest.marks.isEmpty {
+                Canvas { context, size in
+                    context.fill(
+                        Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height / 2),
+                        with: .color(.dockBorderLight))
+                    for mark in digest.marks {
+                        let width = max(3, (mark.end - mark.start) * size.width - 1)
+                        let x = min(mark.start * size.width, size.width - width)
+                        context.fill(
+                            Path(
+                                roundedRect: CGRect(x: x, y: 0, width: width, height: size.height),
+                                cornerRadius: min(width, size.height) / 2),
+                            with: .color(mark.kind.accent?.fill ?? .dockMetadataText))
+                    }
+                    // A failure marks where its step ended, so a long one does not read as an alarm.
+                    // Ticks draw last so an overlapping step cannot cover them.
+                    for mark in digest.marks where mark.failed {
+                        let x = min(max(0, mark.end * size.width - 3), size.width - 3)
+                        context.fill(
+                            Path(CGRect(x: x, y: 0, width: 3, height: size.height)), with: .color(.dockDestructive))
+                    }
+                }
+                .frame(maxWidth: 420)
+                .frame(height: 5)
+                .help("When each step ran during this turn")
+            }
+            DockChipFlow(spacing: DockSpacing.control) {
+                ForEach(digest.counts) { item in
+                    HStack(spacing: DockSpacing.micro) {
+                        DockIcon(item.kind.icon, size: 11, color: item.kind.accent?.color ?? .dockMetadataText)
+                        Text(item.kind.label(item.count))
+                    }
+                }
+                if digest.added + digest.removed > 0 {
+                    HStack(spacing: DockSpacing.micro) {
+                        Text("+\(digest.added)").foregroundStyle(Color.dockSuccess)
+                        Text("−\(digest.removed)").foregroundStyle(Color.dockDestructive)
+                    }
+                }
+                if digest.failures > 0 {
+                    HStack(spacing: DockSpacing.micro) {
+                        DockIcon(.warningCircle, size: 11, color: .dockDestructive)
+                        Text("\(digest.failures) failed").foregroundStyle(Color.dockDestructive)
+                    }
+                }
+            }
+            .dockFont(.metadata).monospacedDigit()
+            .foregroundStyle(Color.dockMetadataText)
+        }
+        .dockPadding(.bottom, DockSpacing.tight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(digest.spokenSummary)
+    }
+}
+
+/// Shared time axis for workers one step started. Only reported times are placed.
+struct SubagentLanes: Equatable {
+    let start: Date
+    private let settledEnd: Date
+
+    init?(_ workers: [HermesSubagent]) {
+        let starts = workers.compactMap(\.startedAt)
+        guard workers.count > 1, starts.count == workers.count, let start = starts.min() else { return nil }
+        self.start = start
+        settledEnd = workers.compactMap(Self.end).max() ?? start
+    }
+
+    static func end(_ worker: HermesSubagent) -> Date? {
+        guard !worker.isRunning else { return nil }
+        return worker.completedAt
+            ?? worker.durationSeconds.flatMap { seconds in worker.startedAt?.addingTimeInterval(seconds) }
+    }
+
+    /// Nil when the worker finished without a reported end.
+    func range(_ worker: HermesSubagent, live: Bool, now: Date) -> ClosedRange<Double>? {
+        guard let began = worker.startedAt, let ended = worker.isRunning ? now : Self.end(worker) else { return nil }
+        let span = max(1, (live ? max(now, settledEnd) : settledEnd).timeIntervalSince(start))
+        let lower = min(1, max(0, began.timeIntervalSince(start) / span))
+        return lower...min(1, max(lower, ended.timeIntervalSince(start) / span))
+    }
+}
+
+/// Workers one step started, from Hermes' own subagent state. Each opens its journal.
+/// Rows keep their start order so finishing workers never move under the pointer.
+struct SubagentWorkerList: View {
+    static let visibleLimit = 6
+    let workers: [HermesSubagent]
+    @State private var showsAll = false
+    @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let lanes = SubagentLanes(workers)
+        let live = workers.contains(where: \.isRunning)
+        let visible = showsAll ? workers : Array(workers.prefix(Self.visibleLimit))
+        VStack(alignment: .leading, spacing: DockSpacing.micro) {
+            if workers.count > 1 { header }
+            // One clock for the group: elapsed time and every lane advance together.
+            TimelineView(.dockMotion(rate: 1, paused: !live)) { context in
+                VStack(alignment: .leading, spacing: DockSpacing.micro) {
+                    ForEach(visible) { worker in
+                        entry(worker, lanes: lanes, live: live, now: live ? context.date : Date())
+                    }
+                }
+            }
+            if workers.count > Self.visibleLimit {
+                Button(showsAll ? "Show fewer" : "Show \(workers.count - Self.visibleLimit) more") {
+                    withAnimation(DockMotion.disclosure(reduceMotion: reduceMotion)) { showsAll.toggle() }
+                }
+                .buttonStyle(.dockHover)
+                .dockFont(.metadata)
+                .foregroundStyle(Color.dockSecondaryText)
+                .dockPadding(.leading, DockSpacing.control)
+            }
+        }
+        .dockPadding(DockSpacing.tight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dockWell()
+    }
+
+    private var header: some View {
+        HStack(spacing: DockSpacing.tight) {
+            DockIcon(.usersThree, size: 13, color: .dockSecondaryText).frame(width: 14)
+            Text("\(workers.count) subagents").dockFont(.body, weight: .medium)
+                .foregroundStyle(Color.dockPrimaryText)
+            Spacer(minLength: DockSpacing.tight)
+            Text(Self.tally(workers)).dockFont(.metadata).monospacedDigit()
+                .foregroundStyle(Color.dockSecondaryText)
+                .contentTransition(.numericText())
+                .animation(DockMotion.animation(reduceMotion: reduceMotion), value: Self.tally(workers))
+        }
+        .lineLimit(1)
+        .dockPadding(.horizontal, DockSpacing.control)
+        .dockPadding(.vertical, DockSpacing.micro)
+        .accessibilityElement(children: .combine)
+    }
+
+    static func tally(_ workers: [HermesSubagent]) -> String {
+        let groups = Dictionary(grouping: workers, by: SessionSubagentJournalProjection.Group.init)
+        return SessionSubagentJournalProjection.Group.allCases.compactMap { group in
+            groups[group].map { "\($0.count) \(group.title.lowercased())" }
+        }.joined(separator: " · ")
+    }
+
+    static func metrics(_ worker: HermesSubagent) -> String {
+        let tokens = (worker.inputTokens ?? 0) + (worker.outputTokens ?? 0)
+        return [
+            worker.model.map { $0.split(separator: "/").last.map(String.init) ?? $0 },
+            worker.toolCount > 0 ? "\(worker.toolCount) tool\(worker.toolCount == 1 ? "" : "s")" : nil,
+            worker.filesWritten.isEmpty
+                ? nil : "\(worker.filesWritten.count) file\(worker.filesWritten.count == 1 ? "" : "s") written",
+            tokens > 0 ? "\(UsageWorkspaceView.tokens(tokens)) tokens" : nil,
+        ].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func entry(_ worker: HermesSubagent, lanes: SubagentLanes?, live: Bool, now: Date) -> some View {
+        let range = lanes?.range(worker, live: live, now: now)
+        if let previewWorkspace {
+            Button {
+                SessionMessageTabs.shared.open(.subagents(.init(workerID: worker.id)), in: previewWorkspace)
+            } label: {
+                row(worker, hasLane: lanes != nil, range: range, now: now)
+            }
+            .buttonStyle(.dockHover)
+            .help("Open this worker's activity")
+        } else {
+            row(worker, hasLane: lanes != nil, range: range, now: now)
+        }
+    }
+
+    private func row(_ worker: HermesSubagent, hasLane: Bool, range: ClosedRange<Double>?, now: Date) -> some View {
+        let record = RichHostActionRouter.ResolvedRecord(subagent: worker) {}
+        let state = record.status ?? .unknown
+        let title = worker.name ?? SessionTraceProjection.taskTitle(worker.goal)
+        let detail = DockModel.safeUserDiagnostic(record.detail)
+        let elapsed =
+            worker.isRunning
+            ? worker.startedAt.map { now.timeIntervalSince($0) }
+            : worker.durationSeconds
+                ?? SubagentLanes.end(worker).flatMap { end in
+                    worker.startedAt.map { end.timeIntervalSince($0) }
+                }
+        // Running and finished read from the icon and time; anything else is named.
+        let label = [.running, .complete].contains(state) && elapsed != nil ? nil : record.statusLabel
+        return HStack(alignment: .top, spacing: DockSpacing.tight) {
+            DockStatusIcon(state: state)
+                .id(state)
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                .animation(DockMotion.animation(reduceMotion: reduceMotion), value: state)
+                .dockPadding(.top, 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: DockSpacing.control) {
+                    Text(title).dockFont(.body).foregroundStyle(Color.dockPrimaryText)
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 0)
+                    Text([label, elapsed.map(BotDispatchCard.clock)].compactMap { $0 }.joined(separator: " · "))
+                        .dockFont(.metadata).monospacedDigit()
+                        .foregroundStyle(state == .failed ? Color.dockDestructive : Color.dockSecondaryText)
+                        .fixedSize()
+                }
+                secondLine(detail == title ? "" : detail, metrics: Self.metrics(worker))
+                if hasLane { DockLaneBar(range: range, tint: state.color, isRunning: state == .running) }
+            }
+        }
+        .dockPadding(.horizontal, DockSpacing.control)
+        .dockPadding(.vertical, DockSpacing.micro)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(record.statusLabel ?? "")
+    }
+
+    /// Activity and metrics share a line when both stay readable, else metrics drop below.
+    @ViewBuilder
+    private func secondLine(_ detail: String, metrics: String) -> some View {
+        let activity = Text(detail).lineLimit(1).truncationMode(.tail)
+        let facts = Text(metrics).monospacedDigit().lineLimit(1)
+        Group {
+            if detail.isEmpty {
+                if !metrics.isEmpty { facts }
+            } else if metrics.isEmpty {
+                activity
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DockSpacing.group) {
+                        activity.frame(minWidth: 160, idealWidth: 160, maxWidth: .infinity, alignment: .leading)
+                        facts.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        activity
+                        facts
+                    }
+                }
+            }
+        }
+        .dockFont(.metadata)
+        .foregroundStyle(Color.dockMetadataText)
+    }
+}

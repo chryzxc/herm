@@ -462,7 +462,7 @@ extension DockModel {
             let name = value(["name", "agent_name", "display_name", "label"]) ?? humanRole
             let id = rows.count == 1 ? toolCallID : "\(toolCallID):\(index)"
 
-            return HermesSubagent(
+            var agent = HermesSubagent(
                 id: id,
                 name: name,
                 childSessionID: value(["session_id", "child_session_id"]),
@@ -476,6 +476,8 @@ extension DockModel {
                 startedAt: startedAt,
                 latestActivity: goal
             )
+            agent.spawnCallID = toolCallID
+            return agent
         }
     }
 
@@ -733,6 +735,7 @@ extension DockModel {
     func reconcileSyntheticPlaceholder(for nativeAgent: inout HermesSubagent) {
         if let existing = sessionAgents.first(where: { $0.id == nativeAgent.id }) {
             nativeAgent.name = nativeAgent.name ?? existing.name
+            nativeAgent.spawnCallID = nativeAgent.spawnCallID ?? existing.spawnCallID
             if nativeAgent.profileID == nil, nativeAgent.modelRoute == nil {
                 nativeAgent.profileID = existing.profileID
                 nativeAgent.modelRoute = existing.modelRoute
@@ -746,6 +749,18 @@ extension DockModel {
                 && $0.goal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedGoal
         }
         guard let placeholder = matches.first else { return }
+        // Equal goals from different calls cannot be told apart, so they stay unlinked.
+        if Set(matches.map(\.spawnCallID)).count == 1 {
+            nativeAgent.spawnCallID = nativeAgent.spawnCallID ?? placeholder.spawnCallID
+        } else {
+            let ambiguous = Set(matches.map(\.id))
+            for index in activeSubagents.indices where ambiguous.contains(activeSubagents[index].id) {
+                activeSubagents[index].spawnCallID = nil
+            }
+            for index in sessionAgents.indices where ambiguous.contains(sessionAgents[index].id) {
+                sessionAgents[index].spawnCallID = nil
+            }
+        }
         if matches.count == 1 {
             nativeAgent.name = nativeAgent.name ?? placeholder.name
             if nativeAgent.profileID == nil, nativeAgent.modelRoute == nil {

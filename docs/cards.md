@@ -14,7 +14,8 @@ open-chrome behavior per skin, so a card never needs its own `RoundedRectangle` 
 - Inset boxes inside a card or row: `.dockWell(.raised | .sunken)` (`radius:`, `role:`, `stroke:` to tune).
 - Floating HUD surface: `.dockHUDSurface(tint:)`.
 - Tinted label capsule: `.dockPill(tint:)`; neutral chip: `DockMetadataPill`.
-- Thin meters: `DockProgressBar(fraction:tint:)`.
+- Thin meters: `DockProgressBar(fraction:tint:)`. Parts of a total: `DockSegmentMeter(segments:)`.
+  Spans on a shared time axis: `DockLaneBar(range:tint:isRunning:)`.
 - Compact empty state: `DockEmptyState(title:detail:icon:actions:)` (12pt semibold title, 12pt detail).
 
 `make card-contract` fails when a file outside `DesignSystem/` fills a rounded shape with a

@@ -457,6 +457,37 @@ controls do not compress. Existing skin-specific feedback curves remain in use.
   crouch, soft landing, and an echo of the current activity glyph. Rapid updates
   blend from the current pose. New tool rows fade in within their own bounds.
   Changes in live activity do not animate the transcript's height.
+- **The reply comes first.** A finished response shows its message in full primary text,
+  its actions, then one metadata-size line: steps, pull requests, commits, test result, subagents and
+  failures, in plain text without color. Every other visual waits until that line is
+  opened. Nothing about the work sits above the reply once it has finished. Live steps stay above, where
+  the reply streams in below them. A turn without a reply keeps its activity on its own.
+- Opening that line on a turn with three or more steps shows its activity ribbon: a 5pt bar placing each step by its recorded start and end, then
+  counts by kind, lines added and removed, and failures. Kind hues are decorative and
+  always repeat beside a labelled icon; a failed step ends in a 3pt destructive tick. The bar
+  is left out unless every step has recorded times. It never animates.
+- Under the ribbon, an opened turn lists what it left behind in one well: pull requests
+  opened with `gh pr create`, commits, and its last test run. Results are read only from the command that produces them, never from
+  a printed log, and a rerun replaces the earlier test result. A segmented bar appears
+  only when passed, failed and skipped counts are known.
+- Web steps list the sites they returned as chips that open the page. A failed command
+  shows its last three output lines, scrubbed of secrets, beside a destructive rule.
+  Both appear only in an opened, finished turn, never while steps stream.
+- While a turn runs, step counts by kind sit on the elapsed-time line so a new step never
+  changes its height. They are dropped when they do not fit.
+- A finished Bot message shows the first line of its reply, or why it failed, below the pill.
+- A step that started subagents lists them beneath it in one well: status glyph, name,
+  latest activity or summary, model, tools, files written, tokens and elapsed time. Two
+  or more add a count by state and a shared time axis, so parallel and sequential work
+  look different. Only running lanes carry a sweep, on one clock for the group. Rows keep
+  their start order, six show before "Show more", and unreported facts are omitted.
+  Each opens the worker's journal. Once every worker of a step finishes, its rows fold into
+  the collapsed turn, which keeps their count. A worker that cannot be matched to one call is left out
+  of the chat and stays in the Subagents list.
+- Tool rows show reported progress while running, as a determinate line in place of the
+  sweep when Hermes gives a percentage, "Failed" with its reason, and a
+  warning pill when Hermes flags the output as risky. Web and session searches show
+  how many results came back, reads show line counts and writes show size; memory, skill and schedule changes show Hermes' message.
   Disclosures keep the short `dockEase` transition. Gestures stay within the
   reserved area and its vertical padding.
 - Under Reduce Motion, every loop stops, disclosures are immediate, and

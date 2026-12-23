@@ -105,6 +105,40 @@ struct ConversationApprovalTests {
             ])
     }
 
+    @Test func cancelledApprovalIsWithdrawnOnlyFromItsOwnRequest() {
+        let model = makeModel()
+        model.sessionProfileID = "builder"
+        request(model, session: "current", id: "one")
+        request(model, session: "background", id: "two")
+        func cancel(_ session: String, _ ids: [String]) {
+            model.receiveGatewayEvent(
+                "approval.cancelled",
+                params: [
+                    "session_id": session,
+                    "payload": [
+                        "session_id": session, "reason": "interrupt", "cancelled_count": 1, "request_ids": ids,
+                    ],
+                ])
+        }
+        func notices() -> Int { model.messages.filter { $0.systemEvent?.label == "Approval cancelled" }.count }
+
+        cancel("current", ["another"])
+        cancel("elsewhere", ["one"])
+        #expect(model.pendingApprovalsBySessionID["current"] != nil)
+        #expect(model.pendingApprovalsBySessionID["background"] != nil)
+        #expect(notices() == 0)
+
+        cancel("background", ["two"])
+        #expect(model.pendingApprovalsBySessionID["background"] == nil)
+        #expect(model.pendingApprovalsBySessionID["current"] != nil)
+        #expect(notices() == 0)
+
+        cancel("current", ["server-one"])
+        #expect(model.pendingApprovalsBySessionID["current"] == nil)
+        #expect(model.status == .idle)
+        #expect(notices() == 1)
+    }
+
     @Test func expectedApprovalRecordMustStillMatchBeforeSubmission() throws {
         let rpc = ConversationApprovalRPC()
         let model = makeModel(rpc)

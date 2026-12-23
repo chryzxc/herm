@@ -649,6 +649,26 @@ extension DockModel {
         }
     }
 
+    /// Hermes dropped pending approvals after a stop or teardown. The frame is broadcast to every
+    /// client, so only a request this window actually holds is withdrawn. `request_ids` can omit
+    /// entries that `cancelled_count` includes; an empty list covers the whole session.
+    func cancelApprovals(_ payload: [String: Any]) {
+        let owners = ["session_id", "stored_session_id"].compactMap { payload[$0] as? String }.filter { !$0.isEmpty }
+        let ids = payload["request_ids"] as? [String] ?? []
+        guard let owner = owners.first(where: { pendingApprovalsBySessionID[$0] != nil }),
+            let pending = pendingApprovalsBySessionID[owner],
+            ids.isEmpty
+                || ids.contains(where: { $0 == pending.presentation.requestID || $0 == pending.serverRequestID })
+        else { return }
+        let isOpen = !promptSessionIDs.isDisjoint(with: pendingApprovalAliasesBySessionID[owner] ?? [owner])
+        resolveApproval(for: owner, resumesWork: false)
+        guard isOpen else { return }
+        let cause = payload["reason"] as? String == "interrupt" ? "the turn was stopped" : "the session ended"
+        appendSystemEvent(
+            SystemEvent(label: "Approval cancelled", tone: .attention),
+            text: "\(pending.title) was not run because \(cause).")
+    }
+
     /// Reconciles an approval answered through another surface, such as Inbox.
     /// Responses for other sessions clear their retained request without
     /// altering the visible conversation.

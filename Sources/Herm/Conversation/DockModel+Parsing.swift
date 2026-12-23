@@ -362,6 +362,7 @@ extension DockModel {
                 let diff = (metadata?["tool_result_metadata"] as? [String: Any])?["inline_diff"] as? String
                 if let index = callIndex {
                     if !result.isEmpty { pendingActivity[index].result = truncatedForPersistence(result) }
+                    pendingActivity[index].applyOutcome(result)
                     pendingActivity[index].diffPreview = normalizedDiff(diff, requireMarkers: false)
                     pendingActivity[index].app = MCPApp.receiptID(tool: pendingActivity[index].name, result: result)
                     if pendingActivity[index].traceTiming == .runtime, let rowTimestamp,
@@ -372,7 +373,7 @@ extension DockModel {
                         pendingActivity[index].traceTiming = .unavailable
                     }
                 } else if let name, !name.isEmpty {
-                    pendingActivity.append(
+                    var call =
                         ActiveToolCall(
                             id: id, name: name, input: "", context: row["context"] as? String ?? "",
                             startedAt: rowTimestamp ?? Date(),
@@ -382,7 +383,9 @@ extension DockModel {
                             // Hermes stamps only the result row: the finish is exact, the start unknown.
                             traceTiming: rowTimestamp == nil ? .unavailable : .runtime,
                             app: MCPApp.receiptID(tool: name, result: result)
-                        ))
+                        )
+                    call.applyOutcome(result)
+                    pendingActivity.append(call)
                 }
                 if pendingActivityRowID == nil, !pendingActivity.isEmpty {
                     pendingActivityRowID = TranscriptHistoryPaging.rowID(row, key: "row_id")
@@ -424,7 +427,8 @@ extension DockModel {
                 }
                 continue
             }
-            if let event = SystemEvent.classify(role: role, text: text, displayKind: row["display_kind"] as? String) {
+            if var event = SystemEvent.classify(role: role, text: text, displayKind: row["display_kind"] as? String) {
+                if let pluginID = row["plugin_id"] as? String { event.label = SystemEvent.humanized(pluginID) }
                 flushActivity(before: timestamp)
                 let message = ChatMessage(role: .hermes, text: text, timestamp: timestamp, systemEvent: event)
                 append(message, storedAt: rowTimestamp)
