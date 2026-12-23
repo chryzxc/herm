@@ -33,6 +33,8 @@ struct ComposerInputEditor: NSViewRepresentable {
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
+        // A legacy scroller takes width, re-wraps the line at the edge and flips the height in a loop.
+        scrollView.scrollerStyle = .overlay
         scrollView.verticalScrollElasticity = .automatic
         scrollView.horizontalScrollElasticity = .none
 
@@ -89,6 +91,8 @@ struct ComposerInputEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? ComposerInputTextView else { return }
         context.coordinator.parent = self
+        // AppKit resets the style when the system scroller preference changes.
+        if scrollView.scrollerStyle != .overlay { scrollView.scrollerStyle = .overlay }
         textView.onSubmit = onSubmit
         textView.onCompletionKey = onCompletionKey
         textView.onEmptyReturn = onEmptyReturn
