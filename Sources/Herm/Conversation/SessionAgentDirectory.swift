@@ -139,6 +139,7 @@ struct SessionAgentDirectory<SessionRow: View>: View {
     @ViewBuilder let row: (HermesSession) -> SessionRow
     @State private var work = SessionAgentWork()
     @State private var grouping = SidebarAgentSessions()
+    @State private var editingBot: BotSummary?
     @Environment(\.dockWorkspaceScale) private var workspaceScale
 
     private var roomStatus: GatewayRoomStatus { run?.roomStatus.wrappedValue ?? localRoomStatus }
@@ -185,6 +186,15 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                 status: run?.roomStatus ?? $localRoomStatus)
         )
         .onReceive(store.sidebarInventoryChanges) { _ in revision &+= 1 }
+        .dockSheet(item: $editingBot) { bot in
+            BotProfileEditorSheet(model: roster, bot: roster.botsByID[bot.id] ?? bot) {
+                Task {
+                    await roster.refreshNow(force: true)
+                    await roster.loadAvatars()
+                    await roster.loadRuntimeConfigs(force: true)
+                }
+            }
+        }
         if !showsGatewayHeader || isExpanded || !needle.isEmpty {
             let items = content.items
             if leads && items.isEmpty && roomStatus == .ready && (folders.folders.isEmpty || !needle.isEmpty) {
@@ -234,7 +244,13 @@ struct SessionAgentDirectory<SessionRow: View>: View {
             let loading = gateway?.loadingSidebarHistory(profileID: bot.id) == true
             let expanded = !collapsed.contains(key) && (!children.isEmpty || loading)
             VStack(alignment: .leading, spacing: 0) {
+                // The menu belongs to the agent row, not the sessions nested under it.
                 agent(bot, board: board, latest: children.first, expanded: expanded, hasHistory: hasHistory)
+                    .dockContextMenu {
+                        Button("Agent settings", icon: .gear) { editingBot = bot }
+                            .disabled(roster.deletingBotID == bot.id)
+                        BotFolderMoveMenu(itemID: item.id, folders: folders) { renameRequest = $0 }
+                    }
                 if expanded {
                     let shown = Array(children.prefix(limits[key] ?? 2))
                     ForEach(shown) { session in
@@ -275,10 +291,6 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                 }
             }
             .dockPadding(.bottom, 6)
-            .contentShape(Rectangle())
-            .dockContextMenu {
-                BotFolderMoveMenu(itemID: item.id, folders: folders) { renameRequest = $0 }
-            }
         }
     }
 
