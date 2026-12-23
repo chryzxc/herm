@@ -522,7 +522,9 @@ struct DockThemePalette {
     fileprivate static func semanticRoles(_ base: Roles, vivid: Bool, recedes: Bool) -> Roles {
         var roles = base
         if recedes {
-            let surfaces = [roles.bg, roles.surface, roles.surface2, roles.surface4]
+            var surfaces = [roles.bg, roles.surface, roles.surface2, roles.surface4]
+            // Glass lets the desktop through, so its text must also read over the worst backdrop.
+            if vivid { surfaces.append(glassCanvas(roles.bg)) }
             roles.secondary = receded(
                 roles.secondary, toward: roles.bg, over: surfaces.map { ($0, 5.2) } + [(roles.selected, 4.6)])
             roles.metadata = receded(roles.metadata, toward: roles.bg, over: surfaces.map { ($0, 4.6) })
@@ -532,6 +534,18 @@ struct DockThemePalette {
         roles.warning = DockAccentColor.orange.hex(on: roles, vivid: vivid)
         roles.destructive = DockAccentColor.coral.hex(on: roles, vivid: vivid)
         return roles
+    }
+
+    static let glassTintAlpha: (light: CGFloat, dark: CGFloat) = (0.82, 0.88)
+
+    /// The glass window tint over a black desktop in Light, or a white one in Dark.
+    private static func glassCanvas(_ hex: String) -> String {
+        let isLight = onAccentHex(forAccent: hex) == "#111111"
+        let alpha = isLight ? glassTintAlpha.light : glassTintAlpha.dark
+        let tint = NSColor(hex: hex).usingColorSpace(.sRGB)!
+        let channels = [tint.redComponent, tint.greenComponent, tint.blueComponent]
+            .map { Int((($0 * alpha + (isLight ? 0 : 1 - alpha)) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", channels[0], channels[1], channels[2])
     }
 
     /// Fades supporting ink toward the canvas until it is only just comfortable to read, so primary
@@ -853,7 +867,9 @@ struct DockThemeTokens: Sendable {
         merged = accents[DockAccentColor.violet.rawValue]
         review = accents[DockAccentColor.teal.rawValue]
         // Bound desktop bleed even when the native material samples a bright window in Dark.
-        windowBackground = color({ $0.bg }, nativeAlpha: 0.88, nativeLightAlpha: 0.82)
+        windowBackground = color(
+            { $0.bg }, nativeAlpha: DockThemePalette.glassTintAlpha.dark,
+            nativeLightAlpha: DockThemePalette.glassTintAlpha.light)
         opaqueBackground = color { $0.bg }
         // Clear so nested page canvases never stack into darker panes; the
         // window tint above is the only layer over the glass.
