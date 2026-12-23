@@ -103,6 +103,16 @@ struct KanbanBoardPresentation {
         )
     }
 
+    /// The rail marker: the most urgent lane with live work (blocked, then review, then running) and its count.
+    static func railAttention(statuses: [String]) -> (lane: KanbanLane, count: Int)? {
+        let lanes = statuses.map(lane(for:))
+        for lane in [KanbanLane.blocked, .review, .running] {
+            let count = lanes.count { $0 == lane }
+            if count > 0 { return (lane, count) }
+        }
+        return nil
+    }
+
     static func lane(for rawStatus: String) -> KanbanLane {
         let status = normalized(rawStatus).replacingOccurrences(of: "-", with: "_")
             .replacingOccurrences(of: " ", with: "_")

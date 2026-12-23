@@ -2191,6 +2191,9 @@ not announce. Failures retain the last cards with inactive live status; refresh
 in flight does not flicker the rows. Snapshot comparison can miss intermediate
 moves between reads. The rail includes running and blocked Kanban work even
 when no conversation is active.
+The Kanban rail icon carries one status dot for the most urgent live lane:
+blocked (attention), then review, then running, in that lane's tone. Its
+tooltip and accessibility value name the lane and task count.
 
 Session completions and requests for attention expand the preview automatically
 for six seconds. Work, unread, background-task and tool progress update the

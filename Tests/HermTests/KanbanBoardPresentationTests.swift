@@ -11,6 +11,15 @@ struct KanbanBoardPresentationTests {
         #expect(KanbanBoardPresentation.lane(for: "custom-state") == .todo)
     }
 
+    @Test func railAttentionPrefersBlockedThenReviewThenRunning() {
+        #expect(KanbanBoardPresentation.railAttention(statuses: ["todo", "done"]) == nil)
+        #expect(KanbanBoardPresentation.railAttention(statuses: ["running", "in_progress"])?.count == 2)
+        let mixed = KanbanBoardPresentation.railAttention(statuses: ["running", "review", "failed", "blocked"])
+        #expect(mixed?.lane == .blocked)
+        #expect(mixed?.count == 2)
+        #expect(KanbanBoardPresentation.railAttention(statuses: ["running", "review"])?.lane == .review)
+    }
+
     @Test func snapshotBucketsTasksAndCountsInOneProjection() {
         let snapshot = KanbanBoardPresentation.makeSnapshot(
             tasks: [

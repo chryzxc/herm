@@ -4,6 +4,8 @@ import SwiftUI
 @MainActor
 private final class RailActivityBadgeModel: ObservableObject {
     @Published private(set) var count = 0
+    /// Kanban only: the lane the marker reports.
+    @Published private(set) var lane: KanbanLane?
     private var subscription: AnyCancellable?
 
     init(item: DockRailItem, control: ControlCenterModel, pullRequests: PullRequestCenterModel) {
@@ -12,10 +14,17 @@ private final class RailActivityBadgeModel: ObservableObject {
         case .builtIn(.github):
             updates = pullRequests.$changedIDs.map(\.count).eraseToAnyPublisher()
         case .builtIn(.kanban):
-            updates = control.$globalKanbanTasks.combineLatest(control.$globalKanbanIsCurrent)
+            subscription = control.$globalKanbanTasks.combineLatest(control.$globalKanbanIsCurrent)
                 .map { tasks, current in
-                    current && tasks.contains { KanbanBoardPresentation.lane(for: $0.status) == .running } ? 1 : 0
-                }.eraseToAnyPublisher()
+                    current ? KanbanBoardPresentation.railAttention(statuses: tasks.map(\.status)) : nil
+                }
+                .removeDuplicates { $0?.lane == $1?.lane && $0?.count == $1?.count }
+                .sink { [weak self] attention in
+                    guard let self else { return }
+                    if self.lane != attention?.lane { self.lane = attention?.lane }
+                    if self.count != (attention?.count ?? 0) { self.count = attention?.count ?? 0 }
+                }
+            return
         case .builtIn(.tasks):
             updates = control.$globalKanbanTasks.combineLatest(
                 control.$globalKanbanIsCurrent, control.taskLinks.$parks, control.taskLinks.$failures
@@ -71,7 +80,7 @@ struct RailActivityBadge<Content: View>: View {
                 .offset(y: -6)
         } else {
             Circle()
-                .fill(item == .builtIn(.tasks) ? style.warning : DockStatusTone.working.color(in: style.theme))
+                .fill(item == .builtIn(.tasks) ? style.warning : (source.lane?.tone ?? .working).color(in: style.theme))
                 .frame(width: 7, height: 7)
                 .dockPadding(7)
         }
@@ -81,7 +90,12 @@ struct RailActivityBadge<Content: View>: View {
         switch item {
         case .builtIn(.github): "\(source.count) updated pull requests"
         case .builtIn(.tasks): "\(source.count) tasks need attention"
-        default: "Kanban tasks running"
+        default:
+            switch source.lane {
+            case .blocked: "\(source.count) Kanban task\(source.count == 1 ? "" : "s") blocked"
+            case .review: "\(source.count) Kanban task\(source.count == 1 ? "" : "s") in review"
+            default: "\(source.count) Kanban task\(source.count == 1 ? "" : "s") running"
+            }
         }
     }
 }
