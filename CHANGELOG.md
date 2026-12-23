@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.10.0](https://github.com/chryzxc/herm/compare/v0.9.0...v0.10.0) (2026-12-23)
+
+
+### Features
+
+* **agents:** mix gateways in Agents & Groups and drag agents into a split ([06cace6](https://github.com/chryzxc/herm/commit/06cace60c1e22a08a120b8b3cf0076266a8be58e))
+* **chats:** bundle marks for the remaining hermes providers and llama/solar models ([9d3037c](https://github.com/chryzxc/herm/commit/9d3037ceda3abf9d9c81076aef3e56794b220f63))
+* **chats:** combine gateways into one reorderable agents and groups list in mixed view ([15c599e](https://github.com/chryzxc/herm/commit/15c599efea6a9489274f8e97d7e92c76a547723c))
+* **chats:** show the model's provider mark and a useful detail line on session rows ([4bdf11a](https://github.com/chryzxc/herm/commit/4bdf11aa9cbcdf506edb49dace7ccb904dca5383))
+* **chats:** start automations collapsed ([63df672](https://github.com/chryzxc/herm/commit/63df672abfb87a7c183fcfd30ca2cf41ca84e37f))
+* **drag:** scroll the view under the pointer near its edges during any drag ([ab904bd](https://github.com/chryzxc/herm/commit/ab904bde2c4617eb92d139fae95d66d3c83fb924))
+* share one lift and drop-slot motion across drag surfaces ([6af6012](https://github.com/chryzxc/herm/commit/6af60125c7461add8f25b31b52f2b50015f14009))
+
+
+### Bug Fixes
+
+* **design:** open the canvas only on a real artboard save ([9e53439](https://github.com/chryzxc/herm/commit/9e53439bb1e8d6e88f56d0241cce0e1e42bfb563))
+
+
+### Performance Improvements
+
+* **chats:** draw resting herm faces as cached bitmaps until hovered or active ([75fbf16](https://github.com/chryzxc/herm/commit/75fbf16f1fe8b095810586e1fefb6d423e4437fc))
+* **chats:** keep All section headers outside their scroll views ([99b2e12](https://github.com/chryzxc/herm/commit/99b2e1252b3a0feda1ae0c92bdb88f99e4643fae))
+* **chats:** lighten remote session rows and pause hover during wheel scrolls ([ff74e5d](https://github.com/chryzxc/herm/commit/ff74e5d8b462717814726de8030e27db8ea05528))
+* **chats:** route sidebar drags through one drop host per scroll view instead of per-row drop targets ([bb97c5b](https://github.com/chryzxc/herm/commit/bb97c5ba74d4e7a3a6c1d5904436f2e9490c43dc))
+
 ## [0.9.0](https://github.com/chryzxc/herm/compare/v0.8.0...v0.9.0) (2026-12-21)
 
 
