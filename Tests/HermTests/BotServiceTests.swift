@@ -438,6 +438,10 @@ struct BotServiceTests {
         #expect(runtime.contextLength == 200000)
         #expect(runtime.reasoningEffort == "high")
         #expect(runtime.compressionThreshold == 150000)
+        #expect(runtime.model == .init(provider: "openai-codex", model: "gpt-6.1-sol"))
+        #expect(
+            BotService.parseRuntimeConfig(["model": "bare-model"]).model == .init(provider: "", model: "bare-model"))
+        #expect(BotService.parseRuntimeConfig(["model": ["default": ""]]).model == nil)
         #expect(BotService.parseRuntimeConfig([:]) == BotRuntimeConfig())
     }
 

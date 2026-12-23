@@ -524,6 +524,8 @@ struct DockPopover: View {
     /// The group room open on the Bots page; empty means the selected bot's chat.
     @AppStorage(BotChatsOrdering.lastRoomKey) var openGroupRoomID = ""
     @State var isCreatingBot = false
+    /// Every agent as a card grid in the conversation area, toggled from the agents menu.
+    @State var isShowingAgentGrid = false
     @State var workspaceGeometry = WorkspaceGeometry()
     @State var workspaceLayoutRevision = 0
     var workspaceLayoutWidth: CGFloat { workspaceGeometry.width }

@@ -2615,6 +2615,22 @@ the agent switcher independent order choices. Use the gateway header for group l
 progress and compact inline indicators for pending sidebar lists.
 Use one search field and one creation menu for New Agent, New Group Chat, and New Folder.
 Offer a gateway submenu for multiple destinations. Under More, put Agent appearance above Generate Herm Faces. Reuse the live three-preset picker and keep it available offline.
+More also toggles Show all agents: the conversation area beside the list becomes a four-column
+grid of compact agent cards (`AgentGridPage`, `.dockCard`). Header: avatar, name, a gateway icon
+(when several are listed) and role, with a Working or Waiting status pill on the right only while
+busy. Then two lines of description and a `.dockWell` config block: the model maker's mark (as
+session rows resolve it, else the provider's, else a chip icon, never a letter guess), the model
+(the pin, else the profile's `model.default`, else Default model) over its provider slug, a
+reasoning-effort pill trailing, and the first fallback (+N) with its own mark or No fallback.
+Below the well, labeled counts of enabled skills, toolsets and MCP servers. Model and
+counts come from `profiles.describe` for every profile in parallel; fallbacks follow from
+`GET /api/config?profile=` (RPC `config.get` only as a fallback, since it blocks the gateway read
+loop). Rows show redacted placeholders, never guessed values, until Hermes answers, and Fallback
+unavailable if the read fails. A card opens the agent's
+main chat and closes the grid; so does picking a chat, or the toolbar's close button.
+An agent row's context menu belongs to the row itself, not its nested sessions, and offers Agent
+settings (the profile editor sheet on that agent's gateway) above Move to Folder. The row's
+subtitle describes the main chat only; another session's live work stays on that session's row.
 Start each gateway expanded.
 Collapsing a gateway keeps its counts visible and preserves its agents’ session disclosures. Show the visible working count when
 positive, a working ring, a live detail when available, and Waiting for blocked

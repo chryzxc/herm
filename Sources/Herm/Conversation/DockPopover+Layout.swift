@@ -768,7 +768,26 @@ extension DockPopover {
 
     private func conversationColumn(gateway: SecondaryGatewayWorkspace?, inspector: AnyView?) -> some View {
         VStack(spacing: 0) {
-            if gateway == nil, fullscreenSurface == .bots, isCreatingBot {
+            if isShowingAgentGrid {
+                let page = botsListPanel
+                conversationToolbar(
+                    identity: AnyView(
+                        Text("All agents")
+                            .dockFont(.navigation, weight: .semibold)
+                            .dockPadding(.horizontal, 8)),
+                    groupActions: AnyView(
+                        DockIconButton(
+                            icon: .x, label: "Close all agents", hasBackground: false, size: 28,
+                            style: DockThemePalette(theme: dockThemeStore.selectedThemeID)
+                        ) { isShowingAgentGrid = false }))
+                AgentGridPage(
+                    sources: [page.activeGateway].compactMap { $0 } + page.peerGateways,
+                    style: DockThemePalette(theme: dockThemeStore.selectedThemeID), onOpen: openFromAgentGrid
+                )
+                // ponytail: only the primary chat's selection closes the grid; a gateway chat picked
+                // from the sidebar needs the close button.
+                .onReceive(model.$sessionID.dropFirst().removeDuplicates()) { _ in isShowingAgentGrid = false }
+            } else if gateway == nil, fullscreenSurface == .bots, isCreatingBot {
                 conversationToolbar(
                     identity: AnyView(
                         Text("New Agent")

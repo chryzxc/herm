@@ -39,7 +39,7 @@ Hover over the side notch or top island to see which sessions need a decision, w
 
 ## Chats and inspector tabs
 
-In **All**, each section scrolls beneath its own fixed header. Choose **Agents & Groups** above the chat list to see group conversations and expand each agent’s sessions. Use **Chat tiles** in the sidebar title row to scan active conversations, or filter the list by bot, project or unread replies. Session rows show the provider mark of the model each chat used. Drag a chat into the conversation area to work in up to three columns. Each column keeps its own tabs and composer. The inspector follows the selected conversation.
+In **All**, each section scrolls beneath its own fixed header. Choose **Agents & Groups** above the chat list to see group conversations and expand each agent’s sessions. Its **…** menu shows every agent as a grid in the conversation area, with each agent’s model, fallback, skills and MCP servers; right-click an agent for **Agent settings**. An agent’s main chat shows the agent’s avatar and name in the toolbar, with **Agent settings** in its **…** menu. Use **Chat tiles** in the sidebar title row to scan active conversations, or filter the list by bot, project or unread replies. Session rows show the provider mark of the model each chat used. Drag a chat into the conversation area to work in up to three columns. Each column keeps its own tabs and composer. The inspector follows the selected conversation.
 
 | Open an inspector tab | Follow a run in Timeline |
 | --- | --- |

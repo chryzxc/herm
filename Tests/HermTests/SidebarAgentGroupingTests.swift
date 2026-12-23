@@ -17,6 +17,12 @@ final class SidebarAgentGroupingTests: XCTestCase {
         XCTAssertEqual(SessionAgentDetail(bot: agent, status: .working, work: work, latest: nil).preview, "Review")
         XCTAssertNil(SessionAgentDetail(bot: agent, status: .blocked, work: [], latest: latest).preview)
         XCTAssertNil(SessionAgentDetail(bot: agent, status: .idle, work: work, latest: latest).preview)
+        // Another session's work stays on that session's row, not the main chat's.
+        let other = [BotLiveWork(profileID: "one", sessionID: "child", status: .working, title: "Side task")]
+        XCTAssertNil(SessionAgentDetail(bot: agent, status: .working, work: other, latest: latest).preview)
+        let main = [BotLiveWork(profileID: "one", sessionID: "one-main", status: .working, title: "Main task")]
+        XCTAssertEqual(
+            SessionAgentDetail(bot: agent, status: .working, work: main, latest: latest).preview, "Main task")
     }
 
     func testGroupScopeMatchesLocalMemberNotRemoteNamesake() {

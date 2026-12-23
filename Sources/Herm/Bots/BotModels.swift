@@ -296,6 +296,8 @@ struct BotRuntimeConfig: Equatable, Sendable {
     /// Hermes' order: `fallback_providers` first, legacy `fallback_model` after.
     var fallbacks: [ModelRef] = []
     var compressionThreshold: Int?
+    /// The profile's configured main model (`model.default`), so an unpinned bot still shows one.
+    var model: ModelRef?
 }
 
 /// A short-lived notice about a Bot's work or a request for input.

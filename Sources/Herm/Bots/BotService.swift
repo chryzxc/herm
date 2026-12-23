@@ -377,7 +377,14 @@ final class BotService {
 
     /// The profile's effective config (fallback chain, reasoning, context) via
     /// profile-scoped `config.get full`; `nil` when Hermes can't answer.
+    /// Prefers the dashboard's `GET /api/config?profile=`, which Hermes reads on a worker thread;
+    /// `config.get` runs on the gateway's RPC read loop, so a roster of them queued and timed out.
     func runtimeConfig(profileID: String) async -> BotRuntimeConfig? {
+        if let encoded = profileID.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+            let config = try? await client.fetchHTTP("/api/config?profile=" + encoded), !config.isEmpty
+        {
+            return Self.parseRuntimeConfig(config)
+        }
         guard
             let result = try? await client.request(
                 HermesFeatureIDs.ID.configGet.rawValue, params: ["key": "full", "profile": profileID]),
@@ -417,6 +424,13 @@ final class BotService {
         _ = try await client.sendHTTP("PUT", path: "/api/config", body: ["profile": profileID, "config": config])
     }
 
+    /// `model` is either a bare name or `{default, provider}`; blank means unset.
+    private static func mainModel(_ value: Any?) -> BotRuntimeConfig.ModelRef? {
+        let row = value as? [String: Any]
+        guard let name = (row?["default"] as? String) ?? (value as? String), !name.isEmpty else { return nil }
+        return .init(provider: row?["provider"] as? String ?? "", model: name)
+    }
+
     static func parseRuntimeConfig(_ config: [String: Any]) -> BotRuntimeConfig {
         func refs(_ value: Any?) -> [BotRuntimeConfig.ModelRef] {
             let rows = (value as? [[String: Any]]) ?? (value as? [String: Any]).map { [$0] } ?? []
@@ -443,7 +457,8 @@ final class BotService {
             fallbacks: fallbacks,
             compressionThreshold: ((config["compression"] as? [String: Any])?["threshold_tokens"] as? Int).flatMap {
                 $0 > 0 ? $0 : nil
-            }
+            },
+            model: mainModel(config["model"])
         )
     }
 
@@ -1299,13 +1314,32 @@ final class BotModeModel: ObservableObject {
     @Published private(set) var runtimeConfigs: [String: BotRuntimeConfig] = [:]
 
     @Published private(set) var capabilityCounts: [String: BotCapabilityCounts] = [:]
+    /// Each profile's configured model from `profiles.describe`, which answers well before the config read.
+    @Published private(set) var configuredModels: [String: BotRuntimeConfig.ModelRef] = [:]
+    /// Profiles whose config read failed, so a card shows unavailable rather than loading forever.
+    @Published private(set) var runtimeConfigUnavailable: Set<String> = []
 
     func loadRuntimeConfigs(force: Bool = false) async {
         guard inventory.availability == .ready, let service else { return }
-        for bot in inventory.bots where force || runtimeConfigs[bot.id] == nil {
-            if let config = await service.runtimeConfig(profileID: bot.id) { runtimeConfigs[bot.id] = config }
-            if let detail = try? await service.profileDetail(profileID: bot.id) {
-                capabilityCounts[bot.id] = BotCapabilityCounts(detail)
+        let ids = inventory.bots.map(\.id).filter { force || runtimeConfigs[$0] == nil }
+        // Details first, all at once: Hermes pools `profiles.describe`, and it carries the model and counts.
+        await withTaskGroup(of: (String, BotProfileDetail?).self) { group in
+            for id in ids { group.addTask { (id, try? await service.profileDetail(profileID: id)) } }
+            for await (id, detail) in group {
+                guard let detail else { continue }
+                capabilityCounts[id] = BotCapabilityCounts(detail)
+                if let model = detail.model, !model.isEmpty {
+                    configuredModels[id] = .init(provider: detail.provider ?? "", model: model)
+                }
+            }
+        }
+        // ponytail: one at a time; Hermes serializes profile-scoped config reads behind one lock anyway.
+        for id in ids {
+            if let config = await service.runtimeConfig(profileID: id) {
+                runtimeConfigs[id] = config
+                runtimeConfigUnavailable.remove(id)
+            } else {
+                runtimeConfigUnavailable.insert(id)
             }
         }
     }

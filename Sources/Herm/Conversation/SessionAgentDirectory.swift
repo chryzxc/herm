@@ -44,12 +44,16 @@ struct SessionAgentDetail: Equatable {
     }
 
     static func preview(bot: BotSummary, status: BotActivityStatus, work: [BotLiveWork]) -> String? {
-        let live = work.first { $0.profileID == bot.id && $0.status == status }
+        // The agent row stands for its main chat; work in its other sessions shows on their own rows.
+        let live = work.first {
+            $0.profileID == bot.id && $0.status == status
+                && ($0.sessionID == nil || $0.sessionID == bot.chat?.sessionID)
+        }
         let candidates: [String?]
-        switch status {
-        case .blocked: candidates = [live?.detail, live?.title]
-        case .working: candidates = [live?.detail, live?.title, "Working"]
-        case .idle, .finished: candidates = [bot.chat?.preview, bot.preview, bot.title]
+        switch (status, live) {
+        case (.blocked, let live?): candidates = [live.detail, live.title]
+        case (.working, let live?): candidates = [live.detail, live.title, "Working"]
+        default: candidates = [bot.chat?.preview, bot.preview, bot.title]
         }
         return candidates.lazy.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }

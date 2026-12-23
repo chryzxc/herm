@@ -40,7 +40,7 @@ struct AgentDirectoryActions: View {
             .fixedSize()
             .accessibilityLabel("New agent, group chat or folder")
             .help("New agent, group chat or folder")
-            AgentFacesMenu(sources: sources, style: style, byGateway: byGateway)
+            AgentFacesMenu(sources: sources, style: style, byGateway: byGateway, showsGrid: page.showsAgentGrid)
         }
         .dockSheet(item: $roomOwner) { source in
             NewGroupChatSheet(
@@ -75,6 +75,7 @@ struct AgentFacesMenu: View {
     let sources: [GatewayBotListSource]
     let style: DockThemePalette
     var byGateway: Binding<Bool>?
+    var showsGrid: Binding<Bool>? = nil
     @State private var faceReplacement:
         (source: GatewayBotListSource, client: HermesRPCClientProtocol, includeAccessories: Bool)?
     @State private var includesFaceAccessories = true
@@ -94,6 +95,11 @@ struct AgentFacesMenu: View {
                     }
                 }
                 Divider()
+            }
+            if let showsGrid {
+                Button(showsGrid.wrappedValue ? "Hide all agents" : "Show all agents", icon: .squaresFour) {
+                    showsGrid.wrappedValue.toggle()
+                }
             }
             DockMenu("Agent appearance", icon: .palette) {
                 BotAppearanceSettings()

@@ -82,6 +82,8 @@ struct BotChatsPage: View, Equatable {
     var newSession: (String) -> Void = { _ in }
     var peerOrder: (GatewayBotListSource) -> DockProfilePickerOrder = { _ in DockProfilePickerOrder() }
     var peerSession: (GatewayBotListSource, String) -> Void = { _, _ in }
+    /// Whether the conversation area shows every agent as a grid; nil where no such area exists.
+    var showsAgentGrid: Binding<Bool>? = nil
     var query = ""
     var profile: String?
     @State private var showBots = true

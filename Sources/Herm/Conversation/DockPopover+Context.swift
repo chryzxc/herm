@@ -1164,8 +1164,20 @@ extension DockPopover {
                 } else {
                     startNewConversation(profileID: profile)
                 }
-            }
+            },
+            showsAgentGrid: $isShowingAgentGrid
         )
+    }
+
+    /// Opens a card from the agent grid the way the sidebar opens that agent.
+    func openFromAgentGrid(_ source: GatewayBotListSource, _ bot: BotSummary) {
+        isShowingAgentGrid = false
+        guard source.gatewayID != nil else {
+            leaveIntegrations { openBotChat(bot) }
+            return
+        }
+        let page = botsListPanel
+        if page.activeGateway == source { page.onOpen(bot) } else { page.onOpenPeer(source, bot) }
     }
 
     /// Left side of the conversation toolbar: the bot on the Bots page, else the session title.
