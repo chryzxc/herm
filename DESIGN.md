@@ -4640,7 +4640,8 @@ submitted note and closes the popover, including when a command returns output.
 On failure it remains open with the note and an error so the user can retry.
 
 **Herm Faces.** The vertical ellipsis beside Bots search opens Generate Herm Faces
-for the gateway shown in the menu. Live Herm Faces without a saved accessory choice
+for the gateway shown in the menu. Each PNG uses the bot's own Agent appearance,
+else the selected default, and still animates live in any appearance. Live Herm Faces without a saved accessory choice
 show an accessory seeded by profile ID immediately, without regenerating the image
 or writing profile metadata on startup. Include Accessories starts checked and uses
 each bot’s saved accessory in the generated PNG. For bots without a saved choice,

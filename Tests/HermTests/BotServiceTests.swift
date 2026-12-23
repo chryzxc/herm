@@ -1250,6 +1250,13 @@ struct BotServiceTests {
         #expect(!BotAvatarView.matchesHermFace(png, id: "zephyr"))
     }
 
+    @Test(arguments: BotAppearance.allCases)
+    func savedFacesInEveryAppearanceStillAllowLiveRedrawing(appearance: BotAppearance) throws {
+        let png = try #require(BotFaceMark.png(id: "pilot", appearance: appearance))
+        #expect(BotAvatarView.matchesHermFace(png, id: "pilot"))
+        #expect(!BotAvatarView.matchesHermFace(png, id: "zephyr"))
+    }
+
     @Test(arguments: [true, false])
     func savedRoundedFacesWithAccessoriesStillAnimateAfterARedesign(changedBody: Bool) throws {
         let id = try #require(

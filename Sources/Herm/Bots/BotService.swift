@@ -1352,7 +1352,9 @@ final class BotModeModel: ObservableObject {
                         changedAccessories = true
                     }
                 }
-                guard let png = BotFaceMark.png(id: bot.id, accessory: accessory) else {
+                // Save the face the agent shows: its own appearance, else the selected default.
+                let appearance = BotAppearanceStore.shared[bot.id] ?? BotAppearanceStore.shared.standard
+                guard let png = BotFaceMark.png(id: bot.id, accessory: accessory, appearance: appearance) else {
                     failure = "Could not render the avatar for \(bot.name)."
                     continue
                 }

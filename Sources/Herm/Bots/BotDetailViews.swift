@@ -231,8 +231,10 @@ struct BotProfileEditorSheet: View {
                     .dockFont(.compactStatus, weight: .regular)
                     .foregroundStyle(Color.dockMetadataText)
                     .fixedSize(horizontal: false, vertical: true)
-                    Button("Use Herm Face") { BotFaceMark.png(id: bot.id).map(applyPendingAvatar) }
-                        .buttonStyle(.dockSecondary)
+                    Button("Use Herm Face") {
+                        BotFaceMark.png(id: bot.id, appearance: effectiveAppearance).map(applyPendingAvatar)
+                    }
+                    .buttonStyle(.dockSecondary)
                 }
             }
         }

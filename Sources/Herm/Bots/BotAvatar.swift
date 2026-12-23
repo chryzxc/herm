@@ -294,13 +294,20 @@ struct BotAvatarView: View {
         func matchesRender(_ image: CGImage?) -> Bool {
             image.map { matches(stored, NSBitmapImageRep(cgImage: $0)) } ?? false
         }
-        func matchesRounded(_ design: HermFaceGenes.Design, includingPlain: Bool = true) -> Bool {
-            HermFaceAccessory.allCases.contains { accessory in
-                (includingPlain || accessory != .none)
-                    && matchesRender(BotFaceMark.still(id: id, design: design, accessory: accessory).cgImage)
+        func matchesRounded(
+            _ design: HermFaceGenes.Design, includingPlain: Bool = true, appearances: [BotAppearance] = [.herm]
+        ) -> Bool {
+            appearances.contains { appearance in
+                HermFaceAccessory.allCases.contains { accessory in
+                    (includingPlain || accessory != .none)
+                        && matchesRender(
+                            BotFaceMark.still(id: id, design: design, accessory: accessory, appearance: appearance)
+                                .cgImage)
+                }
             }
         }
-        if matchesRounded(.current) { return true }
+        // Generated faces are saved in the agent's appearance; older designs predate appearances.
+        if matchesRounded(.current, appearances: BotAppearance.allCases) { return true }
         if matchesRounded(.tinted, includingPlain: false) { return true }
         let changedBody = HermFaceGenes(id: id).body != HermFaceGenes(id: id, design: .rounded).body
         if matchesRounded(.rounded, includingPlain: changedBody) { return true }
@@ -935,15 +942,20 @@ struct BotFaceMark: View {
         }
     }
 
-    /// The still, skin-neutral 160px PNG saved to Hermes; `matchesHermFace` recognizes it.
-    @MainActor static func png(id: String, accessory: HermFaceAccessory = .none) -> Data? {
-        guard let tiff = still(id: id, accessory: accessory).nsImage?.tiffRepresentation else { return nil }
+    /// The still, skin-neutral 160px PNG saved to Hermes in the agent's appearance;
+    /// `matchesHermFace` recognizes it.
+    @MainActor static func png(
+        id: String, accessory: HermFaceAccessory = .none, appearance: BotAppearance = .herm
+    ) -> Data? {
+        guard let tiff = still(id: id, accessory: accessory, appearance: appearance).nsImage?.tiffRepresentation
+        else { return nil }
         return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
     }
 
     @MainActor static func still(
         id: String, legacy: Bool = false, theme: DockThemeID? = nil, originalColors: Bool = false,
-        legacyIdentityHue: Bool = false, design: HermFaceGenes.Design = .current, accessory: HermFaceAccessory = .none
+        legacyIdentityHue: Bool = false, design: HermFaceGenes.Design = .current, accessory: HermFaceAccessory = .none,
+        appearance: BotAppearance = .herm
     ) -> ImageRenderer<some View> {
         let renderer = ImageRenderer(
             content: Canvas { ctx, _ in
@@ -953,7 +965,7 @@ struct BotFaceMark: View {
                     draw(
                         in: &ctx, id: id, size: 160, mood: .idle, pose: .rest, theme: theme,
                         originalColors: originalColors, legacyIdentityHue: legacyIdentityHue, accessory: accessory,
-                        design: design)
+                        design: design, appearance: appearance)
                 }
             }.frame(width: 160, height: 160))
         renderer.scale = 1
