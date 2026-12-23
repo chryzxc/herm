@@ -13,6 +13,17 @@ enum ConversationChangeSummary {
         var previews: [String]
         var delivery: String?
         var id: String { path }
+
+        /// Lines in the available previews.
+        var lineCounts: (added: Int, removed: Int) {
+            var added = 0
+            var removed = 0
+            for line in previews.lazy.flatMap({ $0.split(separator: "\n", omittingEmptySubsequences: false) }) {
+                if line.hasPrefix("+"), !line.hasPrefix("+++") { added += 1 }
+                if line.hasPrefix("-"), !line.hasPrefix("---") { removed += 1 }
+            }
+            return (added, removed)
+        }
     }
 
     static func merge(files: [File], delivered: [String]) -> [Row] {

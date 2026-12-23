@@ -3,27 +3,35 @@ import SwiftUI
 
 /// The runtime supplies bounded edit previews, which may omit files or lines.
 struct ConversationChangesCard: View {
+    static let visibleLimit = 8
     let files: [ConversationChangeSummary.Row]
     @State private var expanded: Set<String> = []
+    @State private var showsAll = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var saved: [String: URL] = [:]
     @State private var failures: [String: String] = [:]
     @Environment(\.chatSharesMacFiles) private var sharesMacFiles
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
 
     var body: some View {
+        let stats = files.map(\.lineCounts)
+        // Bars compare the previews shown here; they are not working-tree totals.
+        let largest = files.count > 1 ? stats.map { $0.added + $0.removed }.max() ?? 0 : 0
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(files) { file in
+            ForEach(Array(files.enumerated().prefix(showsAll ? files.count : Self.visibleLimit)), id: \.element.id) {
+                index, file in
+                let counts = stats[index]
                 let isOpen = expanded.contains(file.path)
                 let fileName = (file.path as NSString).lastPathComponent
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         if file.previews.isEmpty {
-                            fileLabel(file, name: fileName, isOpen: isOpen)
+                            fileLabel(file, name: fileName, isOpen: isOpen, counts: counts, largest: largest)
                         } else {
                             Button {
                                 if isOpen { expanded.remove(file.path) } else { expanded.insert(file.path) }
                             } label: {
-                                fileLabel(file, name: fileName, isOpen: isOpen)
+                                fileLabel(file, name: fileName, isOpen: isOpen, counts: counts, largest: largest)
                             }
                             .buttonStyle(.dockHover)
                             .accessibilityLabel("\(isOpen ? "Hide" : "Show") diff preview for \(fileName)")
@@ -107,6 +115,15 @@ struct ConversationChangesCard: View {
                     }
                 }
             }
+            if files.count > Self.visibleLimit {
+                Button(showsAll ? "Show fewer" : "Show \(files.count - Self.visibleLimit) more files") {
+                    withAnimation(DockMotion.disclosure(reduceMotion: reduceMotion)) { showsAll.toggle() }
+                }
+                .buttonStyle(.dockHover)
+                .dockFont(.metadata)
+                .dockPadding(.horizontal, 8)
+                .dockPadding(.vertical, 4)
+            }
         }
         .dockFont(.body)
         .foregroundStyle(Color.dockSecondaryText)
@@ -115,7 +132,10 @@ struct ConversationChangesCard: View {
         .dockWell()
     }
 
-    private func fileLabel(_ file: ConversationChangeSummary.Row, name: String, isOpen: Bool) -> some View {
+    private func fileLabel(
+        _ file: ConversationChangeSummary.Row, name: String, isOpen: Bool, counts: (added: Int, removed: Int),
+        largest: Int
+    ) -> some View {
         HStack(spacing: 8) {
             PullRequestFileIcon(path: file.path, size: 14)
             VStack(alignment: .leading, spacing: 2) {
@@ -136,16 +156,20 @@ struct ConversationChangesCard: View {
             }
             Spacer(minLength: 8)
             if !file.previews.isEmpty {
-                let lines = file.previews.flatMap { $0.components(separatedBy: "\n") }
-                let added = lines.filter { $0.hasPrefix("+") && !$0.hasPrefix("+++") }.count
-                let removed = lines.filter { $0.hasPrefix("-") && !$0.hasPrefix("---") }.count
                 HStack(spacing: 6) {
-                    Text("+\(added)").foregroundStyle(Color.dockSuccess)
-                    Text("−\(removed)").foregroundStyle(Color.dockDestructive)
+                    Text("+\(counts.added)").foregroundStyle(Color.dockSuccess)
+                    Text("−\(counts.removed)").foregroundStyle(Color.dockDestructive)
                 }
                 .dockFont(.metadata, weight: .medium)
                 .monospacedDigit()
                 .fixedSize()
+                if largest > 0 {
+                    DockSegmentMeter(segments: [
+                        .init(count: counts.added, state: .complete), .init(count: counts.removed, state: .failed),
+                    ])
+                    .frame(width: max(4, 44 * CGFloat(counts.added + counts.removed) / CGFloat(largest)))
+                    .frame(width: 44, alignment: .leading)
+                }
                 DockIcon(isOpen ? .caretDown : .caretRight, size: 10, color: Color.dockMetadataText)
             }
         }

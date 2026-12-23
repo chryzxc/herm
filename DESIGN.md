@@ -5004,6 +5004,8 @@ headerless file list. Exact matching paths share a row; uncertain matches remain
 separate. Rows show type icons and filenames, delivered files offer Open and
 Download. The file row reports the download result, and Show reveals the saved copy
 in Finder. Preview line counts and disclosure chevrons open the supplied diff.
+With several files, a small bar compares each preview's size with the largest one shown;
+eight rows show before "Show more files".
 Previews may omit changes,
 so the card does not present their counts as complete working-tree totals.
 
