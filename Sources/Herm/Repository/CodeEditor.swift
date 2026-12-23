@@ -971,7 +971,7 @@ extension NSColor {
     fileprivate static var codeProperty: NSColor { NSColor(DockAccentColor.blue.color) }
 
     fileprivate static var codeCanvas: NSColor { NSColor(Color.dockCanvas) }
-    fileprivate static var codeText: NSColor { NSColor(Color.dockMarkdownText) }
+    fileprivate static var codeText: NSColor { NSColor(Color.dockPrimaryText.opacity(0.86)) }
     fileprivate static var codeAccent: NSColor { NSColor(Color.dockAccent) }
     fileprivate static var codeWarning: NSColor { NSColor(Color.dockWarning) }
     fileprivate static var codeBorder: NSColor { NSColor(Color.dockBorderLight) }

@@ -519,13 +519,44 @@ struct DockThemePalette {
         "#2A2A2C", "#30D158", "#FF9F0A", "#FF453A"
     )
 
-    fileprivate static func semanticRoles(_ base: Roles, vivid: Bool) -> Roles {
+    fileprivate static func semanticRoles(_ base: Roles, vivid: Bool, recedes: Bool) -> Roles {
         var roles = base
+        if recedes {
+            let surfaces = [roles.bg, roles.surface, roles.surface2, roles.surface4]
+            roles.secondary = receded(
+                roles.secondary, toward: roles.bg, over: surfaces.map { ($0, 5.2) } + [(roles.selected, 4.6)])
+            roles.metadata = receded(roles.metadata, toward: roles.bg, over: surfaces.map { ($0, 4.6) })
+        }
         // Interaction and selection belong to the skin, never the status palette.
         roles.success = DockAccentColor.green.hex(on: roles, vivid: vivid)
         roles.warning = DockAccentColor.orange.hex(on: roles, vivid: vivid)
         roles.destructive = DockAccentColor.coral.hex(on: roles, vivid: vivid)
         return roles
+    }
+
+    /// Fades supporting ink toward the canvas until it is only just comfortable to read, so primary
+    /// text leads. Ink that already sits at its floor is returned unchanged.
+    static func receded(_ hex: String, toward canvas: String, over surfaces: [(hex: String, min: Double)]) -> String {
+        let ink = NSColor(hex: hex).usingColorSpace(.sRGB)!
+        let paper = NSColor(hex: canvas).usingColorSpace(.sRGB)!
+        let floors = surfaces.map { (luminance: luminance($0.hex), min: $0.min) }
+        var result = hex
+        for step in 1...50 {
+            let amount = CGFloat(step) / 50
+            let channels = [
+                (ink.redComponent, paper.redComponent), (ink.greenComponent, paper.greenComponent),
+                (ink.blueComponent, paper.blueComponent),
+            ].map { Int((($0 + ($1 - $0) * amount) * 255).rounded()) }
+            let candidate = String(format: "#%02X%02X%02X", channels[0], channels[1], channels[2])
+            let value = luminance(candidate)
+            guard
+                floors.allSatisfy({
+                    (max(value, $0.luminance) + 0.05) / (min(value, $0.luminance) + 0.05) >= $0.min
+                })
+            else { break }
+            result = candidate
+        }
+        return result
     }
 
     static func baseRoles(_ theme: DockBuiltInTheme, dark isDark: Bool) -> Roles {
@@ -715,7 +746,8 @@ struct DockThemePalette {
                 theme,
                 DockThemeTokens(
                     light: baseRoles(theme, dark: false), dark: baseRoles(theme, dark: true),
-                    appearance: theme.appearance, usesNativeMaterial: theme == .glass)
+                    appearance: theme.appearance, usesNativeMaterial: theme == .glass,
+                    recedesSupportingText: theme != .highContrast)
             )
         })
     private static let solidAccents = DockAccentColor.allCases.map { Color(nsColor: NSColor(hex: $0.hex)) }
@@ -783,10 +815,12 @@ struct DockThemeTokens: Sendable {
 
     init(
         light: DockThemePalette.Roles, dark: DockThemePalette.Roles, appearance mode: DockThemeAppearance,
-        usesNativeMaterial: Bool
+        usesNativeMaterial: Bool, recedesSupportingText: Bool = true
     ) {
-        let light = DockThemePalette.semanticRoles(light, vivid: usesNativeMaterial)
-        let dark = DockThemePalette.semanticRoles(dark, vivid: usesNativeMaterial)
+        let light = DockThemePalette.semanticRoles(
+            light, vivid: usesNativeMaterial, recedes: recedesSupportingText)
+        let dark = DockThemePalette.semanticRoles(
+            dark, vivid: usesNativeMaterial, recedes: recedesSupportingText)
         func color(
             _ pick: (DockThemePalette.Roles) -> String, nativeAlpha: CGFloat = 1, nativeLightAlpha: CGFloat? = nil
         ) -> Color {

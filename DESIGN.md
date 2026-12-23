@@ -181,9 +181,9 @@ separator, or window colors, or ad hoc literals.
 | `dockSurface`, `dockSurface2` | Raised content, such as signage cards and inspector groups |
 | `dockSurface4`, `dockControlSurface` | Controls, hovered cards, and segmented tracks |
 | `dockPrimaryText` | Titles and body text |
-| `dockMarkdownText` | Long-form Markdown reading text, slightly softened from primary chrome text |
-| `dockSecondaryText`, `dockSectionText` | Supporting text and section labels |
-| `dockMetadataText` | Timestamps, counts, and IDs |
+| `dockMarkdownText` | Message and long-form Markdown text, at full primary contrast |
+| `dockSecondaryText`, `dockSectionText` | Supporting text and section labels, faded to about 5.2:1 so primary text leads |
+| `dockMetadataText` | Timestamps, counts, and IDs, faded to about 4.6:1. High Contrast keeps its authored inks for both |
 | `dockBorderLight`, `dockBorder`, `dockBorderStrong` | Dividers, panel hairlines, and contours |
 | `dockAccent`, `dockAccentMuted` | Interactive emphasis, the selected tab, and selected fills |
 | `dockInfo`, `dockMerged`, `dockReview` | Blue informational context, violet merged PR/closed issue outcomes, and teal reviewer/assignment context; appearance-aware across every skin |

@@ -102,6 +102,31 @@ struct DockThemeContrastTests {
         }
     }
 
+    @Test func supportingTextRecedesFromPrimary() {
+        for theme in DockThemeID.allCases {
+            let p = DockThemePalette(theme: theme)
+            for dark in [false, true] {
+                func on(_ ink: Color) -> Double {
+                    ratio(resolve(ink, dark: dark), resolve(p.opaqueBackground, dark: dark))
+                }
+                #expect(on(p.primaryText) > on(p.secondaryText), "\(theme) dark=\(dark)")
+                #expect(on(p.secondaryText) >= on(p.metadataText), "\(theme) dark=\(dark)")
+                if theme == .glass || theme == .island {
+                    #expect(on(p.primaryText) / on(p.secondaryText) >= 1.6, "\(theme) dark=\(dark)")
+                }
+            }
+        }
+    }
+
+    @Test func highContrastKeepsItsSupportingInk() {
+        let p = DockThemePalette(theme: .highContrast)
+        #expect(ratio(resolve(p.metadataText, dark: true), resolve(p.background, dark: true)) >= 10)
+    }
+
+    @Test func inkAtItsReadingFloorIsLeftAlone() {
+        #expect(DockThemePalette.receded("#777777", toward: "#FFFFFF", over: [("#FFFFFF", 4.6)]) == "#777777")
+    }
+
     @Test func urgentCountContrastsWithWarningFill() {
         let accent = DockAccentColor.orange
         #expect(ratio(resolve(accent.onFill, dark: false), resolve(accent.fill, dark: false)) >= 4.5)

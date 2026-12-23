@@ -44,9 +44,8 @@ extension Color {
     /// Highlighter yellow for Notebook's selection swipe and tape; unlike `dockWarning` it never carries text.
     static let dockMarker = Color(red: 1, green: 0.85, blue: 0.2)
     static var dockPrimaryText: Color { DockThemePalette(theme: DockThemeRuntime.current).primaryText }
-    // Markdown bodies are long-form reading surfaces; keep them a little softer
-    // than primary chrome while preserving each theme's contrast and hue.
-    static var dockMarkdownText: Color { dockPrimaryText.opacity(0.86) }
+    // Messages are what people came to read, so their text is never softer than the chrome around it.
+    static var dockMarkdownText: Color { dockPrimaryText }
     static var dockSecondaryText: Color { DockThemePalette(theme: DockThemeRuntime.current).secondaryText }
     static var dockMetadataText: Color { DockThemePalette(theme: DockThemeRuntime.current).metadataText }
     static var dockSectionText: Color { dockSecondaryText }
