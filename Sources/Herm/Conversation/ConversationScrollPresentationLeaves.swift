@@ -28,8 +28,16 @@ struct ConversationLatestMessageControl: View {
                 let unread = presentation.unseenMessageCount
                 Button(action: onSelect) {
                     HStack(spacing: 7) {
-                        DockIcon(.arrowDown, size: 11, color: Color.dockPrimaryText)
-                            .frame(width: 22, height: 22)
+                        Group {
+                            if isWorking {
+                                DockLayerMotion(kind: .fallingArrow(period: 1.8), color: .dockAccent)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            } else {
+                                DockIcon(.arrowDown, size: 11, color: Color.dockPrimaryText)
+                            }
+                        }
+                        .frame(width: 22, height: 22)
                         if unread > 0 {
                             Text("\(unread) new \(unread == 1 ? "message" : "messages")")
                                 .dockFont(.body, weight: .semibold)
@@ -47,16 +55,6 @@ struct ConversationLatestMessageControl: View {
                             .overlay(Capsule().fill(Color.dockControlSurface))
                             .overlay(Capsule().stroke(Color.dockBorder, lineWidth: DockLayout.outline))
                     )
-                    .overlay {
-                        if isWorking {
-                            DockLayerMotion(
-                                kind: .capsuleRim(period: 2.4, lineWidth: 1),
-                                color: .dockAccent, glow: Color.dockAccent.opacity(0.45)
-                            )
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                        }
-                    }
                     .animation(DockMotion.animation(reduceMotion: reduceMotion), value: unread)
                 }
                 .buttonStyle(.dockHover)

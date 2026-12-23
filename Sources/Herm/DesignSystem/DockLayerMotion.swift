@@ -16,8 +16,8 @@ struct DockLayerMotion: NSViewRepresentable {
         /// Four mosaic tiles lift and brighten in clockwise order while work is pending.
         case loading
         case startupLogo
-        /// A highlight travelling around a capsule without rotating its contents.
-        case capsuleRim(period: Double, lineWidth: CGFloat)
+        /// A down arrow that rests, drops away and returns from above: more is arriving below.
+        case fallingArrow(period: Double)
         /// A filled dot dimming to 30% and back once per `period`.
         case breathe(period: Double)
         /// A band crossing left to right, `fraction` of the width within `clamp`.
@@ -272,24 +272,31 @@ final class DockLayerMotionView: NSView {
                 }
             }
 
-        case .capsuleRim(let period, let lineWidth):
-            let rect = bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
-            let radius = min(rect.width, rect.height) / 2
-            let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            let perimeter = 2 * (rect.width + rect.height - 4 * radius) + 2 * .pi * radius
-            let track = ring(path, lineWidth: lineWidth, color: color.copy(alpha: color.alpha * 0.2) ?? color)
-            let highlight = ring(path, lineWidth: lineWidth, color: color)
-            if let glow = spec.glow {
-                highlight.shadowColor = glow
-                highlight.shadowOpacity = 0.6
-                highlight.shadowRadius = 2
-                highlight.shadowOffset = .zero
-            }
-            highlight.lineDashPattern = [NSNumber(value: perimeter * 0.22), NSNumber(value: perimeter * 0.78)]
-            host.addSublayer(track)
-            host.addSublayer(highlight)
-            if !spec.paused {
-                loop(highlight, "lineDashPhase", from: 0, to: -perimeter, duration: period)
+        case .fallingArrow(let period):
+            // Drawn at the size of the 11pt arrow icon it stands in for.
+            let down: CGFloat = isFlipped ? 1 : -1
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: bounds.midX, y: bounds.midY - 4.2 * down))
+            path.addLine(to: CGPoint(x: bounds.midX, y: bounds.midY + 4.2 * down))
+            path.move(to: CGPoint(x: bounds.midX - 3.3, y: bounds.midY + 0.9 * down))
+            path.addLine(to: CGPoint(x: bounds.midX, y: bounds.midY + 4.2 * down))
+            path.addLine(to: CGPoint(x: bounds.midX + 3.3, y: bounds.midY + 0.9 * down))
+            let arrow = ring(path, lineWidth: 1.2, color: color)
+            arrow.lineJoin = .round
+            host.addSublayer(arrow)
+            guard !spec.paused else { return }
+            // Rests, drops out while fading, then returns from above.
+            let travel = max(0, bounds.height / 2 - 5) * down
+            for (key, values) in [
+                ("transform.translation.y", [0, 0, travel, -travel, 0]), ("opacity", [1, 1, 0, 0, 1]),
+            ] {
+                let motion = CAKeyframeAnimation(keyPath: key)
+                motion.values = values
+                motion.keyTimes = [0, 0.4, 0.66, 0.67, 1]
+                motion.timingFunctions = [.linear, .easeIn, .linear, .easeOut].map { CAMediaTimingFunction(name: $0) }
+                motion.duration = period
+                motion.repeatCount = .infinity
+                arrow.add(motion, forKey: key)
             }
 
         case .breathe(let period):

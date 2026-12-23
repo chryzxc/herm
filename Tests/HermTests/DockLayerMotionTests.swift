@@ -46,23 +46,22 @@ struct DockLayerMotionTests {
         #expect(DockLayerMotion.proposedSize(.init(width: .infinity, height: 1)) == nil)
     }
 
-    @Test func capsuleHighlightFollowsThePerimeterAndResizesWithoutDuplicatingLayers() throws {
-        let view = DockLayerMotionView(frame: NSRect(x: 0, y: 0, width: 150, height: 34))
-        view.spec = .init(
-            kind: .capsuleRim(period: 2.4, lineWidth: 1), color: NSColor.white.cgColor, paused: false)
-        let highlight = try #require(view.layer?.sublayers?.last as? CAShapeLayer)
-        let animation = try #require(highlight.animation(forKey: "lineDashPhase") as? CABasicAnimation)
-        let perimeter = 2 * (149.0 - 33.0) + Double.pi * 33
-        #expect(abs((animation.toValue as? Double ?? 0) + perimeter) < 0.001)
-        #expect(animation.duration == 2.4)
-        #expect(highlight.path?.boundingBoxOfPath == view.bounds.insetBy(dx: 0.5, dy: 0.5))
+    @Test func fallingArrowStaysInsideItsSlotAndResizesWithoutDuplicatingLayers() throws {
+        let view = DockLayerMotionView(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+        view.spec = .init(kind: .fallingArrow(period: 1.8), color: NSColor.white.cgColor, paused: false)
+        let arrow = try #require(view.layer?.sublayers?.last as? CAShapeLayer)
+        let fall = try #require(arrow.animation(forKey: "transform.translation.y") as? CAKeyframeAnimation)
+        let offsets = try #require(fall.values as? [CGFloat])
+        let drawn = try #require(arrow.path).boundingBoxOfPath.insetBy(dx: -0.6, dy: -0.6)
+        #expect(offsets.allSatisfy { view.bounds.contains(drawn.offsetBy(dx: 0, dy: $0)) })
+        // It leaves the way it points.
+        #expect(offsets[2] * (view.isFlipped ? 1 : -1) > 0)
+        #expect(fall.duration == 1.8)
         #expect(view.hitTest(.zero) == nil)
 
-        view.setFrameSize(NSSize(width: 34, height: 34))
+        view.setFrameSize(NSSize(width: 30, height: 30))
         view.layout()
-        #expect(view.layer?.sublayers?.count == 2)
-        let resized = try #require(view.layer?.sublayers?.last as? CAShapeLayer)
-        #expect(resized.path?.boundingBoxOfPath == view.bounds.insetBy(dx: 0.5, dy: 0.5))
+        #expect(view.layer?.sublayers?.count == 1)
     }
 
     @Test func thinkingRelayStaysInsideItsOriginalFootprint() throws {
@@ -80,7 +79,7 @@ struct DockLayerMotionTests {
     @Test func pausingEveryLoopKeepsItsArtworkAndRemovesAnimations() throws {
         let kinds: [DockLayerMotion.Kind] = [
             .thinkingRelay, .compactLines, .loading, .startupLogo, .botToolRing(avatarSize: 28),
-            .capsuleRim(period: 2.4, lineWidth: 1),
+            .fallingArrow(period: 1.8),
             .breathe(period: 2), .sweep(period: 1.6, fraction: 0.4, clamp: 0...80),
             .tide(period: 2, depth: 4),
         ]

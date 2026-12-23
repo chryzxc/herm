@@ -5252,15 +5252,15 @@ prompts, and same-session transcript refreshes preserve the reader's position
 above the bottom. While following, content-height changes target the measured
 footer after layout without a second streaming timer. Jump to latest animates
 only when Reduce Motion is off. The floating latest-message control has an opaque
-themed background so transcript text cannot show through it. An unread count adds a
-thin theme-ink highlight travelling around the capsule (2.4s). The same outer rim
-also indicates the current session's working state when there are no unread
-messages. The down arrow stays still, with no inner loading mark. A native layer
+themed background so transcript text cannot show through it. While a
+response is in progress its down arrow turns accent, rests, drops out of its 22pt slot
+and returns from above (1.8s): more is arriving below. The capsule itself never moves
+or lights up, and an unread count alone leaves the arrow still. A native layer
 drives the single loop without per-frame SwiftUI invalidation. A short fade/rise and 0.94-to-1 scale introduce the control;
 count changes use a numeric transition. These effects belong to the floating
 control only, never the transcript layout or paging transaction. Under Reduce
-Motion or motion-free skins the control appears immediately and the rim
-holds still. The accessible value reports response progress independently of motion.
+Motion or motion-free skins the control appears immediately and the
+accent arrow holds still. The accessible value reports response progress independently of motion.
 
 Transcript snapshots include live activity only while its streaming row is mounted,
 and bot-step inputs are scoped to the selected conversation’s dispatches and mentions.
