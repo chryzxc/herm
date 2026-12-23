@@ -394,9 +394,13 @@ extension DockModel {
                 (session.id == sessionID || session.id == sessionStorageID)
                 && profile == Self.normalizedProfileID(sessionProfileID)
             if !matches || !sessionActionsReady {
-                guard await resumeSession(session, reportFailure: true, profileID: botProfileID) else { return false }
+                // A Bot open may create its chat or resolve the title placeholder to a stored ID,
+                // so the resume's own ownership check decides, not the requested ID.
+                let resume = startSessionResume(
+                    session, reportFailure: true, profileID: botProfileID, isBotChatOpen: botProfileID != nil)
+                let generation = sessionResumeGeneration
+                guard await resume.value, generation == sessionResumeGeneration else { return false }
             }
-            guard session.id == sessionID || session.id == sessionStorageID else { return false }
         } else if let path = context.projectPath {
             await startNewChat(in: path)
         } else {

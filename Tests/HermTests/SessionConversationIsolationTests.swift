@@ -1340,6 +1340,38 @@ struct SessionConversationIsolationTests {
         #expect(!rpc.requests.contains { $0.method == "session.create" })
     }
 
+    @Test(arguments: [false, true])
+    func contextAttachesToABotChatKnownOnlyByTitle(chatExists: Bool) async throws {
+        let rpc = SessionIsolationRPCClient()
+        let resumed: [String: Any] = [
+            "session_id": "bot-runtime", "session_key": "bot-chat", "profile": "kite", "messages": [],
+        ]
+        if chatExists {
+            rpc.canonicalRegistryRows = [["title": "Bot Chat", "id": "bot-chat"]]
+            rpc.resumeResponses = [resumed]
+        } else {
+            rpc.missingResumeIDs = [BotService.canonicalBotChatTitle]
+            rpc.canonicalCreationResponse = [
+                "session_id": "bot-runtime", "stored_session_id": "bot-chat", "info": ["profile_name": "kite"],
+            ]
+            rpc.resumeResponses = [[:], resumed]
+        }
+        let model = DockModel(loadArchives: false, rpcClient: rpc)
+        defer { model.shutdown() }
+        let kite = BotSummary(
+            id: "kite", name: "Kite", title: nil, description: nil, model: nil, isActive: false, chat: nil,
+            avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
+        let chat = model.botChatSession(kite)
+
+        #expect(
+            await model.attachContext(
+                ChatContext(id: "task", title: "A task", body: "Context"), to: chat.session,
+                botProfileID: chat.profileID))
+        #expect(model.sessionStorageID == "bot-chat")
+        #expect(model.attachedContexts.map(\.id) == ["task"])
+        #expect(!rpc.requests.contains { $0.method == "prompt.submit" })
+    }
+
     @Test func canonicalBotChatDoesNotAdoptAnUnrelatedResumeResponse() async throws {
         let rpc = SessionIsolationRPCClient()
         rpc.resumeResponses = [
