@@ -159,6 +159,7 @@ final class ConversationWindowController: NSObject, NSWindowDelegate, Conversati
         window.collectionBehavior = [.fullScreenAuxiliary]
         window.isReleasedWhenClosed = false
         window.isOpaque = false
+        TitlebarDoubleClickArea.disableImplicitWindowDrag(window)
         window.backgroundColor = .clear
         window.delegate = self
         let host = DockWindowHostingView(

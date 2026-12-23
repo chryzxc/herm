@@ -109,6 +109,7 @@ final class DockWindowController: NSObject, NSWindowDelegate {
         window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
         window.isOpaque = false
+        TitlebarDoubleClickArea.disableImplicitWindowDrag(window)
         window.backgroundColor = .clear
         window.minSize = NSSize(
             width: 900 * DockWorkspaceScale.window,
