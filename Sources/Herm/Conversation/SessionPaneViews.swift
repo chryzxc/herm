@@ -806,6 +806,8 @@ struct SessionPaneChatAccessories {
     var pinnedJump: Binding<UUID?>?
     var latestJumpRequest = 0
     var handlesLatestJumpRequest = true
+    /// Set for a chat hosted as a tab: its files and previews open beside the host chat.
+    var previewWorkspace: String?
 }
 
 /// Transcript and composer for an inactive column, mirroring the PR floating chat.
@@ -861,8 +863,9 @@ struct SessionPaneChat: View {
             .equatable()
             .environment(
                 \.sessionPreviewWorkspace,
-                accessories.isStandalone || model.secondaryGatewaySettings != nil
-                    ? WorkspaceIdentity.session(model) : previewWorkspace
+                accessories.previewWorkspace
+                    ?? (accessories.isStandalone || model.secondaryGatewaySettings != nil
+                        ? WorkspaceIdentity.session(model) : previewWorkspace)
             )
             .environment(
                 \.markdownOpenURL,
@@ -870,7 +873,8 @@ struct SessionPaneChat: View {
                     ? markdownOpenURL
                     : OpenURLAction { url in
                         if url.isFileURL {
-                            SessionMessageTabs.shared.open(.file(url), in: WorkspaceIdentity.session(model))
+                            SessionMessageTabs.shared.open(
+                                .file(url), in: accessories.previewWorkspace ?? WorkspaceIdentity.session(model))
                             return .handled
                         }
                         return ["https", "http"].contains(url.scheme?.lowercased()) ? .systemAction : .discarded

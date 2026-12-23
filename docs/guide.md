@@ -1451,7 +1451,7 @@ If you send a plain message while a mentioned bot is still working, the chat sho
 
 Solo working avatars animate on native layers in Chats and pop-out conversations. The huddle clock pauses until a partner joins.
 
-The forward-message composer keeps the insertion point with newly typed text when a delayed completion update arrives.
+The message composer keeps the insertion point with newly typed text when a delayed completion update arrives.
 
 When multiple gateways are registered, bot rail hover cards identify the owning gateway. In All gateways, avatars also show a desktop or globe badge. Selecting a bot filters conversations while keeping the rail on All gateways. Choose All gateways again to clear the bot filter.
 
@@ -2154,8 +2154,7 @@ Project management and bot **@mention autocomplete** are already implemented; ru
 
 Window toolbar icons remain clickable without dragging the window; drag the blank title row to move it.
 
-Forward to Bot restores your unsent note when you reopen it for the same message and bot.
-A successful send clears the submitted note and closes the popover. Failures keep the note and show an error for retry.
+**Forward to bot** in a message's More menu lists your bots. Pick one, then its main chat, a new session, or an existing one. That chat opens as a tab beside the current conversation with the message attached, so you can add a note, send it, and read the reply without leaving your place. Forward more messages to the same chat to send them together. If the chat is already open elsewhere in Herm, the message is attached there.
 
 ```sh
 make build    # build

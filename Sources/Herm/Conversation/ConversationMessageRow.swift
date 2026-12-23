@@ -84,9 +84,8 @@ struct ConversationMessageRow: View, Equatable {
     let onOpenInTab: (() -> Void)?
     let showsOpenInTabAction: Bool
     let onPin: () -> Void
-    let forwardContent: ((BotSummary, @escaping () -> Void) -> AnyView)?
+    let forwardMenu: (() -> AnyView)?
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
-    @State private var sendTarget: BotSummary?
     @State private var confirmsQueuedDeletion = false
     @State private var confirmsResend = false
     /// Flips once, when the in-flight reply gets its first visible text. Until
@@ -135,7 +134,7 @@ struct ConversationMessageRow: View, Equatable {
         isSpotlit: Bool = false,
         onPin: @escaping () -> Void = {},
         onOpenInTab: (() -> Void)? = nil,
-        forwardContent: ((BotSummary, @escaping () -> Void) -> AnyView)? = nil,
+        forwardMenu: (() -> AnyView)? = nil,
         loadKanbanDetail: ((KanbanNotice) async -> KanbanTaskDetail?)? = nil,
         hoverPresentation: ConversationRowHoverPresentation = ConversationRowHoverPresentation()
     ) {
@@ -176,7 +175,7 @@ struct ConversationMessageRow: View, Equatable {
         self.onOpenInTab = onOpenInTab
         self.showsOpenInTabAction = onOpenInTab != nil
         self.onPin = onPin
-        self.forwardContent = forwardContent
+        self.forwardMenu = forwardMenu
         self.loadKanbanDetail = loadKanbanDetail
         self._hoverPresentation = State(initialValue: hoverPresentation)
     }
@@ -555,9 +554,6 @@ struct ConversationMessageRow: View, Equatable {
             }
         }
         .dockButtonSize(.compact)
-        .dockPopover(item: $sendTarget, arrowEdge: .bottom) { bot in
-            if let forwardContent { forwardContent(bot) { sendTarget = nil } }
-        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Message actions")
     }
@@ -591,25 +587,9 @@ struct ConversationMessageRow: View, Equatable {
 
     @ViewBuilder
     private var sendToBotMenu: some View {
-        let targets = botsByID.values
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        if forwardContent != nil, message.hasBodyText, message.systemEvent == nil, !message.isError {
-            DockMenu {
-                ForEach(targets) { bot in
-                    Button {
-                        sendTarget = bot
-                    } label: {
-                        HStack(spacing: 8) {
-                            BotAvatarView(bot: bot, imageData: avatarImages[bot.id], size: 18, animated: false)
-                            Text(bot.name)
-                        }
-                    }
-                }
-            } label: {
-                Label("Forward to bot", icon: .paperPlaneTilt)
-            }
-            .help(targets.isEmpty ? "No bots available" : "Forward to bot")
-            .disabled(!areSessionActionsAvailable || targets.isEmpty)
+        if let forwardMenu, message.hasBodyText, message.systemEvent == nil, !message.isError {
+            DockMenu("Forward to bot", icon: .paperPlaneTilt) { forwardMenu() }
+                .disabled(!areSessionActionsAvailable)
         }
     }
 

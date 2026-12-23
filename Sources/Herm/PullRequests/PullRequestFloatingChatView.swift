@@ -68,6 +68,7 @@ private struct PullRequestSessionChatView: View {
                     isShowingMessageSearch: $searching, pinnedMessageJumpID: $jumpID, selectedChatImage: $image
                 )
                 .equatable()
+                .environment(\.chatTabHost, .none)
                 .frame(height: 320)
                 ChatComposerView(
                     model: model, composer: model.composer, speechInput: speech, botMode: chatBots,

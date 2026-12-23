@@ -22,6 +22,7 @@ struct OfficeBotChatPanel: View {
                 accessories: SessionPaneChatAccessories(isStandalone: true)
             )
             .environment(\.composerReservesFolderBar, false)
+            .environment(\.chatTabHost, .none)
         }
         .onAppear { runtime.resumeBotChat(bot) }
     }

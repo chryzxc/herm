@@ -900,6 +900,127 @@ struct GatewayWorkspaceTests {
             view, width: 380, file: "context-destinations", directory: directory, settleFor: .milliseconds(600))
     }
 
+    @Test func forwardOpensTheChosenChatInATabBesideTheCurrentOne() async throws {
+        let fixture = try await makePeerBotFixture()
+        defer { fixture.close() }
+        let router = ChatContextRouter(gateways: fixture.workspaces)
+        router.workspaceModel = fixture.main
+        router.model = fixture.main
+        router.bots = fixture.main.botMode
+        var navigated = false
+        router.onGatewayOpened = { _, _ in navigated = true }
+        let remote = try #require(router.botChoices.first { $0.gatewayID == fixture.ssh.id })
+        let tabs = SessionMessageTabs.shared
+        let workspace = "forward-" + UUID().uuidString
+        defer { tabs.forget(workspace) }
+        let first = ChatContext(forwarding: ChatMessage(role: .hermes, text: "First reply"))
+        let second = ChatContext(forwarding: ChatMessage(role: .hermes, text: "Second reply"))
+        func chats() -> [InspectorChat] {
+            tabs.workspace(workspace).tabs.compactMap { if case .chat(let chat) = $0.content { chat } else { nil } }
+        }
+
+        router.openBeside(first, destination: .init(bot: remote, chat: .main), in: workspace)
+        let main = try #require(chats().first)
+        let mainModel = try #require(main.chat.conversation)
+        try await waitUntil {
+            mainModel.sessionStorageID == BotService.canonicalBotChatTitle && !mainModel.isRestoringSession
+        }
+        #expect(mainModel.attachedContexts.map(\.id) == [first.id])
+        #expect(!navigated)
+        #expect(fixture.main.attachedContexts.isEmpty && fixture.ssh.model.attachedContexts.isEmpty)
+
+        // A second message for the same chat joins it, and keeps the note already typed.
+        mainModel.draft = "Compare these"
+        router.openBeside(second, destination: .init(bot: remote, chat: .main), in: workspace)
+        #expect(chats().count == 1)
+        #expect(mainModel.attachedContexts.map(\.id) == [first.id, second.id])
+        #expect(mainModel.draft == "Compare these")
+
+        router.openBeside(first, destination: .init(bot: remote, chat: .newSession), in: workspace)
+        #expect(chats().count == 2)
+        let fresh = try #require(chats().last?.chat.conversation)
+        #expect(fresh !== mainModel)
+        #expect(fresh.sessionStorageID == nil)
+        #expect(!fixture.sshRPC.requests.contains { $0.method == "session.create" || $0.method == "prompt.submit" })
+
+        fresh.draft = "Review this"
+        fresh.send()
+        try await waitUntil { fixture.sshRPC.requests.contains { $0.method == "prompt.submit" } }
+        let submission = try #require(fixture.sshRPC.requests.last { $0.method == "prompt.submit" })
+        #expect(submission.params["text"] as? String == "Review this\n\nForwarded message:\nFirst reply")
+        #expect(!fixture.mainRPC.requests.contains { $0.method == "prompt.submit" })
+
+        let tab = try #require(tabs.workspace(workspace).tabs.first)
+        tabs.close(tab.id, in: workspace)
+        #expect(main.chat.conversation == nil)
+        #expect(chats().count == 1)
+    }
+
+    @Test func forwardUsesAChatAlreadyOnScreenInsteadOfOpeningItTwice() async throws {
+        let fixture = try await makePeerBotFixture()
+        defer { fixture.close() }
+        let router = ChatContextRouter(gateways: fixture.workspaces)
+        router.workspaceModel = fixture.main
+        router.model = fixture.main
+        router.bots = fixture.main.botMode
+        let remote = try #require(router.botChoices.first { $0.gatewayID == fixture.ssh.id })
+        let context = ChatContext(forwarding: ChatMessage(role: .hermes, text: "Reply"))
+        await router.attach(ChatContext(id: "card", title: "Card", body: "Body"), toBot: remote)?.value
+        let workspace = "forward-" + UUID().uuidString
+        defer { SessionMessageTabs.shared.forget(workspace) }
+
+        router.openBeside(context, destination: .init(bot: remote, chat: .main), in: workspace)
+        try await waitUntil { fixture.ssh.model.attachedContexts.contains { $0.id == context.id } }
+        #expect(SessionMessageTabs.shared.workspace(workspace).tabs.isEmpty)
+
+        // Bots without a main chat share a placeholder ID; another bot's chat is not this one.
+        fixture.ssh.model.sessionProfileID = "another-bot"
+        router.openBeside(context, destination: .init(bot: remote, chat: .main), in: workspace)
+        #expect(SessionMessageTabs.shared.workspace(workspace).tabs.count == 1)
+    }
+
+    @Test func aSlashCommandTakesTheForwardedMessageAsItsArgument() async throws {
+        let client = GatewayWorkspaceClient(label: "Fixture")
+        let model = DockModel(
+            defaults: UserDefaults(suiteName: UUID().uuidString)!, loadArchives: false, rpcClient: client)
+        defer { model.shutdown() }
+        model.newChat(profileID: "research")
+        model.attachedContexts = [ChatContext(forwarding: ChatMessage(role: .hermes, text: "Reply body"))]
+        model.draft = "/fixture:run Check"
+        model.send()
+        try await waitUntil { client.requests.contains { $0.method == "slash.exec" } }
+        #expect(
+            client.requests.first { $0.method == "slash.exec" }?.params["command"] as? String
+                == "fixture:run Check\n\nForwarded message:\nReply body")
+        #expect(model.attachedContexts.isEmpty && model.draft.isEmpty)
+    }
+
+    @Test func renderTheForwardedChatTab() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let fixture = try await makePeerBotFixture()
+        defer { fixture.close() }
+        let router = ChatContextRouter(gateways: fixture.workspaces)
+        router.workspaceModel = fixture.main
+        router.model = fixture.main
+        router.bots = fixture.main.botMode
+        let remote = try #require(router.botChoices.first { $0.gatewayID == fixture.ssh.id })
+        let workspace = "forward-" + UUID().uuidString
+        defer { SessionMessageTabs.shared.forget(workspace) }
+        router.openBeside(
+            ChatContext(forwarding: ChatMessage(role: .hermes, text: "The export menu now keeps its selection.")),
+            destination: .init(bot: remote, chat: .main), in: workspace)
+        let tab = try #require(SessionMessageTabs.shared.workspace(workspace).tabs.first)
+        guard case .chat(let chat) = tab.content else { return }
+        let conversation = try #require(chat.chat.conversation)
+        try await waitUntil { !conversation.isRestoringSession }
+        conversation.draft = "Can you check this against the release notes?"
+        try await GatewayPageLayoutTests.capture(
+            SessionDataPreviewView(
+                content: tab.content, model: fixture.main, botMode: fixture.main.botMode,
+                control: fixture.ssh.control, workspace: workspace, onOpenPullRequestChat: { _ in }),
+            width: 420, file: "forwarded-chat-tab", directory: directory, settleFor: .milliseconds(600))
+    }
+
     @Test func contextPickerRejectsMismatchedOrDeactivatedTargetsWithoutFallingBack() async throws {
         let fixture = try await makePeerBotFixture()
         defer { fixture.close() }
@@ -1120,24 +1241,6 @@ struct GatewayWorkspaceTests {
         model.send()
         try await waitUntil { model.messages.last?.isError == true }
         #expect(model.messages.last?.text.contains("Slash worker timed out") == true)
-        #expect(!client.requests.contains { $0.method == "command.dispatch" || $0.method == "prompt.submit" })
-    }
-
-    @Test func forwardedSlashWorkerFailureDoesNotDispatchTheCommandAgain() async throws {
-        let client = GatewayWorkspaceClient(label: "Fixture")
-        client.slashExecError = NSError(
-            domain: "Hermes", code: 1,
-            userInfo: [NSLocalizedDescriptionKey: "Slash worker timed out", "HermesRPCCode": 5030])
-        let model = DockModel(
-            defaults: UserDefaults(suiteName: UUID().uuidString)!, loadArchives: false, rpcClient: client)
-        defer { model.shutdown() }
-        let error = await withCheckedContinuation { continuation in
-            model.forwardMessage("/fixture:run Check the layout", toProfile: "research") { error, _ in
-                continuation.resume(returning: error)
-            }
-        }
-        #expect(error?.contains("Slash worker timed out") == true)
-        #expect(client.requests.contains { $0.method == "slash.exec" && $0.params["profile"] as? String == "research" })
         #expect(!client.requests.contains { $0.method == "command.dispatch" || $0.method == "prompt.submit" })
     }
 

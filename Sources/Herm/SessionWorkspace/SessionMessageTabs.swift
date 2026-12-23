@@ -48,6 +48,17 @@ final class SessionMessageTabs {
         state.openRequests.send()
     }
 
+    /// Adds `context` to an open chat tab for the same conversation; false when there is none.
+    func stage(_ context: ChatContext, for destination: QuickDestination, in workspace: String) -> Bool {
+        for tab in self.workspace(workspace).tabs {
+            guard case .chat(let chat) = tab.content, chat.shows(destination) else { continue }
+            chat.stage(context)
+            open(tab.content, in: workspace)
+            return true
+        }
+        return false
+    }
+
     func select(_ id: UUID?, in workspace: String) {
         let state = self.workspace(workspace)
         guard state.selection != id else { return }
@@ -59,13 +70,15 @@ final class SessionMessageTabs {
             let index = state.tabs.firstIndex(where: { $0.id == id })
         else { return }
         var snapshot = state.snapshot
-        snapshot.tabs.remove(at: index)
+        snapshot.tabs.remove(at: index).content.shutdown()
         if snapshot.selection == id { snapshot.selection = snapshot.tabs.last?.id }
         state.snapshot = snapshot
     }
 
     func forget(_ key: String) {
-        workspaces.removeValue(forKey: key)?.snapshot = Snapshot()
+        guard let state = workspaces.removeValue(forKey: key) else { return }
+        for tab in state.tabs { tab.content.shutdown() }
+        state.snapshot = Snapshot()
     }
 }
 
@@ -91,6 +104,13 @@ enum SessionPreviewContent {
     case file(URL)
     case pullRequest(GitHubItemReference)
     case subagents(SessionSubagentJournalRequest)
+    /// A live chat beside this one, opened by forwarding a message to it.
+    case chat(InspectorChat)
+
+    @MainActor
+    func shutdown() {
+        if case .chat(let chat) = self { chat.shutdown() }
+    }
 
     static func message(_ message: ChatMessage) -> Self { .message(SessionMessagePreview(message)) }
 
@@ -110,6 +130,7 @@ enum SessionPreviewContent {
         case .file(let url): "file:" + (url.isFileURL ? url.path : url.absoluteString)
         case .pullRequest(let reference): "pullRequest:" + reference.id
         case .subagents: "subagents"
+        case .chat(let chat): "chat:" + chat.id.uuidString
         }
     }
 
@@ -125,6 +146,7 @@ enum SessionPreviewContent {
         case .file(let url): url.scheme == "data" ? "Image" : url.lastPathComponent
         case .pullRequest(let reference): reference.title
         case .subagents: "Subagents"
+        case .chat(let chat): chat.destination.title
         }
     }
 
@@ -140,6 +162,7 @@ enum SessionPreviewContent {
         case .file: .file
         case .pullRequest: .gitPullRequest
         case .subagents: .usersThree
+        case .chat: .chatCircle
         }
     }
 

@@ -9,11 +9,11 @@ enum ForwardCaretResume: CaseIterable, Sendable {
 }
 
 @MainActor
-struct ForwardComposerCaretTests {
+struct ComposerCompletionCaretTests {
     @Test(arguments: ForwardCaretResume.allCases)
-    func realForwardPopoverKeepsCaretThroughCompletionAndTyping(resume: ForwardCaretResume) async throws {
+    func composerKeepsCaretThroughCompletionAndTyping(resume: ForwardCaretResume) async throws {
         _ = NSApplication.shared
-        let suite = "ForwardComposerCaretTests-" + UUID().uuidString
+        let suite = "ComposerCompletionCaretTests-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
@@ -22,15 +22,12 @@ struct ForwardComposerCaretTests {
             sessionAgentStateFileURL: directory.appendingPathComponent("agents.json"), defaults: defaults,
             botActivityFileURL: directory.appendingPathComponent("bots.json"), rpcClient: rpc)
         defer { model.shutdown() }
-        let botMode = BotModeModel()
-        let bot = BotSummary(
-            id: "caret-fixture", name: "Caret Fixture", title: nil, description: nil, model: nil, isActive: true,
-            chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false,
-            isDefault: false)
+        model.isHermesConnected = true
+        model.newChat(profileID: "caret-fixture")
         let host = NSHostingView(
-            rootView: ForwardToBotPopover(
-                model: model, botMode: botMode, bot: bot, messageText: "Forwarded fixture message",
-                draft: ForwardToBotDraft(), dismiss: {}))
+            rootView: ChatComposerView(
+                model: model, composer: model.composer, speechInput: SpeechInput(), botMode: BotModeModel(),
+                onStop: {}))
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 340, height: 300),
             styleMask: [.borderless], backing: .buffered, defer: false)
@@ -59,7 +56,7 @@ struct ForwardComposerCaretTests {
         host.layoutSubtreeIfNeeded()
         try #require(text.string == "/cp")
         try #require(rpc.completionRequests > 0)
-        try #require(rpc.profiles.allSatisfy { $0 == bot.id })
+        try #require(rpc.profiles.allSatisfy { $0 == "caret-fixture" })
         let tab = try #require(
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,

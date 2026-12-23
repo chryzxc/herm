@@ -3,7 +3,7 @@ import SwiftUI
 /// A block of context (a Kanban card, a pull request, an issue) attached to
 /// the composer. It renders as a chip and is prepended to the next prompt.
 struct ChatContext: Identifiable, Equatable, Codable, Sendable {
-    enum Kind: String, Codable, Sendable { case general, terminal, diff, conversation, file, capture }
+    enum Kind: String, Codable, Sendable { case general, terminal, diff, conversation, file, capture, forwarded }
     var kind = Kind.general
     var inlineToken: String? = nil
     /// Stable source identity, so attaching the same item twice is a no-op.
@@ -28,8 +28,21 @@ struct ChatContext: Identifiable, Equatable, Codable, Sendable {
                 rendered = rendered.replacingOccurrences(of: token, with: context.body)
             }
         }
-        return (contexts.filter { $0.inlineToken == nil }.map(\.body) + [rendered]).filter { !$0.isEmpty }.joined(
-            separator: "\n\n")
+        let blocks = contexts.filter { $0.inlineToken == nil }
+        // A note introduces the message it forwards; other context leads the prompt.
+        return
+            (blocks.filter { $0.kind != .forwarded }.map(\.body) + [rendered]
+            + blocks.filter { $0.kind == .forwarded }.map(\.body))
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    init(forwarding message: ChatMessage) {
+        let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let excerpt = text.split(separator: "\n").first.map { String($0.prefix(80)) } ?? "Message"
+        self.init(
+            id: "forward:" + message.id.uuidString, title: "Forwarded: " + excerpt,
+            body: "Forwarded message:\n" + text)
+        kind = .forwarded
     }
 
     init(id: String, title: String, body: String, projectPath: String? = nil) {
@@ -112,6 +125,7 @@ final class ChatContextRouter {
     weak var model: DockModel?
     weak var workspaceModel: DockModel?
     weak var bots: BotModeModel?
+    weak var control: ControlCenterModel?
     var selectConversation: ((HermesSession?) -> DockModel?)?
     /// Called once the target session is active, so the host can navigate to it.
     var onOpened: (String?) -> Void = { _ in }
@@ -237,6 +251,58 @@ final class ChatContextRouter {
             offset = page.next
         }
         return ([], nil)
+    }
+
+    /// Opens the destination as a tab beside `workspace`'s chat with `context` staged, so the
+    /// reader keeps their place. A chat already on screen elsewhere is used where it is.
+    func openBeside(_ context: ChatContext, destination: ChatDestination, in workspace: String) {
+        let choice = destination.bot
+        guard let (runtime, _, bot) = owner(of: choice) else {
+            reportUnavailable()
+            return
+        }
+        let gateway = choice.gatewayID.flatMap(gateways.workspace)
+        var botChat: HermesSession?
+        var target = QuickDestination(
+            profileID: bot.id, title: bot.name + " · New session", gatewayID: choice.gatewayID)
+        switch destination.chat {
+        case .main:
+            let main = runtime.botChatSession(bot)
+            botChat = main.session
+            target.profileID = main.profileID
+            target.sessionID = main.session.id
+            target.title = bot.name
+        case .newSession: break
+        case .session(let session):
+            target.profileID = session.profileID ?? bot.id
+            target.sessionID = session.id
+            target.title = session.displayTitle
+        }
+        if SessionMessageTabs.shared.stage(context, for: target, in: workspace) { return }
+        if isOpenElsewhere(target, runtime: runtime, gateway: gateway) {
+            attach(context, toBot: choice, chat: destination.chat)
+            return
+        }
+        let chat = InspectorChat(
+            destination: target, botChat: botChat, runtime: runtime, bots: gateway?.bots ?? primaryBots,
+            control: gateway?.control ?? (parent ?? self).control)
+        chat.stage(context)
+        SessionMessageTabs.shared.open(.chat(chat), in: workspace)
+    }
+
+    private func isOpenElsewhere(
+        _ target: QuickDestination, runtime: DockModel, gateway: SecondaryGatewayWorkspace?
+    ) -> Bool {
+        guard let id = target.sessionID else { return false }
+        if ConversationWindowStore.shared.window(for: target) != nil { return true }
+        // Bots without a main chat yet share one placeholder ID, so the profile must match too.
+        func isTarget(_ sessionID: String?, _ profileID: String?) -> Bool {
+            sessionID == id && (profileID ?? "default") == (target.profileID ?? "default")
+        }
+        if isTarget(runtime.navigationSessionID, runtime.sessionProfileID ?? runtime.profileScopeID) { return true }
+        return (gateway?.panes ?? .shared).panels.contains { panel in
+            panel.tabs.contains { $0.gatewayID == target.gatewayID && isTarget($0.sessionID, $0.profileID) }
+        }
     }
 
     @discardableResult

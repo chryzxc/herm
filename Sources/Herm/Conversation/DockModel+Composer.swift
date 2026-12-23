@@ -68,15 +68,19 @@ extension DockModel {
             return
         }
 
-        if retry == nil, attachedImages.isEmpty, attachedPDFs.isEmpty, contexts.isEmpty,
-            let command = ComposerSlashCommand(prompt)
+        // A slash command takes a forwarded message as part of its argument.
+        let commandLine = ChatContext.prompt(prompt, contexts: contexts)
+        if retry == nil, attachedImages.isEmpty, attachedPDFs.isEmpty,
+            contexts.allSatisfy({ $0.kind == .forwarded }), ComposerSlashCommand(prompt) != nil,
+            let command = ComposerSlashCommand(commandLine)
         {
             if queued == nil {
                 draft = ""
+                attachedContexts = []
                 replyQuote = nil
                 clearAttachmentErrors()
             }
-            runSlashCommand(command, echo: prompt)
+            runSlashCommand(command, echo: commandLine)
             return
         }
 

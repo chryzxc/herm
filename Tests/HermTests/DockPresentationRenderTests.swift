@@ -49,7 +49,7 @@ struct DockPresentationRenderTests {
         }
     }
 
-    @Test func renderSurfacesAndNativeForwardPopover() async throws {
+    @Test func renderSurfacesAndNativePopover() async throws {
         guard let path = ProcessInfo.processInfo.environment["HERM_SURFACE_UI_DIR"] else { return }
         let directory = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -60,24 +60,13 @@ struct DockPresentationRenderTests {
             DockThemeRuntime.revision &+= 1
             NSApplication.shared.appearance = savedAppearance
         }
-        let name = "PresentationFixture.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        let model = DockModel(
-            sessionAgentStateFileURL: directory.appendingPathComponent(name), defaults: defaults,
-            initialSessionID: "surface-fixture", rpcClient: PresentationFixtureRPC())
-        defer { model.shutdown() }
-        let botMode = BotModeModel()
-        let bot = BotSummary(
-            id: "default", name: "Pilot", title: nil, description: nil, model: nil, isActive: true, chat: nil,
-            avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: true)
         for (theme, dark) in [(DockThemeID.glass, false), (.glass, true), (.clean, false), (.mono, true)] {
             DockThemeRuntime.current = theme
             DockThemeRuntime.revision &+= 1
             NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let state = PresentationFixtureState()
             let host = NSHostingView(
-                rootView: PresentationFixture(state: state, model: model, botMode: botMode, bot: bot)
+                rootView: PresentationFixture(state: state)
                     .frame(width: 500).padding(24).dockPresentationSurface()
                     .environment(\.colorScheme, dark ? .dark : .light))
             host.frame = CGRect(origin: .zero, size: host.fittingSize)
@@ -91,7 +80,7 @@ struct DockPresentationRenderTests {
             try await Task.sleep(for: .milliseconds(100))
             try capture(host, to: directory.appendingPathComponent("surfaces-\(theme)-\(dark).png"))
             let existing = Set(NSApplication.shared.windows.filter(\.isVisible).map(ObjectIdentifier.init))
-            state.recipient = bot
+            state.showsPopover = true
             var presented: NSWindow?
             for _ in 0..<20 {
                 try await Task.sleep(for: .milliseconds(50))
@@ -100,11 +89,11 @@ struct DockPresentationRenderTests {
                 }
                 if presented != nil { break }
             }
-            let popover = try #require(presented, "Forward popover did not open")
+            let popover = try #require(presented, "Popover did not open")
             let content = try #require(popover.contentView?.superview)
             try await Task.sleep(for: .milliseconds(100))
-            try capture(content, to: directory.appendingPathComponent("forward-\(theme)-\(dark).png"))
-            state.recipient = nil
+            try capture(content, to: directory.appendingPathComponent("popover-\(theme)-\(dark).png"))
+            state.showsPopover = false
             try await Task.sleep(for: .milliseconds(100))
             state.showsSheet = true
             for _ in 0..<20 {
@@ -131,15 +120,12 @@ struct DockPresentationRenderTests {
 
 @MainActor
 private final class PresentationFixtureState: ObservableObject {
-    @Published var recipient: BotSummary?
+    @Published var showsPopover = false
     @Published var showsSheet = false
 }
 
 private struct PresentationFixture: View {
     @ObservedObject var state: PresentationFixtureState
-    let model: DockModel
-    let botMode: BotModeModel
-    let bot: BotSummary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -154,13 +140,11 @@ private struct PresentationFixture: View {
             }
             Text("Floating panel").dockFont(.body).padding(16)
                 .dockFloatingSurface(DockThemeShape(cornerRadius: DockLayout.paneRadius, role: .pane))
-            Button("Forward to Pilot") { state.recipient = bot }
+            Button("Open popover") { state.showsPopover = true }
                 .buttonStyle(.dockPrimary)
-                .dockPopover(item: $state.recipient, arrowEdge: .bottom) { bot in
-                    ForwardToBotPopover(
-                        model: model, botMode: botMode, bot: bot,
-                        messageText: "I fetched and checked origin/CRX-develop.", draft: ForwardToBotDraft(),
-                        dismiss: { state.recipient = nil })
+                .dockPopover(isPresented: $state.showsPopover, arrowEdge: .bottom) {
+                    Text("Popovers share the neutral presentation canvas.")
+                        .dockFont(.body).padding(16).frame(width: 280)
                 }
             Button("Open sheet") { state.showsSheet = true }
                 .buttonStyle(.dockSecondary)
@@ -175,12 +159,4 @@ private struct PresentationFixture: View {
                 }
         }
     }
-}
-
-@MainActor
-private final class PresentationFixtureRPC: HermesRPCClientProtocol {
-    var onEvent: ((String, [String: Any]) -> Void)?
-    func connect() async throws {}
-    func close() {}
-    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] { [:] }
 }

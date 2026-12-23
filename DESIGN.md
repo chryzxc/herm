@@ -4684,12 +4684,16 @@ never enter this caption. Navigation retains that disposable projection and
 completion removes it. Ordinary handoffs keep their existing partner captions.
 
 Native typing supersedes queued completion caret moves in the shared composer,
-including Forward to Bot. Redraws must not restore a selection from before the edit.
+including chats open in an inspector tab. Redraws must not restore a selection from before the edit.
 
-Forward to Bot keeps the unsent note in memory for the source message and recipient bot,
-so dismissing and reopening the popover restores the note. A successful send clears the
-submitted note and closes the popover, including when a command returns output.
-On failure it remains open with the note and an error so the user can retry.
+Forward to bot uses the shared destination menu (`ChatDestinationRows`), then opens the chosen
+chat as an inspector tab beside the current one with the message staged as a removable chip.
+The tab is a full chat: the note is its composer draft, and nothing is sent until the user sends.
+The note leads the prompt and the forwarded message follows; a slash command takes both as its
+argument. Forwarding again to the same chat adds a chip to its open tab and keeps the draft. A chat
+already open in the main view, a column or its own window is used there instead of loading twice.
+Closing the tab drops its unsent draft and never stops or deletes the conversation. Quick chat, the
+Office panel and the pull request chat have no tabs beside them, so there the chat opens in the main view.
 
 **Herm Faces.** The vertical ellipsis beside Bots search opens Generate Herm Faces
 for the gateway shown in the menu. Each PNG uses the bot's own Agent appearance,
@@ -5391,7 +5395,7 @@ the editor, attachments, model, reasoning, and send controls kept together.
 The shared editor stays compact for short drafts, grows for wrapped or explicit
 lines, and shrinks when lines are removed, including after restoring or sending a draft.
 Typing a leading `/` immediately opens the command menu with a loading status until
-Hermes returns the available commands; the forward composer behaves the same way.
+Hermes returns the available commands.
 Local and remote chats use the same slash dispatcher and command menu. The list
 and the submitted command use the selected gateway and profile. Once Hermes opens
 the session, it resolves project skills in that session’s workspace.

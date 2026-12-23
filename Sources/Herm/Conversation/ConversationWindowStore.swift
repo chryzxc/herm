@@ -55,6 +55,8 @@ final class ConversationWindowStore: ObservableObject {
     /// worktree carrying the detached composer's draft.
     var showQuota: () -> Void = {}
     var openMainChat: (_ projectPath: String, _ draft: String) -> Void = { _, _ in }
+    /// The mounted workspace's router, so a detached chat can forward a message too.
+    weak var chatRouter: ChatContextRouter?
 
     init(makeWindow: @escaping (QuickDestination) -> ConversationWindowHandle = ConversationWindowStore.unconfigured) {
         self.makeWindow = makeWindow

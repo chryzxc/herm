@@ -37,8 +37,10 @@ extension DockPopover {
                 configureWorkspaceOnAppear()
                 model.richGenerationContextProvider = richHostRouter.contextProvider()
                 chatContextRouter.model = model
+                ConversationWindowStore.shared.chatRouter = chatContextRouter
                 chatContextRouter.workspaceModel = workspaceModel
                 chatContextRouter.bots = botMode
+                chatContextRouter.control = controlCenter
                 chatContextRouter.onOpened = { sessionID in
                     gatewayPageSelection = nil
                     sessionNavNavigation.openPullRequestChat(sessionID: sessionID)

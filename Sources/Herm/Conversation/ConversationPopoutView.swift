@@ -53,7 +53,7 @@ struct ConversationPopoutView: View {
             if isPreviewPanelVisible, let model = chat.conversation, let workspace {
                 Color.dockBorder.frame(width: DockLayout.paneDivider)
                 ConversationPopoutPreviewPanel(
-                    model: model, bots: bots, workspace: workspace, tabs: previewTabs,
+                    model: model, bots: bots, control: control, workspace: workspace, tabs: previewTabs,
                     selection: previews.workspace(workspace).selection
                 )
                 .frame(width: Self.previewWidth)
@@ -136,6 +136,7 @@ struct ConversationPopoutView: View {
 private struct ConversationPopoutPreviewPanel: View {
     let model: DockModel
     let bots: BotModeModel
+    let control: ControlCenterModel
     let workspace: String
     let tabs: [SessionPreviewTab]
     let selection: UUID?
@@ -147,7 +148,7 @@ private struct ConversationPopoutPreviewPanel: View {
         if let selected {
             // Pull request tabs open only from the main window's rail, which starts their chats.
             SessionDataPreviewView(
-                content: selected.content, model: model, botMode: bots, workspace: workspace,
+                content: selected.content, model: model, botMode: bots, control: control, workspace: workspace,
                 onOpenPullRequestChat: { _ in }
             )
             .id(selected.id)

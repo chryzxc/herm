@@ -22,6 +22,10 @@ struct ConversationTranscriptView: View, Equatable {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
     @Environment(\.dockHostResizing) private var hostResizing
+    @Environment(\.chatContextRouter) private var chatRouter
+    @Environment(\.chatTabHost) private var chatTabHost
+    /// Detached windows have no workspace router of their own.
+    private var forwardRouter: ChatContextRouter? { chatRouter ?? ConversationWindowStore.shared.chatRouter }
     @StateObject var source: ConversationTranscriptSource
     /// Message a jump just landed on; shown with a brief spotlight so it is easy to find.
     @State private var spotlightMessageID: UUID?
@@ -558,22 +562,24 @@ struct ConversationTranscriptView: View, Equatable {
                 onPin: { source.perform(.pin, target: target) },
                 onOpenInTab: {
                     guard model.sessionActionsReady, let current = source.message(for: target) else { return }
-                    SessionMessageTabs.shared.open(current, in: WorkspaceIdentity.session(model))
+                    SessionMessageTabs.shared.open(
+                        current, in: chatTabHost.workspace(for: model) ?? WorkspaceIdentity.session(model))
                 },
-                forwardContent: { bot, dismiss in
-                    guard model.sessionActionsReady, let current = source.message(for: target) else {
-                        return AnyView(EmptyView())
+                forwardMenu: forwardRouter.map { router in
+                    {
+                        AnyView(
+                            ChatDestinationRows(router: router) { destination in
+                                guard model.sessionActionsReady, let current = source.message(for: target) else {
+                                    return
+                                }
+                                let context = ChatContext(forwarding: current)
+                                if let workspace = chatTabHost.workspace(for: model) {
+                                    router.openBeside(context, destination: destination, in: workspace)
+                                } else {
+                                    router.attach(context, toBot: destination.bot, chat: destination.chat)
+                                }
+                            })
                     }
-                    let draft = model.forwardDraft(
-                        for: .init(
-                            sourceSession: WorkspaceIdentity.session(
-                                profileID: model.sessionProfileID, sessionID: model.navigationSessionID),
-                            messageID: current.id, recipientID: bot.id))
-                    return AnyView(
-                        ForwardToBotPopover(
-                            model: model, botMode: botMode, bot: bot, messageText: current.text,
-                            draft: draft, dismiss: dismiss)
-                    )
                 },
                 loadKanbanDetail: { notice in
                     await controlCenter.sessionKanbanTaskDetail(

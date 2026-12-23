@@ -283,7 +283,7 @@ struct SessionInspector: View {
                             }
                         } else {
                             SessionDataPreviewView(
-                                content: selectedPreview.content, model: model, botMode: botMode,
+                                content: selectedPreview.content, model: model, botMode: botMode, control: control,
                                 onOpenPullRequestChat: onOpenPullRequestChat)
                         }
                     }
@@ -1143,6 +1143,8 @@ struct SessionInspector: View {
 
     private func messageTab(_ message: SessionPreviewTab) -> SessionInspectorTabItem {
         let workspace = WorkspaceIdentity.session(model)
+        let destination: QuickDestination? =
+            if case .chat(let chat) = message.content { chat.destination } else { nil }
         return SessionInspectorTabItem(
             id: "preview:" + message.id.uuidString, title: message.content.title, icon: message.content.icon,
             isSelected: messageTabs.workspace(workspace).selection == message.id,
@@ -1151,6 +1153,7 @@ struct SessionInspector: View {
                 messageTabs.select(message.id, in: workspace)
             },
             close: { messageTabs.close(message.id, in: workspace) },
+            profileID: destination?.profileID, gatewayID: destination?.gatewayID,
             fileName: message.content.fileName)
     }
 

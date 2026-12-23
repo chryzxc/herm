@@ -36,7 +36,7 @@ extension SessionPreviewContent {
             fallthrough
         case .bot, .botSettings:
             sources.append(botMode.objectWillChange.eraseToAnyPublisher())
-        case .message, .output, .file, .pullRequest, .subagents:
+        case .message, .output, .file, .pullRequest, .subagents, .chat:
             break
         }
         return Publishers.MergeMany(sources).eraseToAnyPublisher()
@@ -48,6 +48,7 @@ struct SessionDataPreviewView: View {
     let content: SessionPreviewContent
     let model: DockModel
     let botMode: BotModeModel
+    let control: ControlCenterModel
     var workspace: String? = nil
     @State private var activityRevision = 0
     let onOpenPullRequestChat: (PullRequestRecord) -> Void
@@ -59,6 +60,10 @@ struct SessionDataPreviewView: View {
         Group {
             if case .message(let message) = content {
                 SessionMessageTabView(message: message, model: model)
+            } else if case .chat(let chat) = content {
+                InspectorChatView(
+                    chat: chat, control: control, fallbackBots: botMode, workspace: previewWorkspace,
+                    isSameGateway: chat.destination.gatewayID == model.secondaryGatewaySettings?.id)
             } else if case .file(let url) = content {
                 if url.isFileURL && !model.sharesMacWorkspace {
                     GatewayFilePreviewView(
@@ -103,7 +108,7 @@ struct SessionDataPreviewView: View {
 
     @ViewBuilder private var previewContent: some View {
         switch content {
-        case .message, .file, .pullRequest, .botSettings, .subagents: EmptyView()
+        case .message, .file, .pullRequest, .botSettings, .subagents, .chat: EmptyView()
         case .bot(let captured):
             let bot = botMode.botsByID[captured.id] ?? captured
             header(bot.name, subtitle: bot.title ?? "Bot profile", icon: .robot, bot: bot)
