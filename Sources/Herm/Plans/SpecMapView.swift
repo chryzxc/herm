@@ -43,7 +43,7 @@ struct SpecMapOverlay: Equatable {
 struct SpecMapActions {
     var reveal: (SpecMapNode) -> Void = { _ in }
     var comment: (SpecMapNode) -> Void = { _ in }
-    var send: ([SpecMapNode], BotChatChoice?) -> Void = { _, _ in }
+    var send: ([SpecMapNode], ChatDestination?) -> Void = { _, _ in }
     var openNote: (UUID) -> Void = { _ in }
     var seen: (SpecMapNode) -> Void = { _ in }
     var openFile: (URL) -> Void = { _ in }

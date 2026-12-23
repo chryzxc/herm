@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Herm
@@ -825,6 +826,78 @@ struct GatewayWorkspaceTests {
         #expect(fixture.main.attachedContexts.map(\.id) == ["card"])
         #expect(!fixture.mainRPC.requests.contains { $0.method == "prompt.submit" })
         #expect(!fixture.sshRPC.requests.contains { $0.method == "prompt.submit" })
+    }
+
+    @Test func contextPickerOpensANewOrExistingSessionOfTheSelectedBot() async throws {
+        let fixture = try await makePeerBotFixture()
+        defer { fixture.close() }
+        let router = ChatContextRouter(gateways: fixture.workspaces)
+        router.workspaceModel = fixture.main
+        router.model = fixture.main
+        router.bots = fixture.main.botMode
+        let remote = try #require(router.botChoices.first { $0.gatewayID == fixture.ssh.id })
+        let local = try #require(router.botChoices.first { $0.gatewayID == nil })
+        func row(_ id: String, profile: String = "default", source: String = "desktop") -> [String: Any] {
+            ["id": id, "profile": profile, "title": id, "message_count": 1, "source": source]
+        }
+        // The first page holds nothing to pick, so the read continues to the next one.
+        fixture.sshRPC.historyLimit = 2
+        fixture.sshRPC.savedHistory = [
+            row("nightly", source: "cron"), row(BotService.canonicalBotChatTitle), row("identical"),
+            row("another-bot", profile: "kite"),
+        ]
+
+        let page = try await router.existingSessions(of: remote)
+        #expect(page.rows.map(\.id) == ["identical"])
+        #expect(page.next == nil)
+        #expect(fixture.sshRPC.historyOffsets == [0, 2])
+
+        let model = fixture.ssh.model
+        let context = ChatContext(id: "card", title: "Card", body: "Context", projectPath: "/Users/me/project")
+        await router.attach(context, toBot: remote, chat: .session(page.rows[0]))?.value
+        #expect(model.sessionStorageID == "identical")
+        #expect(model.attachedContexts.map(\.id) == ["card"])
+
+        await router.attach(context, toBot: remote, chat: .newSession)?.value
+        #expect(model.sessionStorageID == nil)
+        #expect(model.sessionProfileID == remote.bot.id)
+        #expect(model.newSessionProjectPath == nil)
+        #expect(model.attachedContexts.map(\.id) == ["card"])
+
+        await router.attach(context, toBot: local, chat: .newSession)?.value
+        let created = fixture.mainRPC.requests.first { $0.method == "session.create" }
+        #expect(created?.params["profile"] as? String == local.bot.id)
+        #expect(created?.params["cwd"] as? String == "/Users/me/project")
+        #expect(!fixture.mainRPC.requests.contains { $0.method == "prompt.submit" })
+        #expect(!fixture.sshRPC.requests.contains { $0.method == "prompt.submit" })
+    }
+
+    @Test func renderTheContextDestinationMenus() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let fixture = try await makePeerBotFixture()
+        defer { fixture.close() }
+        let router = ChatContextRouter(gateways: fixture.workspaces)
+        router.workspaceModel = fixture.main
+        router.model = fixture.main
+        router.bots = fixture.main.botMode
+        fixture.sshRPC.savedHistory = ["Review the release notes", "Plan the import", "Fix the export menu"]
+            .enumerated().map {
+                [
+                    "id": "session-\($0.offset)", "profile": "default", "title": $0.element, "message_count": 3,
+                    "source": "desktop", "last_active": Date.now.timeIntervalSince1970 - Double($0.offset) * 7_200,
+                ]
+            }
+        let remote = try #require(router.botChoices.first { $0.gatewayID == fixture.ssh.id })
+        let view = VStack(alignment: .leading, spacing: 16) {
+            DockMenuPanel(content: ChatDestinationRows(router: router) { _ in })
+            DockMenuPanel(content: BotDestinationRows(router: router, choice: remote) { _ in })
+            DockMenuPanel(content: ExistingSessionRows(router: router, choice: remote) { _ in })
+            Spacer()
+        }
+        .dockPadding(12)
+        .environment(\.dockMenuDepth, 1)
+        try await GatewayPageLayoutTests.capture(
+            view, width: 380, file: "context-destinations", directory: directory, settleFor: .milliseconds(600))
     }
 
     @Test func contextPickerRejectsMismatchedOrDeactivatedTargetsWithoutFallingBack() async throws {

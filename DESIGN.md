@@ -4051,8 +4051,8 @@ collapsed from its header's left caret; the collapsed rail uses a right caret to
 title, priority/assignee, model metadata, summary/current step, and relative
 activity. Selecting a card opens the existing detail inspector. Details, Done,
 Block, Unblock, and Archive are progressive actions in More and the native
-context menu. Send to chat offers a new conversation or a Bot on the card’s
-gateway. It stages the original task ID, board, and gateway as a reference so
+context menu. Send to chat lists the Bots on the card’s gateway, then that Bot’s
+chats (see the shared destination menu under context attachments). It stages the original task ID, board, and gateway as a reference so
 the conversation can read the current Kanban record when the user sends the message. The More control stays visible at rest, and Details always opens
 the available board summary even when CLI detail enrichment is unavailable. Health diagnostics stay behind a compact disclosure above the
 board. Card mutations go through the existing model and verified Hermes routes.
@@ -4163,8 +4163,8 @@ their gateway pill when multiple gateways are available. To plan and Sources
 remain local-only.
 
 A 204pt project rail fixes Needs you and To plan at the top, above All tasks and the independently scrolling project list. At narrow widths a scope menu replaces the rail with the same ordering, with a direct Needs you action beside it.
-The shared Tasks and Kanban inspector offers **Attach to chat**, with a choice of a new
-or recent conversation. It stages a task attachment without sending a message.
+The shared Tasks and Kanban inspector offers **Attach to chat**, using the shared
+destination menu. It stages a task attachment without sending a message.
 The queues list Needs you (blocked and review tasks: work
 waiting on the person), To plan (items from the tools that aren't tasks yet),
 All tasks, projects with open work (busiest first), and No project. Every row
@@ -5381,10 +5381,12 @@ Context attachments use one removable tray chip per source. Attaching or refresh
 context never inserts a second chip into the text editor. Restored inline context
 references move into the tray while preserving their payload and the surrounding
 draft text; repeated sources keep the latest context.
-Send to chat and Attach to chat use the inspector’s searchable Bot chat submenu.
-When more than one gateway is active, each result names its gateway next to its
-avatar and bot name. Selection opens the profile’s Bot Chat on that gateway
-and adds only the context chip. Keep the recipient’s draft text and never
+Send to chat and Attach to chat share one destination menu, `ChatDestinationRows`. It opens on
+the searchable Bot list. When more than one gateway is active, each Bot names its gateway next to its
+avatar and name. A Bot opens a submenu with **Main chat**, **New session** and **Existing sessions**.
+Existing sessions lists that Bot’s own conversations from its gateway, newest first, read when the
+submenu opens and paged on scroll or search; it omits main chats, automations and hidden sessions.
+Selection opens that chat and adds only the context chip. Keep the recipient’s draft text and never
 submit a prompt. If the target goes offline, surface the failure without
 falling back to another bot.
 Pasted file URLs take precedence over clipboard icon bitmaps and use the same
@@ -6061,7 +6063,7 @@ gutter. Their toolbar offers Attach to chat, staging current PR
 context in the existing session composer without sending or replacing the draft.
 Reattaching updates the existing chip. Compact toolbars use a labelled icon action.
 The standalone Pull Requests page and the repository overview offer an icon-only Attach to chat
-menu (new chat or a recent chat); the issue header keeps its labelled pill. Issue chat links read
+menu (the shared destination menu); the issue header keeps its labelled pill. Issue chat links read
 Start chat, or Open chat once linked. Links on GitHub pages open in the external browser; the
 in-app browser opens only from a chat's inspector. Window back/forward restores the GitHub section
 and selected pull request, issue, or repository.

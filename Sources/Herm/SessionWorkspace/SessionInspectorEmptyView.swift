@@ -210,38 +210,61 @@ struct BotChatChoice: Identifiable {
     }
 }
 
+/// A bot's avatar and name, with its gateway when several are connected.
+struct BotChatChoiceLabel: View {
+    let choice: BotChatChoice
+
+    var body: some View {
+        HStack(spacing: 8) {
+            BotAvatarView(bot: choice.bot, imageData: choice.avatar, size: 18, animated: false)
+            Text(choice.bot.name).lineLimit(1).layoutPriority(1)
+            if let name = choice.gatewayName {
+                Spacer(minLength: 4)
+                GatewaySessionPill(name: name, isLocal: choice.isLocal)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([choice.bot.name, choice.gatewayName].compactMap(\.self).joined(separator: ", "))
+    }
+}
+
 /// The same searchable avatar rows serve the inspector and context destinations.
-struct BotChatPickerRows: View {
-    let choices: [BotChatChoice]
-    let onPick: (BotChatChoice) -> Void
+struct BotChatPickerRows<Row: View>: View {
+    private let choices: [BotChatChoice]
+    private let row: (BotChatChoice) -> Row
     @State private var query = ""
+
+    init(rows choices: [BotChatChoice], @ViewBuilder row: @escaping (BotChatChoice) -> Row) {
+        self.choices = choices
+        self.row = row
+    }
 
     var body: some View {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = choices.filter { $0.matches(search) }
         DockMenuSearchList(placeholder: "Search Bots", query: $query, isEmpty: matches.isEmpty) {
-            ForEach(matches) { choice in
-                Button {
-                    onPick(choice)
-                } label: {
-                    HStack(spacing: 8) {
-                        BotAvatarView(bot: choice.bot, imageData: choice.avatar, size: 18, animated: false)
-                        Text(choice.bot.name).lineLimit(1).layoutPriority(1)
-                        if let name = choice.gatewayName {
-                            Spacer(minLength: 4)
-                            GatewaySessionPill(name: name, isLocal: choice.isLocal)
-                        }
-                    }
-                }
-                .accessibilityLabel([choice.bot.name, choice.gatewayName].compactMap(\.self).joined(separator: ", "))
+            ForEach(matches) { row($0) }
+        }
+    }
+}
+
+extension BotChatPickerRows where Row == Button<BotChatChoiceLabel> {
+    init(choices: [BotChatChoice], onPick: @escaping (BotChatChoice) -> Void) {
+        self.init(rows: choices) { choice in
+            Button {
+                onPick(choice)
+            } label: {
+                BotChatChoiceLabel(choice: choice)
             }
         }
     }
 }
 
 /// Searchable, paged session rows inside a `DockMenu`; each menu keeps its own query.
-private struct SessionPickerRows: View {
+struct SessionPickerRows: View {
     let sessions: [HermesSession]
+    /// Reads older rows; nil when `sessions` is everything.
+    var loadMore: (@MainActor () async -> Void)? = nil
     let onPick: (HermesSession) -> Void
     @State private var query = ""
     @State private var limit = Self.page
@@ -266,10 +289,19 @@ private struct SessionPickerRows: View {
                 }
                 // Reaching the last shown row reveals the next page.
                 .onAppear {
-                    if session.id == shown.last?.id, limit < all.count { limit += Self.page }
+                    guard session.id == shown.last?.id else { return }
+                    if limit < all.count {
+                        limit += Self.page
+                    } else if let loadMore {
+                        Task { await loadMore() }
+                    }
                 }
             }
         }
         .onChange(of: query) { _, _ in limit = Self.page }
+        // A search covers unread history too: keep reading until a page of matches or the end.
+        .task(id: [query, String(sessions.count)]) {
+            if !query.isEmpty, all.count < Self.page { await loadMore?() }
+        }
     }
 }

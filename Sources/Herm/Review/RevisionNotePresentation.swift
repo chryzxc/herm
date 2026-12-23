@@ -2,14 +2,14 @@ import SwiftUI
 
 extension ChatContextRouter {
     func attachRevisionNotes(
-        _ context: ChatContext, store: RevisionNoteStore, currentSession: HermesSession?, destination: BotChatChoice?
+        _ context: ChatContext, store: RevisionNoteStore, currentSession: HermesSession?, destination: ChatDestination?
     ) {
         let attached = store.notes
         let clear = {
             store.notes.removeAll { note in attached.contains { $0.id == note.id && $0.text == note.text } }
         }
         if let destination {
-            attach(context, toBot: destination, onAttached: clear)
+            attach(context, toBot: destination.bot, chat: destination.chat, onAttached: clear)
         } else {
             attach(context, to: currentSession, onAttached: clear)
         }
@@ -51,7 +51,7 @@ struct RevisionNoteStaleLabel: View {
 struct RevisionNotesButton: View {
     @ObservedObject var store: RevisionNoteStore
     let canSend: Bool
-    let send: (BotChatChoice?) -> Void
+    let send: (ChatDestination?) -> Void
     @State private var showingList = false
     private var label: String { store.notes.count == 1 ? "1 revision note" : "\(store.notes.count) revision notes" }
     var body: some View {
@@ -84,7 +84,7 @@ struct RevisionNotesButton: View {
 struct RevisionNoteList: View {
     @ObservedObject var store: RevisionNoteStore
     let canSend: Bool
-    let send: (BotChatChoice?) -> Void
+    let send: (ChatDestination?) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: DockSpacing.control) {

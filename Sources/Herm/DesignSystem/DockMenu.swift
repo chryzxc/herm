@@ -328,7 +328,7 @@ extension EnvironmentValues {
         get { self[DockMenuDismissKey.self] }
         set { self[DockMenuDismissKey.self] = newValue }
     }
-    fileprivate var dockMenuDepth: Int {
+    var dockMenuDepth: Int {
         get { self[DockMenuDepthKey.self] }
         set { self[DockMenuDepthKey.self] = newValue }
     }

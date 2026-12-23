@@ -1366,7 +1366,7 @@ struct SessionConversationIsolationTests {
         #expect(
             await model.attachContext(
                 ChatContext(id: "task", title: "A task", body: "Context"), to: chat.session,
-                botProfileID: chat.profileID))
+                profileID: chat.profileID, isMainChat: true))
         #expect(model.sessionStorageID == "bot-chat")
         #expect(model.attachedContexts.map(\.id) == ["task"])
         #expect(!rpc.requests.contains { $0.method == "prompt.submit" })

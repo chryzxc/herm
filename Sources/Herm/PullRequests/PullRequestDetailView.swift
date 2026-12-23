@@ -734,7 +734,7 @@ struct PullRequestDetailView: View {
                 SendToChatButton(primary: false, outlined: !compact) { destination in
                     let context = ChatContext(pullRequest: pr)
                     if let destination {
-                        contextRouter.attach(context, toBot: destination)
+                        contextRouter.attach(context, toBot: destination.bot, chat: destination.chat)
                     } else {
                         contextRouter.attachToCurrentChat(context)
                     }

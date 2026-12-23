@@ -71,23 +71,6 @@ struct GatewayPageLayoutTests {
         #expect(Set((local + peer).map(\.id)).count == 4)
     }
 
-    @Test func renderTheSharedBotPickerForContextDestinations() async throws {
-        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
-        let bot = BotSummary(
-            id: "default", name: "Pilot", title: nil, description: nil, model: nil,
-            isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
-            isHidden: false, hasAvatar: false, isDefault: true)
-        let choices = [
-            BotChatChoice(bot: bot, avatar: nil, gatewayName: "Macbook", isLocal: true),
-            BotChatChoice(bot: bot, avatar: nil, gatewayID: "linux", gatewayName: "Home Linux"),
-        ]
-        let view = VStack {
-            DockMenuPanel(content: BotChatPickerRows(choices: choices) { _ in }.frame(width: 248))
-            Spacer()
-        }.dockPadding(12)
-        try await Self.capture(view, width: 290, file: "context-bot-picker", directory: directory)
-    }
-
     @Test func identicalTaskAndProviderIDsOnDifferentGatewaysRemainDistinct() {
         let (sources, runtimes) = Self.sources()
         defer { for runtime in runtimes { runtime.shutdown() } }
@@ -624,7 +607,7 @@ struct GatewayPageLayoutTests {
         }
     }
 
-    private static func capture<Content: View>(
+    static func capture<Content: View>(
         _ view: Content, width: Int, file: String, directory: String, light: Bool = false,
         settleFor: Duration = .zero
     ) async throws {

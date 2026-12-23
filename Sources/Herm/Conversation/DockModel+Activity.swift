@@ -380,16 +380,16 @@ extension DockModel {
         composerFocusRequest &+= 1
     }
 
-    /// Switches to `session` (or a new chat when nil), then attaches the
+    /// Switches to `session` (or a new chat for `profileID` when nil), then attaches the
     /// context chip. Awaits the switch so its composer reset can't drop it.
     @discardableResult
     func attachContext(
-        _ context: ChatContext, to session: HermesSession?, botProfileID: String? = nil,
+        _ context: ChatContext, to session: HermesSession?, profileID: String? = nil, isMainChat: Bool = false,
         isCurrentTarget: () -> Bool = { true }
     ) async -> Bool {
         guard isCurrentTarget() else { return false }
         if let session {
-            let profile = Self.normalizedProfileID(botProfileID ?? session.profileID ?? profileScopeID)
+            let profile = Self.normalizedProfileID(profileID ?? session.profileID ?? profileScopeID)
             let matches =
                 (session.id == sessionID || session.id == sessionStorageID)
                 && profile == Self.normalizedProfileID(sessionProfileID)
@@ -397,14 +397,14 @@ extension DockModel {
                 // A Bot open may create its chat or resolve the title placeholder to a stored ID,
                 // so the resume's own ownership check decides, not the requested ID.
                 let resume = startSessionResume(
-                    session, reportFailure: true, profileID: botProfileID, isBotChatOpen: botProfileID != nil)
+                    session, reportFailure: true, profileID: profileID, isBotChatOpen: isMainChat)
                 let generation = sessionResumeGeneration
                 guard await resume.value, generation == sessionResumeGeneration else { return false }
             }
         } else if let path = context.projectPath {
-            await startNewChat(in: path)
+            await startNewChat(in: path, profileID: profileID)
         } else {
-            newChat()
+            newChat(profileID: profileID)
         }
         guard !Task.isCancelled, isCurrentTarget() else { return false }
         var staged = context

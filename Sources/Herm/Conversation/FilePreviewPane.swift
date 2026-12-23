@@ -497,14 +497,14 @@ struct FilePreviewPane: View {
         return nil
     }
 
-    private func send(_ nodes: [SpecMapNode], destination: BotChatChoice?) {
+    private func send(_ nodes: [SpecMapNode], destination: ChatDestination?) {
         guard let first = nodes.first else { return }
         let title = nodes.count == 1 ? "Spec node · \(first.title)" : "Spec nodes · \(nodes.count) steps"
         let body = ([path] + nodes.map { "## \($0.title)\n\n\($0.detail)" }).joined(separator: "\n\n")
         let context = ChatContext(
             id: "spec:\(path):\(nodes.map { String($0.line) }.joined(separator: ","))", title: title, body: body)
         if let destination {
-            contextRouter?.attach(context, toBot: destination)
+            contextRouter?.attach(context, toBot: destination.bot, chat: destination.chat)
         } else {
             model.attachChatContext(context)
         }

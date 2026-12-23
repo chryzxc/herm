@@ -1849,8 +1849,8 @@ extension DockModel {
     /// Creates the project-scoped session immediately after a directory is
     /// selected, so the Projects action has an observable result before the
     /// first prompt is typed.
-    func startNewChat(in projectPath: String) async {
-        newChat(projectPath: projectPath)
+    func startNewChat(in projectPath: String, profileID: String? = nil) async {
+        newChat(projectPath: projectPath, profileID: profileID)
         sessionProjectionState = .loading
         do {
             try await sessionRPCClient.connect()

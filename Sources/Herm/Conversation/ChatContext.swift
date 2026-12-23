@@ -175,14 +175,6 @@ final class ChatContextRouter {
         model.requestComposerFocus()
     }
 
-    var recentSessions: [HermesSession] {
-        ((workspaceModel ?? model)?.sessions ?? [])
-            .filter { !$0.isHidden }
-            .sorted { ($0.lastUpdatedAt ?? .distantPast) > ($1.lastUpdatedAt ?? .distantPast) }
-            .prefix(10)
-            .map { $0 }
-    }
-
     /// `nil` session starts a new chat.
     func attach(_ context: ChatContext, to session: HermesSession?, onAttached: @escaping () -> Void = {}) {
         let gateway = originGateway
@@ -215,45 +207,93 @@ final class ChatContextRouter {
         }
     }
 
-    @discardableResult
-    func attach(_ context: ChatContext, toBot choice: BotChatChoice, onAttached: @escaping () -> Void = {})
-        -> Task<Void, Never>?
-    {
+    /// The connected runtime and live roster behind a choice; nil once its gateway or bot is gone.
+    private func owner(of choice: BotChatChoice) -> (model: DockModel, bots: [BotSummary], bot: BotSummary)? {
         let root = parent ?? self
         let gateway = choice.gatewayID.flatMap(gateways.workspace)
-        let owner = gateway?.model ?? (choice.gatewayID == nil ? root.workspaceModel ?? root.model : nil)
-        guard let owner, owner.isHermesConnected,
-            let bot = (gateway?.bots ?? root.bots ?? owner.botMode).bots.first(where: {
-                $0.id == choice.bot.id && !$0.isHidden
-            })
-        else {
+        let model = gateway?.model ?? (choice.gatewayID == nil ? root.workspaceModel ?? root.model : nil)
+        guard let model, model.isHermesConnected else { return nil }
+        let bots = (gateway?.bots ?? root.bots ?? model.botMode).bots
+        guard let bot = bots.first(where: { $0.id == choice.bot.id && !$0.isHidden }) else { return nil }
+        return (model, bots, bot)
+    }
+
+    /// One page of the bot's own conversations, read from its gateway. Main chats, automations and
+    /// worker runs are skipped, so this keeps reading until a page has a row to show or history ends.
+    func existingSessions(of choice: BotChatChoice, offset: Int = 0) async throws
+        -> (rows: [HermesSession], next: Int?)
+    {
+        guard let owner = owner(of: choice) else { throw HermesGateway.GatewayError.disconnected }
+        let mainChats = SessionSidebarBotChats(owner.bots)
+        var offset: Int? = offset
+        while let current = offset {
+            let page = try await owner.model.interruptRPC.sidebarSessionHistory(
+                profileID: owner.bot.id, offset: current)
+            try Task.checkCancellation()
+            let rows = SessionRecentsType.conversations.matching(page.rows).filter {
+                !$0.isHidden && mainChats.includes($0, fallbackProfileID: owner.bot.id)
+            }
+            if !rows.isEmpty { return (rows, page.next) }
+            offset = page.next
+        }
+        return ([], nil)
+    }
+
+    @discardableResult
+    func attach(
+        _ context: ChatContext, toBot choice: BotChatChoice, chat: ChatDestination.Chat = .main,
+        onAttached: @escaping () -> Void = {}
+    ) -> Task<Void, Never>? {
+        let root = parent ?? self
+        let gateway = choice.gatewayID.flatMap(gateways.workspace)
+        guard let (owner, _, bot) = owner(of: choice) else {
             reportUnavailable()
             return nil
         }
-        let chat = owner.botChatSession(bot)
-        let destination = QuickDestination(
-            profileID: chat.profileID, sessionID: chat.session.id, title: bot.name, gatewayID: gateway?.id)
-        if let window = ConversationWindowStore.shared.window(for: destination) {
-            guard let model = window.attachmentModel, model.sessionActionsReady,
-                model.sessionProfileID == chat.profileID
-            else {
-                reportUnavailable()
-                return nil
+        var context = context
+        let session: HermesSession?
+        let profileID: String
+        switch chat {
+        case .main:
+            let main = owner.botChatSession(bot)
+            session = main.session
+            profileID = main.profileID
+        case .newSession:
+            session = nil
+            profileID = bot.id
+            // A folder on this gateway means nothing on another one.
+            if choice.gatewayID != originGatewayID { context.projectPath = nil }
+        case .session(let existing):
+            session = existing
+            profileID = existing.profileID ?? bot.id
+        }
+        let isMainChat = if case .main = chat { true } else { false }
+        if let session {
+            let destination = QuickDestination(
+                profileID: profileID, sessionID: session.id, title: isMainChat ? bot.name : session.displayTitle,
+                gatewayID: gateway?.id)
+            if let window = ConversationWindowStore.shared.window(for: destination) {
+                guard let model = window.attachmentModel, model.sessionActionsReady,
+                    model.sessionProfileID == profileID
+                else {
+                    reportUnavailable()
+                    return nil
+                }
+                return stage(
+                    context, to: session, on: model, gateway: gateway, profileID: profileID, isMainChat: isMainChat,
+                    reveal: window.focus, onAttached: onAttached)
             }
-            return stage(
-                context, to: chat.session, on: model, gateway: gateway, botProfileID: chat.profileID,
-                reveal: window.focus, onAttached: onAttached)
         }
         let model =
             choice.gatewayID == nil
-            ? root.selectConversation?(chat.session) ?? owner
-            : gateway.flatMap { select(on: $0, session: chat.session) }
+            ? root.selectConversation?(session) ?? owner
+            : gateway.flatMap { select(on: $0, session: session) }
         guard let model else {
             reportUnavailable()
             return nil
         }
         return stage(
-            context, to: chat.session, on: model, gateway: gateway, botProfileID: chat.profileID,
+            context, to: session, on: model, gateway: gateway, profileID: profileID, isMainChat: isMainChat,
             onAttached: onAttached)
     }
 
@@ -273,13 +313,14 @@ final class ChatContextRouter {
     @discardableResult
     private func stage(
         _ context: ChatContext, to session: HermesSession?, on model: DockModel, gateway: SecondaryGatewayWorkspace?,
-        botProfileID: String? = nil, reveal: (() -> Void)? = nil, onAttached: @escaping () -> Void
+        profileID: String? = nil, isMainChat: Bool = false, reveal: (() -> Void)? = nil,
+        onAttached: @escaping () -> Void
     ) -> Task<Void, Never> {
         let root = parent ?? self
         return Task {
             guard
                 await model.attachContext(
-                    context, to: session, botProfileID: botProfileID,
+                    context, to: session, profileID: profileID, isMainChat: isMainChat,
                     isCurrentTarget: {
                         guard let gateway else { return true }
                         return self.gateways.workspace(gateway.id) === gateway && gateway.model.isHermesConnected
@@ -311,7 +352,18 @@ extension EnvironmentValues {
     }
 }
 
-/// "Attach to chat" submenu: a new chat or one of the recent sessions.
+/// Where context goes: one bot, then its main chat, a new session, or one of its sessions.
+struct ChatDestination {
+    enum Chat {
+        case main, newSession
+        case session(HermesSession)
+    }
+
+    let bot: BotChatChoice
+    let chat: Chat
+}
+
+/// "Attach to chat" submenu: pick a bot, then which of its chats.
 /// Hidden when no router is installed (previews, detached windows).
 struct AttachToChatMenu: View {
     /// Header pill matching `GitHubLinkButton`; off for context menus.
@@ -350,23 +402,12 @@ struct AttachToChatMenu: View {
         }
     }
 
-    @ViewBuilder
     private func items(_ router: ChatContextRouter) -> some View {
-        Button("New chat") { router.attach(context(), to: nil) }
-        BotChatDestinationMenu(router: router) { router.attach(context(), toBot: $0) }
-        let sessions = router.recentSessions
-        if !sessions.isEmpty {
-            Divider()
-            ForEach(sessions) { session in
-                Button(session.title.isEmpty ? "Untitled chat" : session.title) {
-                    router.attach(context(), to: session)
-                }
-            }
-        }
+        ChatDestinationRows(router: router) { router.attach(context(), toBot: $0.bot, chat: $0.chat) }
     }
 }
 
-/// "Send to chat" for a Kanban task: stages a reference in a new or Bot chat on the task's own gateway.
+/// "Send to chat" for a Kanban task: stages a reference in a bot's chat on the task's own gateway.
 /// Hidden when that gateway has no chat to send to.
 struct KanbanSendToChatMenu: View {
     let task: KanbanTaskSummary
@@ -377,53 +418,130 @@ struct KanbanSendToChatMenu: View {
 
     var body: some View {
         if let router = chatRouter?.router(forGatewayID: gateway?.id) {
-            SendToChatButton(defaultTitle: "New chat", primary: false, currentGatewayOnly: true) { destination in
-                let context = ChatContext(
-                    kanbanReference: task, originalID: originalID,
-                    gatewayName: gateway?.name ?? router.workspaceModel?.gatewaySettings.name)
-                if let destination {
-                    router.attach(context, toBot: destination)
-                } else {
-                    router.attach(context, to: nil)
+            DockMenu("Send to chat", icon: .chatCircleText) {
+                ChatDestinationRows(router: router, currentGatewayOnly: true) { destination in
+                    let context = ChatContext(
+                        kanbanReference: task, originalID: originalID,
+                        gatewayName: gateway?.name ?? router.workspaceModel?.gatewaySettings.name)
+                    router.attach(context, toBot: destination.bot, chat: destination.chat)
                 }
-            } label: {
-                DockIconLabel("Send to chat", icon: .chatCircleText)
             }
-            .environment(\.chatContextRouter, router)
         }
     }
 }
 
-struct BotChatDestinationMenu: View {
+/// The one destination flow behind every Send to chat and Attach to chat menu:
+/// searchable bots, each opening its main chat, a new session, or its existing sessions.
+struct ChatDestinationRows: View {
     let router: ChatContextRouter
     var currentGatewayOnly = false
-    let onPick: (BotChatChoice) -> Void
+    let onPick: (ChatDestination) -> Void
 
     var body: some View {
         let choices = currentGatewayOnly ? router.currentGatewayBotChoices : router.botChoices
-        DockMenu("Agent chat", icon: .robot) {
-            BotChatPickerRows(choices: choices, onPick: onPick)
-                .frame(width: choices.contains { $0.gatewayName != nil } ? 248 : 190)
+        if choices.isEmpty {
+            DockEmptyState(title: "No agents available", detail: "Connect a gateway to choose an agent.")
+                .dockPadding(12)
+                .frame(width: 240)
+        } else {
+            BotChatPickerRows(rows: choices) { choice in
+                DockMenu {
+                    BotDestinationRows(router: router, choice: choice) {
+                        onPick(ChatDestination(bot: choice, chat: $0))
+                    }
+                } label: {
+                    // Takes the row's slack, so the gateway pill sits beside the caret.
+                    BotChatChoiceLabel(choice: choice).frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
+                }
+            }
+            .frame(width: choices.contains { $0.gatewayName != nil } ? 272 : 214)
         }
-        .disabled(choices.isEmpty)
-        .help(choices.isEmpty ? "No agents are available on connected gateways." : "Choose an agent and gateway")
+    }
+}
+
+struct BotDestinationRows: View {
+    let router: ChatContextRouter
+    let choice: BotChatChoice
+    let onPick: (ChatDestination.Chat) -> Void
+
+    var body: some View {
+        Button("Main chat", icon: .chatCircle) { onPick(.main) }
+        Button("New session", icon: .notePencil) { onPick(.newSession) }
+        DockMenu("Existing sessions", icon: .clockCounterClockwise) {
+            ExistingSessionRows(router: router, choice: choice) { onPick(.session($0)) }
+        }
+    }
+}
+
+/// One bot's sessions, read when the submenu opens and paged as the list or a search needs more.
+struct ExistingSessionRows: View {
+    let router: ChatContextRouter
+    let choice: BotChatChoice
+    let onPick: (HermesSession) -> Void
+    @State private var sessions: [HermesSession] = []
+    @State private var next: Int? = 0
+    @State private var isLoading = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !sessions.isEmpty {
+                SessionPickerRows(sessions: sessions, loadMore: loadOlder, onPick: onPick)
+            }
+            if failed {
+                DockEmptyState(
+                    title: sessions.isEmpty ? "Sessions unavailable" : "Couldn’t load older sessions",
+                    detail: "Reopen this menu to try again."
+                ).dockPadding(12)
+            } else if isLoading || (sessions.isEmpty && next != nil) {
+                HStack(spacing: 6) {
+                    DockLoadingIndicator(size: 12).accessibilityHidden(true)
+                    Text("Loading sessions…")
+                }
+                .dockFont(.body)
+                .foregroundStyle(Color.dockMetadataText)
+                .dockPadding(.horizontal, 8)
+                .dockPadding(.vertical, 6)
+            } else if sessions.isEmpty {
+                DockEmptyState(title: "No sessions yet", detail: "Start one with New session.").dockPadding(12)
+            }
+        }
+        .frame(width: 320, alignment: .leading)
+        .task { await load() }
+    }
+
+    private var loadOlder: (@MainActor () async -> Void)? {
+        guard next != nil, !failed else { return nil }
+        return { await load() }
+    }
+
+    private func load() async {
+        guard !isLoading, !failed, let offset = next else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let page = try await router.existingSessions(of: choice, offset: offset)
+            sessions = DockModel.mergingSidebarHistory(sessions, with: page.rows)
+            next = page.next
+        } catch {
+            if !Task.isCancelled { failed = true }
+        }
     }
 }
 
 struct SendToChatButton<Label: View>: View {
-    var defaultTitle = "Current chat"
     var primary = true
     var outlined = false
-    var currentGatewayOnly = false
-    let onChoose: (BotChatChoice?) -> Void
+    /// `nil` only without a router, where the current chat is the one destination.
+    let onChoose: (ChatDestination?) -> Void
     @ViewBuilder let label: () -> Label
     @Environment(\.chatContextRouter) private var router
 
     var body: some View {
         if let router {
             DockMenu(outlined: outlined, primary: primary) {
-                Button(defaultTitle, icon: .chatCircle) { onChoose(nil) }
-                BotChatDestinationMenu(router: router, currentGatewayOnly: currentGatewayOnly) { onChoose($0) }
+                ChatDestinationRows(router: router) { onChoose($0) }
             } label: {
                 HStack(spacing: 6) {
                     label()
