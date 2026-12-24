@@ -96,10 +96,23 @@ final class HermesDiagnosticsService {
         return scrubbed.replacingOccurrences(of: "~/", with: "••••/")
     }
 
+    /// Compiling the fixed patterns costs more than running them, and callers scrub on the main thread.
+    nonisolated(unsafe) private static let expressions = NSCache<NSString, NSRegularExpression>()
+
+    nonisolated private static func expression(
+        _ pattern: String, options: NSRegularExpression.Options
+    ) -> NSRegularExpression? {
+        let key = "\(options.rawValue)/\(pattern)" as NSString
+        if let cached = expressions.object(forKey: key) { return cached }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        expressions.setObject(regex, forKey: key)
+        return regex
+    }
+
     nonisolated private static func replace(
         in input: String, pattern: String, options: NSRegularExpression.Options, template: String
     ) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return input }
+        guard let regex = expression(pattern, options: options) else { return input }
         let range = NSRange(input.startIndex..<input.endIndex, in: input)
         return regex.stringByReplacingMatches(in: input, range: range, withTemplate: template)
     }
