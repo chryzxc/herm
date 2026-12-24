@@ -4,6 +4,7 @@ enum EdgeNotchPolling {
     static let kanbanInterval: TimeInterval = 15
     static let idleInventoryInterval: TimeInterval = 60
     static let deliveryQuestionRecoveryInterval: TimeInterval = 60
+    static let launchQuietPeriod: TimeInterval = 10
 
     static func quotaInterval(workspaceVisible: Bool, previewExpanded: Bool) -> TimeInterval {
         workspaceVisible || previewExpanded ? 30 : 300

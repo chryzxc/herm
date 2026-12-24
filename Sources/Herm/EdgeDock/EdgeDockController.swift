@@ -35,6 +35,8 @@ final class EdgeDockController: NSObject {
     private var suppressClickUntil = Date.distantPast
     private var workspacePresented = false
     private var runtimeStarted = false
+    /// Launch reloads standing state (blocked cards, saved digests); it lands in Tasks without popping the notch.
+    private var launchQuietUntil = Date.distantPast
     private let voiceConversation = EdgeQuickConversationModel()
     private lazy var notchVoiceModel: DockModel = {
         let voice = voiceConversation.prepareVoice(runtime: model)
@@ -478,6 +480,10 @@ final class EdgeDockController: NSObject {
     func startRuntime() {
         guard !runtimeStarted else { return }
         runtimeStarted = true
+        launchQuietUntil = .now + EdgeNotchPolling.launchQuietPeriod
+        DispatchQueue.main.asyncAfter(deadline: .now() + EdgeNotchPolling.launchQuietPeriod) { [weak self] in
+            self?.surfaceDigestIfPossible()
+        }
         controlCenter.bind(to: model)
         refreshVoiceWake()
         Just(()).delay(for: .seconds(30), scheduler: RunLoop.main)
@@ -1439,7 +1445,8 @@ final class EdgeDockController: NSObject {
     }
 
     private func surfaceDigestIfPossible() {
-        guard state.interruptions.pendingDigest, !workspacePresented, !dragging, !petDragging,
+        guard Date.now >= launchQuietUntil, state.interruptions.pendingDigest, !workspacePresented, !dragging,
+            !petDragging,
             !state.composing, !hovering, !state.isReadingDetail, state.previewInteraction.mode == .passive,
             !decisionCollapsePending, !(state.expanded && state.decisionGlimpse != nil)
         else { return }
@@ -1531,8 +1538,8 @@ final class EdgeDockController: NSObject {
             let pointerOverWorkspace = HermDelegate.current?.pointerOverFloatingWorkspace == true
             if pointerOverNotch || pointerOverWorkspace { HermHaptics.perform(.generic) }
         }
-        guard !workspacePresented, !dragging, !petDragging, !state.composing, !state.isReadingDetail,
-            !state.voiceLive, state.previewInteraction.mode == .passive
+        guard Date.now >= launchQuietUntil, !workspacePresented, !dragging, !petDragging, !state.composing,
+            !state.isReadingDetail, !state.voiceLive, state.previewInteraction.mode == .passive
         else { return }
         // Every notch announcement, including future sources, reaches the pet here.
         controlCenter.pet.react(.announcement(activity: state.sessionRailActivity, quota: quota))
