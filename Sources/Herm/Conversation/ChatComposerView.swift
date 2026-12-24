@@ -582,7 +582,9 @@ struct ChatComposerView: View {
                                         control: controlCenter, openQuota: openQuota, selectedProvider: quotaProvider)
                                 }
                                 if !model.isRestoringSession && model.sessionActionsReady {
-                                    SessionContextRing(model: model)
+                                    SessionContextRing(
+                                        model: model, controlCenter: controlCenter, modelOptionID: selectedModelOptionID
+                                    )
                                 }
                             }
 
@@ -1088,13 +1090,18 @@ struct ChatComposerView: View {
 }
 
 /// Context-window occupancy ring, matching Hermes desktop's context gauge.
-/// Occupancy uses the full context window, not the runtime's compaction budget.
+/// It fills toward the compaction trigger, which can sit far below the full window
+/// (200k of 1M), and falls back to the window when the trigger is unknown.
 /// Compaction replaces the context icon until Hermes reports completion.
 private struct SessionContextRing: View {
     let model: DockModel
+    let controlCenter: ControlCenterModel?
+    /// "provider|model" of this chat's route; Hermes' trigger depends on both.
+    let modelOptionID: String?
     @State private var presentationRevision = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingDetails = false
+    @State private var confirmingCompaction = false
     @State private var details: SessionContextSummary?
     @State private var usage: SessionUsageSummary?
     @State private var loadingDetails = false
@@ -1104,7 +1111,8 @@ private struct SessionContextRing: View {
         let _ = presentationRevision
         Group {
             if let context = model.sessionContextUsage, context.sessionID == model.sessionID {
-                let fraction = min(1, Double(context.used) / Double(context.max))
+                let trigger = triggerTokens(window: context.max)
+                let fraction = min(1, Double(context.used) / Double(trigger ?? context.max))
                 let percent = Int((fraction * 100).rounded())
                 let compacting = model.compactingSessionID == model.sessionID
                 let tint: Color = compacting ? .dockAccent : fraction >= 0.8 ? .dockWarning : .dockMetadataText
@@ -1132,20 +1140,26 @@ private struct SessionContextRing: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(compacting ? "Compacting context" : "Context \(percent) percent full")
+                .accessibilityLabel(
+                    compacting
+                        ? "Compacting context"
+                        : trigger == nil
+                            ? "Context \(percent) percent full" : "Context \(percent) percent of the way to compaction"
+                )
                 .onHover { hovering in updateHover(hovering) }
                 .accessibilityAction(named: "Show context details") { showingDetails = true }
                 .dockPopover(isPresented: $showingDetails, arrowEdge: .bottom) {
                     // Reserve the same popover size before and after the first details load.
                     ScrollView {
-                        contextDetails(percent: percent)
+                        contextDetails(used: context.used, window: context.max, trigger: trigger, percent: percent)
                     }
-                    .frame(width: 340, height: 320)
+                    .frame(width: 340, height: 440)
                     .dockPaneTint(Color.dockSurface)
                     .onExitCommand { showingDetails = false }
                     .onHover { hovering in updateHover(hovering) }
-                    .task(id: model.compactingSessionID) {
+                    .task(id: [compacting ? 1 : 0, context.used]) {
                         loadingDetails = true
+                        await model.refreshCompactionPolicy()
                         async let fetchedUsage = model.fetchSessionUsageDetails()
                         details = await model.fetchSessionContextDetails()
                         usage = await fetchedUsage
@@ -1157,9 +1171,14 @@ private struct SessionContextRing: View {
         .onReceive(
             Publishers.MergeMany(
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionContextUsage),
-                DockModel.change(model.$compactingSessionID))
+                DockModel.change(model.$compactingSessionID), DockModel.change(model.compaction.$policy),
+                DockModel.change(model.compaction.$last), DockModel.change(model.$status))
         ) { _ in presentationRevision &+= 1 }
-        .task(id: model.sessionID) { model.refreshSessionTokenUsage() }
+        .task(id: model.sessionID) {
+            model.refreshSessionTokenUsage()
+            await model.refreshCompactionPolicy()
+        }
+        .onChange(of: showingDetails) { _, showing in if !showing { confirmingCompaction = false } }
         .onChange(of: model.sessionID) { _, _ in
             showingDetails = false
             details = nil
@@ -1182,27 +1201,51 @@ private struct SessionContextRing: View {
         }
     }
 
-    private func contextDetails(percent: Int) -> some View {
+    private var policy: HermesCompactionPolicy? {
+        model.compaction.policy.flatMap { $0.sessionID == model.sessionID ? $0.policy : nil }
+    }
+
+    private var isAutoCompactionOff: Bool { (details?.compressionEnabled ?? policy?.enabled) == false }
+
+    /// Hermes' own figure when it reports one, otherwise derived from its settings.
+    private func triggerTokens(window: Int) -> Int? {
+        guard !isAutoCompactionOff else { return nil }
+        if let reported = details?.compressionThresholdTokens { return reported }
+        guard let route = modelOptionID?.split(separator: "|", maxSplits: 1), route.count == 2 else { return nil }
+        return policy?.triggerTokens(model: String(route[1]), provider: String(route[0]), window: window)
+    }
+
+    private func contextDetails(used: Int, window: Int, trigger: Int?, percent: Int) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            contextHeader(percent: percent)
+            contextHeader(used: used, trigger: trigger, percent: percent)
             if let details {
-                if details.contextMax > 0 { windowBar(details) }
                 if details.categories.contains(where: { $0.tokens > 0 }) {
+                    usageBar(details, scale: trigger ?? window)
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(details.categories.enumerated()), id: \.element.id) { index, category in
                             if category.tokens > 0 {
-                                legendRow(category.label, tokens: category.tokens, color: segmentColor(index))
+                                legendRow(
+                                    category.label, tokens: category.tokens, of: details.contextUsed,
+                                    color: segmentColor(index))
                             }
+                        }
+                        if details.unlistedTokens > 0 {
+                            legendRow(
+                                "Not itemized", tokens: details.unlistedTokens, of: details.contextUsed,
+                                color: .dockMetadataText
+                            )
+                            .help("Measured in the last request but not covered by Hermes’ category estimates.")
                         }
                     }
                 } else {
                     Text("Context breakdown is unavailable.").foregroundStyle(Color.dockMetadataText)
                 }
-                compactionRow(details)
             } else {
                 Text(loadingDetails ? "Loading context details…" : "Context details are unavailable.")
                     .foregroundStyle(Color.dockMetadataText)
             }
+            Divider().overlay(Color.dockBorderLight)
+            compactionSection(used: used, window: window, trigger: trigger)
             if let usage, usage.calls > 0 || usage.totalTokens > 0 {
                 Divider().overlay(Color.dockBorderLight)
                 sessionUsage(usage)
@@ -1214,9 +1257,19 @@ private struct SessionContextRing: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func contextHeader(percent: Int) -> some View {
+    private func contextHeader(used: Int, trigger: Int?, percent: Int) -> some View {
         let compacting = model.compactingSessionID == model.sessionID
         let modelName = [usage?.model, details?.model].compactMap { $0 }.first { !$0.isEmpty }
+        let status: String =
+            if compacting {
+                "Summarizing earlier messages"
+            } else if let trigger {
+                used >= trigger
+                    ? "Compacts on the next step"
+                    : "\(SessionTokenFormatting.formatCompact(trigger - used)) until compaction"
+            } else {
+                "of the model’s window"
+            }
         return HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Context").dockFont(.body, weight: .semibold)
@@ -1226,75 +1279,117 @@ private struct SessionContextRing: View {
                 }
             }
             Spacer(minLength: 12)
-            if compacting {
-                Text("Compacting").foregroundStyle(Color.dockAccent)
-            } else {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(percent)% full").monospacedDigit()
-                    if let details, details.contextMax > 0 {
-                        Text(
-                            "\(SessionTokenFormatting.formatCompact(details.contextUsed)) / \(SessionTokenFormatting.formatCompact(details.contextMax))"
-                        )
-                        .monospacedDigit()
-                        Text(details.contextEstimated ? "Estimated" : "Reported by provider")
-                            .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
-                    }
-                }
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(compacting ? "Compacting" : "\(percent)%").dockFont(.body, weight: .semibold).monospacedDigit()
+                    .foregroundStyle(compacting ? Color.dockAccent : Color.dockPrimaryText)
+                Text(status).dockFont(.metadata).monospacedDigit().foregroundStyle(Color.dockMetadataText)
             }
         }
     }
 
-    /// Segments are drawn against the full window so the remaining headroom stays visible.
-    private func windowBar(_ details: SessionContextSummary) -> some View {
+    /// Drawn against the compaction trigger when known, so the empty part is the room left before it.
+    private func usageBar(_ details: SessionContextSummary, scale: Int) -> some View {
         GeometryReader { geometry in
-            let window = Double(details.contextMax)
             HStack(spacing: 1) {
                 ForEach(Array(details.categories.enumerated()), id: \.element.id) { index, category in
                     if category.tokens > 0 {
                         segmentColor(index)
-                            .frame(width: max(2, geometry.size.width * min(1, Double(category.tokens) / window)))
+                            .frame(width: max(2, geometry.size.width * share(category.tokens, of: scale)))
                     }
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.dockBorderLight)
-            .clipShape(Capsule())
-            .overlay(alignment: .leading) {
-                if let threshold = details.compressionThresholdTokens, details.compressionEnabled != false {
-                    Color.dockSecondaryText.frame(width: 1.5)
-                        .offset(x: geometry.size.width * min(1, Double(threshold) / window))
+                if details.unlistedTokens > 0 {
+                    Color.dockMetadataText
+                        .frame(width: max(2, geometry.size.width * share(details.unlistedTokens, of: scale)))
                 }
             }
+            .frame(width: geometry.size.width, alignment: .leading)
+            .background(Color.dockMetadataText.opacity(0.25))
+            .clipShape(Capsule())
         }
         .frame(height: 8)
         .accessibilityHidden(true)
+    }
+
+    private func share(_ tokens: Int, of total: Int) -> Double {
+        total > 0 ? min(1, Double(tokens) / Double(total)) : 0
+    }
+
+    private func percentText(_ tokens: Int, of total: Int) -> String {
+        let percent = share(tokens, of: total) * 100
+        return percent > 0 && percent < 1 ? "<1%" : "\(Int(percent.rounded()))%"
     }
 
     private func segmentColor(_ index: Int) -> Color {
         DockAccentColor.allCases[index % DockAccentColor.allCases.count].fill
     }
 
-    private func legendRow(_ label: String, tokens: Int, color: Color) -> some View {
+    private func legendRow(_ label: String, tokens: Int, of total: Int, color: Color) -> some View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
             Text(label).foregroundStyle(Color.dockSecondaryText)
             Spacer(minLength: 12)
             Text(SessionTokenFormatting.formatCompact(tokens)).monospacedDigit()
+            Text(percentText(tokens, of: total)).monospacedDigit().foregroundStyle(Color.dockMetadataText)
+                .frame(width: 40, alignment: .trailing)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func compactionSection(used: Int, window: Int, trigger: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Compaction").dockFont(.body, weight: .semibold).dockPadding(.bottom, 2)
+            if isAutoCompactionOff {
+                detailRow("Automatic", "Off")
+            } else if let trigger {
+                detailRow("Starts near", "\(SessionTokenFormatting.formatCompact(trigger)) tokens")
+            } else {
+                detailRow("Starts near", "Not reported")
+            }
+            detailRow(
+                "Model window",
+                "\(SessionTokenFormatting.formatCompact(used)) / \(SessionTokenFormatting.formatCompact(window)) (\(percentText(used, of: window)))"
+            )
+            if let details { detailRow("Reading", details.contextEstimated ? "Estimated" : "Reported by provider") }
+            if let usage, usage.compactions > 0 { detailRow("Compactions so far", usage.compactions.formatted()) }
+            if let last = model.compaction.last, last.sessionID == model.sessionID, let completed = last.completedAt,
+                let change = last.confirmedReduction
+            {
+                detailRow(
+                    last.isManual ? "Last, manual" : "Last, automatic",
+                    completed.formatted(date: .omitted, time: .shortened))
+                detailRow(
+                    "Reduced",
+                    "\(SessionTokenFormatting.formatCompact(change.before)) → \(SessionTokenFormatting.formatCompact(change.after))"
+                )
+            }
+            if trigger != nil, details?.compressionThresholdTokens == nil {
+                Text("Start point is estimated from your Hermes compression settings.")
+                    .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            compactAction
         }
     }
 
-    @ViewBuilder private func compactionRow(_ details: SessionContextSummary) -> some View {
-        if details.compressionEnabled == false {
-            detailRow("Auto-compaction", "Off")
-        } else if let threshold = details.compressionThresholdTokens {
-            let percent =
-                details.contextMax > 0 ? Int((Double(threshold) / Double(details.contextMax) * 100).rounded()) : nil
-            detailRow(
-                "Compacts near",
-                SessionTokenFormatting.formatCompact(threshold) + (percent.map { " (\($0)%)" } ?? ""))
-        } else {
-            Text("Compaction threshold isn’t reported by this runtime.")
-                .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+    /// Hidden when this chat is not the one the control center would act on (split columns).
+    @ViewBuilder private var compactAction: some View {
+        if let controlCenter, controlCenter.conversationModel === model {
+            let busy = model.compactingSessionID == model.sessionID || model.status == .working || model.isSending
+            HStack(spacing: 8) {
+                if confirmingCompaction {
+                    DockAsyncButton("Summarize now") {
+                        if await controlCenter.compressActiveSession() { model.refreshSessionTokenUsage() }
+                        confirmingCompaction = false
+                    }
+                    .buttonStyle(.dockPrimary)
+                    Button("Cancel") { confirmingCompaction = false }.buttonStyle(.dockSecondary)
+                } else {
+                    Button("Compact now…") { confirmingCompaction = true }.buttonStyle(.dockSecondary)
+                }
+            }
+            .disabled(busy)
+            .help(busy ? "Available when Hermes finishes this turn." : "Replace earlier messages with a summary.")
+            .dockPadding(.top, 4)
         }
     }
 
@@ -1308,7 +1403,6 @@ private struct SessionContextRing: View {
             }
             detailRow("API calls", usage.calls.formatted())
             if let hit = usage.cacheHitPercent { detailRow("Cache hit", "\(hit)%") }
-            if usage.compactions > 0 { detailRow("Compactions", usage.compactions.formatted()) }
             if let speed = SessionTokenFormatting.speed(
                 tokensPerSecond: usage.tokensPerSecond, latency: usage.averageLatencySeconds)
             {

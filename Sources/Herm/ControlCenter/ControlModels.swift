@@ -1290,6 +1290,89 @@ struct SessionContextSummary: Equatable {
     var contextEstimated: Bool = false
     /// Nil when Hermes sent no manifest (no live agent or an older runtime); [] means none were found.
     var files: [SessionContextFile]? = nil
+
+    /// Tokens in the measured prompt that the category estimate does not account for.
+    var unlistedTokens: Int { max(0, contextUsed - categories.reduce(0) { $0 + $1.tokens }) }
+}
+
+/// The `compression` settings that decide when Hermes compacts. Hermes keeps the live
+/// trigger to itself, so Herm derives it from the same settings and labels it an estimate.
+struct HermesCompactionPolicy: Equatable {
+    let enabled: Bool
+    let threshold: Double
+    let tokenCap: Int?
+    let modelThresholds: [String: Double]
+    let usesBuiltInEngine: Bool
+
+    /// Nil when `config.get` returned no configuration.
+    init?(config: [String: Any]?) {
+        guard let config else { return nil }
+        let compression = config["compression"] as? [String: Any] ?? [:]
+        func number(_ value: Any?) -> Double? {
+            (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init)
+        }
+        switch compression["enabled"] {
+        case let flag as Bool: enabled = flag
+        case let text as String: enabled = ["true", "1", "yes", "on"].contains(text.lowercased())
+        default: enabled = true
+        }
+        threshold = number(compression["threshold"]) ?? 0.5
+        tokenCap = number(compression["threshold_tokens"]).flatMap { $0 >= 1 && $0 < 1e12 ? Int($0) : nil }
+        modelThresholds = (compression["model_thresholds"] as? [String: Any] ?? [:]).compactMapValues(number)
+        let engine = (config["context"] as? [String: Any])?["engine"] as? String ?? ""
+        usesBuiltInEngine = ["", "compressor", "default"].contains(engine)
+    }
+
+    // ponytail: mirrors Hermes' ContextCompressor._derive_trigger without the output reservation or the
+    // summary model's own limit; delete once `session.context_breakdown` reports `compression_threshold_tokens`.
+    func triggerTokens(model: String, provider: String, window: Int) -> Int? {
+        guard enabled, usesBuiltInEngine, window > 0 else { return nil }
+        let provider = provider.lowercased()
+        let override = modelThresholds.compactMap { key, value -> (rank: (Int, Int), value: Double)? in
+            let parts = key.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 1 { return model.contains(key) ? ((key.count, 0), value) : nil }
+            guard parts[0].trimmingCharacters(in: .whitespaces).lowercased() == provider, model.contains(parts[1])
+            else { return nil }
+            return ((parts[1].count, 1), value)
+        }.max { $0.rank < $1.rank }?.value
+        // Hermes replaces the general ratio on these routes with values it does not publish.
+        let hasHiddenRatio = provider == "openai-codex" || model.lowercased().contains("trinity-large-thinking")
+        guard var ratio = override ?? (hasHiddenRatio ? nil : threshold), ratio > 0, ratio.isFinite else { return nil }
+        if window < 512_000 { ratio = max(ratio, 0.75) }
+        let share = Int(Double(window) * min(ratio, 1))
+        let ceiling = Int(Double(window) * 0.85)
+        var trigger = max(share, 64_000)
+        if trigger > share, trigger > ceiling { trigger = max(share, ceiling) }
+        if trigger >= window { trigger = ceiling }
+        return min(trigger, tokenCap ?? trigger)
+    }
+}
+
+/// Observed only by the context ring, so a compaction does not redraw every `DockModel` reader.
+@MainActor
+final class SessionCompactionState: ObservableObject {
+    @Published var policy: (sessionID: String, policy: HermesCompactionPolicy)?
+    @Published var last: SessionCompactionRecord?
+}
+
+/// A compaction this window saw happen. Shown only once a smaller reading confirms it.
+struct SessionCompactionRecord: Equatable {
+    let sessionID: String
+    let isManual: Bool
+    var beforeTokens: Int?
+    var completedAt: Date?
+    var afterTokens: Int?
+
+    var confirmedReduction: (before: Int, after: Int)? {
+        guard completedAt != nil, let beforeTokens, let afterTokens, afterTokens < beforeTokens else { return nil }
+        return (beforeTokens, afterTokens)
+    }
+
+    /// Hermes' own figure from a progress line such as "Preflight compression: ~120,000 tokens >= …".
+    static func reportedTokens(in text: String) -> Int? {
+        guard let match = text.firstMatch(of: /~([0-9][0-9,]*) tokens/) else { return nil }
+        return Int(match.1.filter { $0 != "," })
+    }
 }
 
 /// One instruction file Hermes considered for the system prompt (`context_files`).

@@ -1414,14 +1414,19 @@ extension DockModel {
                 // `compacting`, including the stored compression-feasibility warning it
                 // replays on a session's first turn. Only real progress lines count.
                 let text = payload["text"] as? String ?? ""
-                let isProgress = ["Compacting context", "Preflight compression", "— compacting ~"].contains {
-                    text.contains($0)
-                }
-                guard payload["kind"] as? String == "compressing" || isProgress else { break }
+                let isProgress = [
+                    "Compacting context", "Preflight compression", "Pre-API compression", "— compacting ~",
+                ].contains { text.contains($0) }
+                let isManual = payload["kind"] as? String == "compressing"
+                guard isManual || isProgress else { break }
+                recordCompactionProgress(text, isManual: isManual)
                 recordTurnCompaction(isComplete: false)
                 compactingSessionID = sessionID
             case "compacted", "ready":
-                if compactingSessionID != nil { recordTurnCompaction(isComplete: true) }
+                if compactingSessionID != nil {
+                    recordTurnCompaction(isComplete: true)
+                    if compaction.last?.sessionID == compactingSessionID { compaction.last?.completedAt = Date() }
+                }
                 compactingSessionID = nil
                 refreshSessionTokenUsage()
             case "process":

@@ -331,6 +331,33 @@ extension DockModel {
         let summary = ControlCenterModel.parseSessionUsage(usage)
         guard let used = summary.contextUsed, let max = summary.contextMax, used > 0, max > 0 else { return }
         sessionContextUsage = (id, used, max)
+        // Hermes omits these fields after a compaction until the next call measures the shorter prompt.
+        if let record = compaction.last, record.sessionID == id, record.completedAt != nil, record.afterTokens == nil,
+            let before = record.beforeTokens, used < before
+        {
+            compaction.last?.afterTokens = used
+        }
+    }
+
+    func recordCompactionProgress(_ text: String, isManual: Bool) {
+        guard let id = sessionID else { return }
+        let reported = SessionCompactionRecord.reportedTokens(in: text)
+        if let record = compaction.last, record.sessionID == id, record.completedAt == nil, compactingSessionID == id {
+            if let reported { compaction.last?.beforeTokens = reported }
+            return
+        }
+        let measured = sessionContextUsage.flatMap { $0.sessionID == id ? $0.used : nil }
+        compaction.last = SessionCompactionRecord(
+            sessionID: id, isManual: isManual, beforeTokens: reported ?? measured)
+    }
+
+    func refreshCompactionPolicy() async {
+        guard let id = sessionID, !id.isEmpty,
+            let result = try? await sessionRPCClient.request(
+                HermesFeatureIDs.ID.configGet.rawValue, params: scopedSessionParams(["key": "full"])),
+            sessionID == id, let policy = HermesCompactionPolicy(config: result["config"] as? [String: Any])
+        else { return }
+        compaction.policy = (id, policy)
     }
 
     // ponytail: ~4 chars/token heuristic for the live stream; session.usage replaces it at turn end.

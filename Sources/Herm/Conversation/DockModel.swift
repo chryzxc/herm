@@ -663,6 +663,7 @@ final class DockModel: ObservableObject {
     /// right after a compaction until the next API call measures again, so
     /// the previous reading is kept rather than cleared.
     @Published var sessionContextUsage: (sessionID: String, used: Int, max: Int)?
+    let compaction = SessionCompactionState()
     /// Set by `status.update` `compacting`/`compressing`, cleared by
     /// `compacted`/`ready` or turn end.
     @Published var compactingSessionID: String?

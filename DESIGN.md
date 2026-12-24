@@ -5024,9 +5024,13 @@ A gauge icon opens the provider list when a reading is unavailable or in a group
 where a room can use several providers.
 
 The context usage ring shares the quota ring’s diameter and hit area. It centers
-a stack icon and shows a loading indicator during compaction. The percentage is
-available in the details popover and VoiceOver label. The popover uses a fixed
-scrollable frame so its placement stays stable as details load.
+a stack icon and shows a loading indicator during compaction. It fills toward the
+point where Hermes compacts, which can sit far below the model’s window, and falls
+back to the window when that point is unknown. The percentage is available in the
+details popover and VoiceOver label. The popover uses a fixed scrollable frame so its
+placement stays stable as details load. It labels a start point derived from settings
+as an estimate, lists measured tokens the category estimate misses as Not itemized,
+and shows a last compaction only after a smaller reading confirms it.
 The quota and context hit areas sit directly beside each other in the composer.
 
 Session and group composer toolbars add the tight spacing token at both sides and
