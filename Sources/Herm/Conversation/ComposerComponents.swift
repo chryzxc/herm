@@ -146,7 +146,7 @@ struct ComposerInputSurface: ViewModifier {
                 shape.dockInputFill()
                     .overlay {
                         if isRecording && !reduceMotion && theme.style.animates {
-                            TimelineView(.dockMotion()) { timeline in
+                            DockMotionTimeline { timeline in
                                 shape.stroke(
                                     Color.dockDestructive.opacity(
                                         ComposerRecordingPulse.opacity(at: timeline.date, animates: true)),

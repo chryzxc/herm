@@ -519,11 +519,9 @@ struct SessionTraceCanvas: View {
     {
         // The shared clock holds through a live scroll and while no Herm window
         // is on screen; `.animation` kept ticking through both.
-        TimelineView(
-            .dockMotion(
-                rate: animates ? 10 : 1,
-                paused: !isVisible || (!live && replay?.resumedAt == nil)
-            )
+        DockMotionTimeline(
+            rate: animates ? 10 : 1,
+            paused: !isVisible || (!live && replay?.resumedAt == nil)
         ) { content($0.date) }
     }
 

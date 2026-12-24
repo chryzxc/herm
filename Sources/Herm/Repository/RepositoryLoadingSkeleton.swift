@@ -15,7 +15,7 @@ struct RepositoryShimmerBlock: View {
 
     var body: some View {
         let animates = DockMotion.isEnabled(reduceMotion: reduceMotion) && hostVisible
-        TimelineView(.dockMotion(rate: 15, paused: !animates)) { context in
+        DockMotionTimeline(rate: 15, paused: !animates) { context in
             let breath = animates ? DockMotionSchedule.breath(context.date, period: 2.4) : 0
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(Color.dockSurface4.opacity(0.30 - 0.14 * breath))

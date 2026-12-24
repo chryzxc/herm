@@ -5,11 +5,13 @@ Rejects patterns that have caused frame drops, idle CPU, or battery drain:
 
 * `repeatForever` animations and cyclic `.phaseAnimator` (no `trigger:`):
   both render at the display's full refresh rate (120 Hz on ProMotion).
-  Use `TimelineView(.dockMotion(rate:paused:))` to share tick instants or
+  Use `DockMotionTimeline(rate:paused:)` to share tick instants or
   use a native layer animation for compositing-only effects.
-* `TimelineView(.animation...)`: same per-frame cost; use `.dockMotion`.
-* `TimelineView(.periodic(... by: <1s))`: use `.dockMotion` to share tick
-  instants and reduce updates off screen.
+* `TimelineView(.animation...)`: same per-frame cost; use
+  `DockMotionTimeline`.
+* `TimelineView(.periodic(... by: <1s))`: use `DockMotionTimeline`.
+* `TimelineView(.dockMotion(...))` above 2 Hz: any `TimelineView` that fast
+  lays out its whole window on every display refresh. Use `DockMotionTimeline`.
 * Indeterminate `ProgressView`: use `DockLoadingIndicator` so indeterminate
   states share the theme and visibility rules.
 * Allocate-and-use formatters (`ISO8601DateFormatter().date(...)`): building
@@ -43,11 +45,15 @@ FORMATTERS = (
 LINE_RULES: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(r'\.repeatForever\s*\('),
-        'repeatForever renders at full refresh rate and never stops; use TimelineView(.dockMotion(rate:paused:))',
+        'repeatForever renders at full refresh rate and never stops; use DockMotionTimeline(rate:paused:)',
     ),
     (
         re.compile(r'TimelineView\s*\(\s*\.animation\b'),
-        'TimelineView(.animation) renders every display frame; use .dockMotion(rate:paused:)',
+        'TimelineView(.animation) renders every display frame; use DockMotionTimeline(rate:paused:)',
+    ),
+    (
+        re.compile(r'\.dockMotion\s*\((?!\s*rate:\s*[12]\s*[,)])'),
+        'a TimelineView above 2 Hz lays out its window every display frame; use DockMotionTimeline(rate:paused:)',
     ),
     (
         re.compile(r'\b(?:' + FORMATTERS + r')\(\)\s*\.'),
@@ -96,11 +102,11 @@ def violations(source: str) -> list[tuple[int, str]]:
                 found.append((index + 1, message))
         periodic = PERIODIC.search(line)
         if periodic and float(periodic.group(1)) < 1:
-            found.append((index + 1, 'sub-second TimelineView(.periodic) is motion; use .dockMotion(rate:paused:)'))
+            found.append((index + 1, 'sub-second TimelineView(.periodic) is motion; use DockMotionTimeline(rate:paused:)'))
         if PHASE_ANIMATOR.search(line):
             call = ' '.join(code(item) for item in lines[index : index + 3])
             if 'trigger:' not in call:
-                found.append((index + 1, 'cyclic phaseAnimator loops forever at full refresh rate; pass trigger: or use .dockMotion'))
+                found.append((index + 1, 'cyclic phaseAnimator loops forever at full refresh rate; pass trigger: or use DockMotionTimeline'))
         if REPEATING_TIMER.search(line):
             window = ' '.join(code(item) for item in lines[index : index + TIMER_WINDOW])
             if 'tolerance' not in window:

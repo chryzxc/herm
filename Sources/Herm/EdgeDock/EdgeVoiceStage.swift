@@ -680,7 +680,7 @@ struct EdgeVoiceWidgetOrb: View {
     }
 
     private var sphere: some View {
-        TimelineView(.dockMotion(paused: reduceMotion || mode == .idle || !active)) { context in
+        DockMotionTimeline(paused: reduceMotion || mode == .idle || !active) { context in
             let time = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
             let turn = time * (mode == .thinking ? 260 : 70)
             let loud = mode == .idle ? 0 : min(1, Double(level.level) * 1.6)
@@ -723,7 +723,7 @@ private struct EdgeVoiceSignal: View {
 
     var body: some View {
         let moving = DockMotion.isEnabled(reduceMotion: reduceMotion)
-        TimelineView(.dockMotion(rate: 20, paused: !moving)) { context in
+        DockMotionTimeline(rate: 20, paused: !moving) { context in
             let time = moving ? context.date.timeIntervalSinceReferenceDate : 0
             let input = moving ? min(1, max(0, Double(level.level) * 1.6)) : 0
             Canvas { graphics, size in

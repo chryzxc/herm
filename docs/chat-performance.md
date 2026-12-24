@@ -1206,10 +1206,11 @@ persistence, SwiftUI layout, and real app frame pacing.
 
 | Pattern | Use instead |
 |---|---|
-| `.repeatForever(` | `TimelineView(.dockMotion(rate:paused:))` + `DockMotionSchedule` |
-| `.phaseAnimator(` without `trigger:` | `trigger:`, or `.dockMotion` |
-| `TimelineView(.animation…)` | `.dockMotion(rate:paused:)` |
-| `TimelineView(.periodic(… by: <1))` | `.dockMotion(rate:paused:)` |
+| `.repeatForever(` | `DockMotionTimeline(rate:paused:)` + `DockMotionSchedule` |
+| `.phaseAnimator(` without `trigger:` | `trigger:`, or `DockMotionTimeline` |
+| `TimelineView(.animation…)` | `DockMotionTimeline(rate:paused:)` |
+| `TimelineView(.periodic(… by: <1))` | `DockMotionTimeline(rate:paused:)` |
+| `TimelineView(.dockMotion(…))` above 2 Hz | `DockMotionTimeline(rate:paused:)` |
 | `XFormatter().…` (allocate and use) | `ISO8601Parsing`, or a stored static formatter |
 | repeating `Timer` without `tolerance` | set `timer.tolerance` / pass `tolerance:` |
 
@@ -1245,3 +1246,28 @@ Release build. For a paired battery run, hold Low Power Mode and display refresh
 rate constant; compare visible foreground, visible behind another app, and
 hidden. Include Herm, WindowServer, and browser helper CPU and wakeups, browser
 typing and resizing, and foreground/background animation timing.
+
+## Motion clocks and roster polls — 24 December 2026
+
+A SwiftUI trace of an idle debug build recorded 4,278 layout invalidations in
+8.9 seconds, all from native hosts of decorative motion marking their parent
+for layout. A standalone probe isolated the cause: a `TimelineView` at 4 Hz or
+more lays its hosting view out on every display refresh, whatever its rate.
+
+| Probe, one 15 fps view | Outer layouts per second |
+| --- | ---: |
+| `TimelineView`, static content | 120 |
+| `TimelineView`, inside a scroll view | 238 |
+| `TimelineView` at 1–2 Hz | 1–2 |
+| `DockMotionTimeline`, either layout | 14–16 |
+
+The clock is a display link. A `Timer` in the same probe delivered 5–15 of its
+15 ticks, because macOS runs timers late in a process that is not in front.
+
+- `DockMotionTimeline` replaces `TimelineView(.dockMotion(…))` above 2 Hz.
+  `DockMotionClock` runs one display link per rate, stops with its last visible view
+  and keeps the `DockMotionBudget` hold. `check-perf-contract.py` rejects the
+  old form.
+- A changed Bot roster redraws the workspace: one background poll held the main
+  thread for 99 ms in the same trace. Background polls now publish after input
+  settles. Forced refreshes and the first load do not wait.

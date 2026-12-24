@@ -15,6 +15,8 @@ class PerfContractTests(unittest.TestCase):
             'withAnimation(.easeInOut(duration: 1).repeatForever(autoreverses: true)) { on = true }',
             'TimelineView(.animation(minimumInterval: 0.1, paused: false)) { _ in }',
             'TimelineView(.periodic(from: .now, by: 0.5)) { _ in }',
+            'TimelineView(.dockMotion(rate: 15, paused: !animates)) { _ in }',
+            'TimelineView(.dockMotion()) { _ in }',
             'Circle().phaseAnimator([false, true]) { view, on in view }',
         ]:
             with self.subTest(source=source):
@@ -22,7 +24,8 @@ class PerfContractTests(unittest.TestCase):
 
     def test_allows_scheduled_motion(self):
         for source in [
-            'TimelineView(.dockMotion(rate: 15, paused: !animates)) { _ in }',
+            'DockMotionTimeline(rate: 15, paused: !animates) { _ in }',
+            'TimelineView(.dockMotion(rate: 1, paused: !live)) { _ in }',
             'TimelineView(.periodic(from: .now, by: 60)) { _ in }',
             'Circle().phaseAnimator([false, true], trigger: count) { view, on in view }',
             '/// `repeatForever` ran at 120Hz, so this uses the shared clock.',

@@ -117,7 +117,7 @@ struct ComposerEffortSlider<Trailing: View>: View {
     @ViewBuilder
     private var effects: some View {
         if DockMotion.isEnabled(reduceMotion: reduceMotion), isFast || variant >= .high {
-            TimelineView(.dockMotion()) { timeline in
+            DockMotionTimeline { timeline in
                 Canvas { context, size in
                     let time = timeline.date.timeIntervalSinceReferenceDate
                     if isFast {

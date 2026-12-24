@@ -229,7 +229,7 @@ private struct BotActivityPulse: View {
     // Shared dock clock: a phaseAnimator per pill ran its own display-rate
     // phase, so several working bots rendered the window every frame.
     var body: some View {
-        TimelineView(.dockMotion(rate: 15, paused: reduceMotion)) { context in
+        DockMotionTimeline(rate: 15, paused: reduceMotion) { context in
             let phase = reduceMotion ? 1 : 1 - 0.65 * DockMotionSchedule.breath(context.date, period: 1.6)
             Circle().fill(color)
                 .frame(width: 5, height: 5)

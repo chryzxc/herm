@@ -47,7 +47,7 @@ struct DockBotFrameClock<Content: View>: View {
             content(externalFrame)
         } else {
             let moves = isActive && hostVisible && !hostResizing && !reduceMotion
-            TimelineView(.dockMotion(rate: 15, paused: !moves)) { context in
+            DockMotionTimeline(rate: 15, paused: !moves) { context in
                 let frame = DockBotIndicatorFrame(date: context.date, moves: moves)
                 content(frame).environment(\.dockBotIndicatorFrame, frame)
             }

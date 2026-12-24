@@ -624,7 +624,7 @@ struct BotMotion<Content: View>: View {
     @ViewBuilder private func expression(moving: Bool, angle: Double) -> some View {
         if moving {
             let phase = Double(BotAvatarPresentation.seed(for: id) % 1000) / 100
-            TimelineView(.dockMotion(rate: busy ? 15 : 10)) { context in
+            DockMotionTimeline(rate: busy ? 15 : 10) { context in
                 content(.at(context.date.timeIntervalSinceReferenceDate + phase, busy: busy), angle)
             }
         } else {

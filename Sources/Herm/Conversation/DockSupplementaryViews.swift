@@ -151,7 +151,7 @@ struct VoiceOrbView: View {
             // Idle keeps a slow breathing cadence unless the pointer is engaging it.
             // Both rates ride the shared clock so the orb never adds its own renders.
             GeometryReader { proxy in
-                TimelineView(.dockMotion(rate: mode == .idle && !isHovering ? 15 : 30)) { context in
+                DockMotionTimeline(rate: mode == .idle && !isHovering ? 15 : 30) { context in
                     let time = context.date.timeIntervalSinceReferenceDate
                     orb(motion.advance(to: time, mode: mode, level: Double(audioLevel)), time: time)
                 }
@@ -385,7 +385,7 @@ struct MicWaveform: View {
 
     var body: some View {
         if isActive && !reduceMotion {
-            TimelineView(.dockMotion(rate: 10)) { context in
+            DockMotionTimeline(rate: 10) { context in
                 waveform(at: context.date.timeIntervalSinceReferenceDate)
             }
         } else {

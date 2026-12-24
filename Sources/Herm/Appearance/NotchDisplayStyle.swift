@@ -243,7 +243,7 @@ struct EdgeNotchStatusIndicator: View {
     private func statusMark(_ m: Mark, botID: String? = nil) -> some View {
         let workingSweep = m == .working && style != .ring && !(style == .count && activity.workingCount > 0)
         if animates && style != .bots && (workingSweep || m == .blocked) {
-            TimelineView(.dockMotion(rate: workingSweep ? 30 : 15)) { timeline in
+            DockMotionTimeline(rate: workingSweep ? 30 : 15) { timeline in
                 mark(m, timeline.date.timeIntervalSinceReferenceDate, botID: botID)
             }
         } else {

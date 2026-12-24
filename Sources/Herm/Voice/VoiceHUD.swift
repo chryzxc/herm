@@ -552,7 +552,7 @@ private struct HUDScan: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay {
             if active, !reduceMotion {
-                TimelineView(.dockMotion(paused: false)) { context in
+                DockMotionTimeline(paused: false) { context in
                     let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
                     GeometryReader { geometry in
                         let band = geometry.size.width * 0.45
@@ -1247,7 +1247,7 @@ struct VoiceSubagentOrbs: View {
                     : running ? .dockAccent : .dockSuccess
                 VStack(spacing: 4) {
                     // Shared clock: a cyclic phaseAnimator per orb ran at the display rate.
-                    TimelineView(.dockMotion(rate: 15, paused: !(running && animates))) { context in
+                    DockMotionTimeline(rate: 15, paused: !(running && animates)) { context in
                         let pulse = running && animates ? DockMotionSchedule.breath(context.date, period: 1.4) : 0
                         Circle()
                             .fill(

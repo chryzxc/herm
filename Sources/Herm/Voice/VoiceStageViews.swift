@@ -88,7 +88,7 @@ struct VoiceWaveHalo<S: InsettableShape>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.dockMotion(paused: reduceMotion || !active)) { context in
+        DockMotionTimeline(paused: reduceMotion || !active) { context in
             let loud = active && !reduceMotion ? Double(level.level) : 0
             let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate * 40
             let light = AngularGradient(

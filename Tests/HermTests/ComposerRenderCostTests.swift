@@ -23,8 +23,8 @@ struct ComposerRenderCostTests {
         let slider = try source("Sources/Herm/Conversation/ComposerEffortSlider.swift")
         #expect(!composer.contains("isComposerPulsing"))
         #expect(!composer.contains("repeatForever"))
-        #expect(surface.contains("TimelineView(.dockMotion())"))
-        #expect(slider.contains("TimelineView(.dockMotion())"))
+        #expect(surface.contains("DockMotionTimeline {"))
+        #expect(slider.contains("DockMotionTimeline {"))
         #expect(!slider.contains("TimelineView(.animation)"))
     }
 }

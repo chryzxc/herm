@@ -348,7 +348,7 @@ private struct BotStatusMotionModifier: ViewModifier {
                 .botFaceFrame(size)
                 .id(size)
             } else if let hopAt, moves {
-                TimelineView(.dockMotion(rate: 30)) { context in
+                DockMotionTimeline(rate: 30) { context in
                     BotWorkingPose.reaction(at: context.date.timeIntervalSince(hopAt), variation: 0)
                         .adjusted(intensity).applied(to: content, size: size)
                 }
