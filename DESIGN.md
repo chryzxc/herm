@@ -6318,7 +6318,7 @@ and confirm the same gateway connection, record, and execution generation before
 
 Shared diffs use the existing Dock canvas and code tokenizer. Newly opened files start at horizontal offset zero after the line-number gutter is laid out. File navigation remains
 flat, with a 220–360pt expanded navigator and a compact picker in narrow contexts.
-Split presentation falls back to unified below 680pt without changing the preference. Both split panes scroll vertically together without requiring focus. Split rows use the taller rendered line so corresponding old and new lines stay aligned when code wraps. Large split and unified diffs measure wrapping in the background and update during resizing. Split columns update together. Horizontal positions remain independent.
+Split presentation falls back to unified below 520pt without changing the preference. Both split panes scroll vertically together without requiring focus. Split rows use the taller rendered line so corresponding old and new lines stay aligned when code wraps. Large split and unified diffs measure wrapping in the background and update during resizing. Split columns update together. Horizontal positions remain independent.
 Full-width expanded review headers reserve the navigation rail plus traffic-light
 clearance. File titles show the filename with its parent path as supporting text.
 Diff toolbars use the standard Unified/Split tab treatment and 28pt shared
@@ -6329,7 +6329,7 @@ Long-line wrapping defaults to on in shared diffs, pull request reviews, and the
 repository code editor. Keep the wrap controls available and honor saved preferences.
 The code editor shares its line index with the status bar and updates that index
 from native text edits.
-Unified/Split choices reflect the visible layout. Panes under 680pt and one-sided
+Unified/Split choices reflect the visible layout. Panes under 520pt and one-sided
 diffs disable Split and
 render a single full-width source pane. Escape closes the expanded file review.
 

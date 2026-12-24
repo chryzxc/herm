@@ -54,7 +54,9 @@ struct SharedDiffView: View {
         let document = state.document(path: path, patch: patch)
         return comparison?.documentID(document) ?? document.identity
     }
-    private var canSplit: Bool { document.supportsSplitView && availableWidth >= 680 }
+    /// Narrowest pane where two wrapped code columns stay readable.
+    static let minimumSplitWidth: CGFloat = 520
+    private var canSplit: Bool { document.supportsSplitView && availableWidth >= Self.minimumSplitWidth }
 
     private var document: DiffDocument { state.document(path: path, patch: state.contextPatch ?? patch) }
 
@@ -118,6 +120,7 @@ struct SharedDiffView: View {
         .onDisappear {
             WorkspacePresentationStore.shared.saveReferences(state.viewport.metadata, identity: viewportIdentity)
         }
+        .onChange(of: preferredSplit) { _, _ in state.splitOverride = nil }
         .onChange(of: patch) { _, _ in
             state.contextPatch = nil
             state.contextLines = 3
@@ -276,7 +279,8 @@ struct SharedDiffView: View {
     private var canvas: some View {
         GeometryReader { geometry in
             NativeDiffCanvas(
-                document: document, split: (state.splitOverride ?? preferredSplit) && geometry.size.width >= 680,
+                document: document,
+                split: (state.splitOverride ?? preferredSplit) && geometry.size.width >= Self.minimumSplitWidth,
                 wraps: state.wrapsOverride ?? wraps, wordDiffs: wordDiffs, findRequest: state.findRequest,
                 reveal: hunkTarget ?? reveal, viewport: state.viewport,
                 blame: state.showsBlame ? state.blame : DiffBlame(),
