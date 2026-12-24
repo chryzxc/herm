@@ -24,6 +24,12 @@ struct ClarifyQuestion: Equatable {
         }
     }
 
+    /// The response-frame result Hermes' clarify wait reads: `{answers: {qid: answer}}`. Any other
+    /// shape (such as `{answer}`) settles the request as cancelled. A single clarify question is `q0`.
+    nonisolated static func responseResult(_ answer: String) -> [String: Any] {
+        ["answers": ["q0": answer]]
+    }
+
     /// Hermes' clarify tool reads a multi-select answer as a JSON array.
     static func multiSelectAnswer(_ selection: [String]) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: selection)) ?? Data("[]".utf8)

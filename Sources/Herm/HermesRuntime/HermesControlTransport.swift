@@ -1012,7 +1012,8 @@ final class HermesControlRPC {
     }
     func respondToClarification(requestID: String, answer: String) async throws -> [String: Any] {
         try await client.request(
-            HermesFeatureIDs.ID.clarifyRespond.rawValue, params: ["id": requestID, "result": ["answer": answer]])
+            HermesFeatureIDs.ID.clarifyRespond.rawValue,
+            params: ["id": requestID, "result": ClarifyQuestion.responseResult(answer)])
     }
     func delegationStatus() async throws -> [String: Any] {
         try await client.request(HermesFeatureIDs.ID.delegationStatus.rawValue, params: [:])

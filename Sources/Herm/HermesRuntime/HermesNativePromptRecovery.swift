@@ -79,10 +79,12 @@ enum HermesNativePromptRecovery {
             params["execution_generation"] == nil || params["execution_generation"] as? Int == generation
         else { throw HermesNativeChatAdapter.Invalid.request }
         let key = [profile, session, String(generation), id]
-        let answer = (params["result"] as? [String: Any])?["answer"] as? String ?? params["answer"] as? String
+        let answers = (params["result"] as? [String: Any])?["answers"] as? [String: String]
+        let answer = answers?.values.first ?? params["answer"] as? String
         if !approval, let questions = prompt["questions"] as? [[String: Any]] {
             let question =
                 params["question_id"] as? String ?? (questions.count == 1 ? questions.first?["qid"] as? String : nil)
+                ?? answers?.keys.first
             guard let question, let answer, questions.contains(where: { $0["qid"] as? String == question }) else {
                 throw HermesNativeChatAdapter.Invalid.request
             }

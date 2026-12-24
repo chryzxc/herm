@@ -115,7 +115,9 @@ extension DockModel {
         guard isCurrent(), matchesExpectedApproval() else { return nil }
         let allowed: Bool
         if freeText {
-            allowed = attention.status == .needsClarification
+            allowed =
+                attention.status == .needsClarification
+                && (pendingClarificationsBySessionID[request.sessionID]?.batch.count ?? 0) <= 1
         } else if inlineApproval && attention.status == .needsApproval {
             allowed = pendingApprovalsBySessionID[request.sessionID]?.presentation.choices.contains(choice) == true
         } else {
@@ -141,23 +143,27 @@ extension DockModel {
                     attentionAnswers[request] = .failed(choice, "Approval changed before submission.")
                     return false
                 }
-                var params: [String: Any]
-                let method: String
-                if attention.status == .needsApproval {
-                    method = HermesFeatureIDs.ID.approvalRespond.rawValue
-                    params = ["session_id": request.sessionID, "request_id": request.requestID, "choice": choice]
-                } else {
-                    method = HermesFeatureIDs.ID.clarifyRespond.rawValue
-                    params = ["id": request.requestID, "result": ["answer": choice]]
-                    if sessionRPCClient.nativeVerified { params["session_id"] = request.sessionID }
-                }
+                var params: [String: Any] = [:]
                 if let profile = request.profileID { params["profile"] = profile }
-                if attention.status == .needsApproval, let generation = request.executionGeneration {
+                if attention.status == .needsClarification {
+                    if sessionRPCClient.nativeVerified { params["session_id"] = request.sessionID }
+                    let result = try await sendClarifyAnswer(
+                        choice, requestID: request.requestID,
+                        questionID: pendingClarificationsBySessionID[request.sessionID]?.current?.id,
+                        target: request, scope: params)
+                    return try settleNotchClarification(
+                        request, choice: choice, result: result, responseGeneration: responseGeneration)
+                }
+                let method = HermesFeatureIDs.ID.approvalRespond.rawValue
+                params["session_id"] = request.sessionID
+                params["request_id"] = request.requestID
+                params["choice"] = choice
+                if let generation = request.executionGeneration {
                     params["execution_generation"] = generation
                     if expectedApproval != nil, request.profileID == nil { params["profile"] = "default" }
                 }
                 let result: [String: Any]
-                if attention.status == .needsApproval, gatewaySettings.mode == .ssh, !sessionRPCClient.nativeVerified,
+                if gatewaySettings.mode == .ssh, !sessionRPCClient.nativeVerified,
                     request.executionGeneration != nil
                         || HermesNativePromptRecovery.isTranslatedApproval(
                             pendingApprovalsBySessionID[request.sessionID]?.serverRequestID,
@@ -187,7 +193,7 @@ extension DockModel {
                     }
                 } else if let generation = request.executionGeneration, !sessionRPCClient.nativeVerified {
                     result = try await HermesNativePromptRecovery.respond(
-                        using: sessionRPCClient, approval: attention.status == .needsApproval,
+                        using: sessionRPCClient, approval: true,
                         session: request.sessionID, profile: params["profile"] as? String, promptID: request.requestID,
                         generation: generation, value: choice)
                 } else {
@@ -197,40 +203,11 @@ extension DockModel {
                     // A settlement event can remove the card before the matching reply arrives.
                     return expectedApproval != nil && result["resolved"] as? Int == 1
                 }
-                let expired: Bool
-                if attention.status == .needsApproval {
-                    guard let resolved = result["resolved"] as? Int, resolved >= 0 else {
-                        throw HermesGateway.GatewayError.malformedResponse
-                    }
-                    expired = resolved == 0
-                    resolveApproval(for: request.sessionID, requestID: request.requestID, resumesWork: !expired)
-                } else {
-                    guard let answerStatus = result["status"] as? String, ["ok", "expired"].contains(answerStatus)
-                    else {
-                        throw HermesGateway.GatewayError.malformedResponse
-                    }
-                    expired = answerStatus == "expired"
-                    markClarificationResolved(request.requestID)
-                    _ = removePendingClarification(for: request.sessionID, requestID: request.requestID)
-                    guard showsClarification(request) else { return false }
-                    guard sessionResumeGeneration == responseGeneration else {
-                        clearAnsweredClarification()
-                        return !expired
-                    }
-                    let shownChoice =
-                        clarificationChoices.contains(choice) ? ClarifyQuestion.undecoratedAnswer(choice) : choice
-                    showClarification(nil)
-                    if !expired {
-                        appendClarificationAnswer(ChatMessage(role: .user, text: shownChoice))
-                        resumeClarifiedTurn()
-                        setInFlightBotActivityWorking(for: request.sessionID)
-                    } else {
-                        status = .idle
-                        isSending = false
-                        clarificationResponseError = "This question expired before Hermes received an answer."
-                    }
+                guard let resolved = result["resolved"] as? Int, resolved >= 0 else {
+                    throw HermesGateway.GatewayError.malformedResponse
                 }
-                return !expired
+                resolveApproval(for: request.sessionID, requestID: request.requestID, resumesWork: resolved > 0)
+                return resolved > 0
             } catch {
                 guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
                 if attention.status == .needsClarification, Self.clarificationIsClosed(error) {
@@ -242,6 +219,62 @@ extension DockModel {
                 return false
             }
         }
+    }
+
+    /// The one wire path for a clarify answer: chat card, voice, notch and notification quick-reply.
+    /// A question id locks that question (`clarify.lock`; the last lock resolves the request). A canonical
+    /// prompt answers through `clarify.respond`. Otherwise the server request gets `{answers}`.
+    func sendClarifyAnswer(
+        _ answer: String, requestID: String, questionID: String?, target: AttentionRequest?, scope: [String: Any]
+    ) async throws -> [String: Any] {
+        if let questionID {
+            return try await sessionRPCClient.request(
+                HermesFeatureIDs.ID.clarifyLock.rawValue,
+                params: scope.merging(["request_id": requestID, "question_id": questionID, "answer": answer]) {
+                    _, new in new
+                })
+        }
+        if let target, target.requestID == requestID, let generation = target.executionGeneration,
+            !sessionRPCClient.nativeVerified
+        {
+            return try await HermesNativePromptRecovery.respond(
+                using: sessionRPCClient, approval: false, session: target.sessionID, profile: target.profileID,
+                promptID: requestID, generation: generation, value: answer)
+        }
+        return try await sessionRPCClient.request(
+            HermesFeatureIDs.ID.clarifyRespond.rawValue,
+            params: scope.merging(["id": requestID, "result": ClarifyQuestion.responseResult(answer)]) { _, new in new }
+        )
+    }
+
+    /// A notch answer to the request's only question settled it; mirror that into the open chat card.
+    private func settleNotchClarification(
+        _ request: AttentionRequest, choice: String, result: [String: Any], responseGeneration: Int
+    ) throws -> Bool {
+        guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
+        guard let answerStatus = result["status"] as? String, ["ok", "expired"].contains(answerStatus) else {
+            throw HermesGateway.GatewayError.malformedResponse
+        }
+        let expired = answerStatus == "expired"
+        markClarificationResolved(request.requestID)
+        _ = removePendingClarification(for: request.sessionID, requestID: request.requestID)
+        guard showsClarification(request) else { return false }
+        guard sessionResumeGeneration == responseGeneration else {
+            clearAnsweredClarification()
+            return !expired
+        }
+        let shownChoice = clarificationChoices.contains(choice) ? ClarifyQuestion.undecoratedAnswer(choice) : choice
+        showClarification(nil)
+        if !expired {
+            appendClarificationAnswer(ChatMessage(role: .user, text: shownChoice))
+            resumeClarifiedTurn()
+            setInFlightBotActivityWorking(for: request.sessionID)
+        } else {
+            status = .idle
+            isSending = false
+            clarificationResponseError = "This question expired before Hermes received an answer."
+        }
+        return !expired
     }
 
     /// Only a fresh authoritative pending-request read permits retry after a lost acknowledgment.
@@ -477,11 +510,9 @@ extension DockModel {
                 do {
                     let answerText = try await clarificationAnswer(
                         trimmed, images: images, sessionID: responseSessionID)
-                    let result = try await sessionRPCClient.request(
-                        HermesFeatureIDs.ID.clarifyLock.rawValue,
-                        params: responseScope.merging([
-                            "request_id": requestID, "question_id": batchQuestion.id, "answer": answerText,
-                        ]) { _, new in new })
+                    let result = try await sendClarifyAnswer(
+                        answerText, requestID: requestID, questionID: batchQuestion.id, target: responseTarget,
+                        scope: responseScope)
                     if closeExpiredVoiceQuestion(result) { return }
                     if result["status"] as? String == "expired" {
                         throw NSError(
@@ -529,29 +560,10 @@ extension DockModel {
             }
             do {
                 let answerText = try await clarificationAnswer(trimmed, images: images, sessionID: responseSessionID)
-                let answer: [String: Any]
-                if let batchQuestion {
-                    // The last batch lock resolves the whole request with every answer.
-                    answer = try await sessionRPCClient.request(
-                        HermesFeatureIDs.ID.clarifyLock.rawValue,
-                        params: responseScope.merging([
-                            "request_id": requestID, "question_id": batchQuestion.id, "answer": answerText,
-                        ]) { _, new in new })
-                } else if let target = responseTarget, target.requestID == requestID,
-                    let generation = target.executionGeneration, !sessionRPCClient.nativeVerified
-                {
-                    answer = try await HermesNativePromptRecovery.respond(
-                        using: sessionRPCClient, approval: false, session: target.sessionID,
-                        profile: target.profileID, promptID: target.requestID, generation: generation, value: answerText
-                    )
-                } else {
-                    answer = try await sessionRPCClient.request(
-                        HermesFeatureIDs.ID.clarifyRespond.rawValue,
-                        params: responseScope.merging([
-                            "id": requestID,
-                            "result": ["answer": answerText],
-                        ]) { _, new in new })
-                }
+                // The last batch lock resolves the whole request with every answer.
+                let answer = try await sendClarifyAnswer(
+                    answerText, requestID: requestID, questionID: batchQuestion?.id, target: responseTarget,
+                    scope: responseScope)
                 if closeExpiredVoiceQuestion(answer) { return }
                 if answer["status"] as? String == "expired" {
                     throw NSError(

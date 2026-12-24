@@ -544,7 +544,10 @@ struct ControlCenterAttentionTests {
         let clarificationCalls = client.calls.filter { $0.method == "request.answer" }
         #expect(clarificationCalls.count == 1)
         #expect(clarificationCalls.first?.params["id"] as? String == "clarify-response-42")
-        #expect((clarificationCalls.first?.params["result"] as? [String: Any])?["answer"] as? String == "production")
+        #expect(
+            (clarificationCalls.first?.params["result"] as? [String: Any])?["answers"] as? [String: String] == [
+                "q0": "production"
+            ])
         #expect(model.attention.first?.state == .resolved)
     }
 

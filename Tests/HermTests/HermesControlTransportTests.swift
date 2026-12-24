@@ -442,7 +442,8 @@ struct HermesControlTransportTests {
 
         #expect(client.calls.last?.method == "request.answer")
         #expect(client.calls.last?.params["id"] as? String == "clarify-1")
-        #expect((client.calls.last?.params["result"] as? [String: Any])?["answer"] as? String == "Work")
+        #expect(
+            (client.calls.last?.params["result"] as? [String: Any])?["answers"] as? [String: String] == ["q0": "Work"])
         #expect(client.calls.last?.params["session_id"] == nil)
     }
 

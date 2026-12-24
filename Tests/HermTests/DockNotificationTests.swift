@@ -202,7 +202,7 @@ struct DockNotificationTests {
 
         let request = try #require(client.requests.first(where: { $0.method == "request.answer" }))
         #expect(request.params["id"] as? String == "clarify-123")
-        #expect((request.params["result"] as? [String: Any])?["answer"] as? String == "Work")
+        #expect((request.params["result"] as? [String: Any])?["answers"] as? [String: String] == ["q0": "Work"])
         #expect(model.clarificationQuestion == nil)
     }
 

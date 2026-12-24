@@ -922,7 +922,7 @@ struct AttentionAnswerTests {
         let params = try #require(rpc.requests.first { $0.0 == "request.answer" }?.1)
         #expect(params["profile"] as? String == "builder")
         #expect(params["id"] as? String == "question")
-        #expect((params["result"] as? [String: String])?["answer"] == "Staging")
+        #expect((params["result"] as? [String: Any])?["answers"] as? [String: String] == ["q0": "Staging"])
         rpc.pending?.resume(returning: ["status": "ok"])
         rpc.pending = nil
         try await waitUntil { model.sessionAttention["current"] == nil }

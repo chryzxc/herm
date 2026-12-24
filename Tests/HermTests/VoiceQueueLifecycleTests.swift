@@ -1170,7 +1170,7 @@ struct VoiceQueueLifecycleTests {
             #expect(answer.params["choice"] as? String == ApprovalChoice.deny)
         } else {
             let result = answer.params["result"] as? [String: Any]
-            #expect(result?["answer"] as? String == "Groceries")
+            #expect(result?["answers"] as? [String: String] == ["q0": "Groceries"])
         }
     }
 
@@ -1326,7 +1326,10 @@ struct VoiceQueueLifecycleTests {
         let answers = client.requests.filter { $0.method == HermesFeatureIDs.ID.clarifyRespond.rawValue }
         #expect(answers.count == 1)
         #expect(answers.first?.params["id"] as? String == "choose-browser")
-        #expect((answers.first?.params["result"] as? [String: Any])?["answer"] as? String == "Open Chrome")
+        #expect(
+            (answers.first?.params["result"] as? [String: Any])?["answers"] as? [String: String] == [
+                "q0": "Open Chrome"
+            ])
         #expect(!openedApp)
         #expect(model.draft == "Leave this draft alone.")
         #expect(model.clarificationQuestion == nil)
@@ -1355,7 +1358,8 @@ struct VoiceQueueLifecycleTests {
         for _ in 0..<100 where model.clarificationQuestion != nil { try await Task.sleep(for: .milliseconds(10)) }
         let answers = client.requests.filter { $0.method == method }
         #expect(answers.count == 1)
-        #expect((answers.first?.params["result"] as? [String: Any])?["answer"] as? String == "Family")
+        #expect(
+            (answers.first?.params["result"] as? [String: Any])?["answers"] as? [String: String] == ["q0": "Family"])
         #expect(!client.requests.contains { $0.method == "session.interrupt" })
         #expect(model.clarificationQuestion == nil)
     }

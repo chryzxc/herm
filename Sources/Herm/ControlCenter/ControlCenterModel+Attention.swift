@@ -49,6 +49,14 @@ extension ControlCenterModel {
                     guard !response.isEmpty else { return }
                     let requestID = reference.clarificationRequestID?.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard let rpc, let requestID, !requestID.isEmpty else { return }
+                    // The chat's own wire path when this runtime holds the question; the notch uses it too.
+                    if let dockModel, let sessionID = reference.sessionID,
+                        let target = dockModel.sessionAttention[sessionID]?.responseTarget,
+                        target.requestID == requestID
+                    {
+                        dockModel.answerAttention(target, choice: response, freeText: true)
+                        return
+                    }
                     _ = try await rpc.respondToClarification(requestID: requestID, answer: response)
                 case .stop:
                     guard let rpc else { return }
@@ -91,6 +99,12 @@ extension ControlCenterModel {
             } else if let recordID {
                 model.setLegacyApprovalAnswer(answer, id: recordID)
             }
+        }
+        // A targeted approval answers through the same path as the chat card and notch.
+        if let target = record?.target, model.sessionAttention[sessionID]?.responseTarget == target {
+            guard let sent = model.submitAttention(target, choice: choice, freeText: false, inlineApproval: false)
+            else { return false }
+            return await sent.value
         }
         setAnswer(.sending(choice))
         do {

@@ -635,7 +635,7 @@ final class HermesGateway: NSObject {
         }
         func key(_ session: String) -> ProfileScopedID { ProfileScopedID(profileID: profileID, resourceID: session) }
         if method == "approval.respond" || method == "clarify.lock"
-            || (method == "request.answer" && (params["result"] as? [String: Any])?["answer"] != nil)
+            || (method == "request.answer" && (params["result"] as? [String: Any])?["answers"] != nil)
         {
             guard let profile, let session = params["session_id"] as? String else {
                 throw GatewayError.backendUnavailable
