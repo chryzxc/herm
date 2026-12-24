@@ -4704,6 +4704,7 @@ including chats open in an inspector tab. Redraws must not restore a selection f
 
 Forward to bot uses the shared destination menu (`ChatDestinationRows`), then opens the chosen
 chat as an inspector tab beside the current one with the message staged as a removable chip.
+The tab shows the bot's avatar in place of the chat glyph, like a split tab.
 The tab is a full chat: the note is its composer draft, and nothing is sent until the user sends.
 The note leads the prompt and the forwarded message follows; a slash command takes both as its
 argument. Forwarding again to the same chat adds a chip to its open tab and keeps the draft. A chat

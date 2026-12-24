@@ -396,7 +396,7 @@ struct SessionInspector: View {
         .onReceive(browsers.presentationChanges(for: hostVisible ? browserKey : nil)) { _ in
             modelRevision &+= 1
         }
-        .task(id: WorkspaceIdentity.session(model) + ":" + (browserKey?.profileDirectory ?? "new")) {
+        .task(id: "\(WorkspaceIdentity.session(model)):\(browserKey?.profileDirectory ?? "new")") {
             let workspace = WorkspaceIdentity.session(model)
             restoringPresentation = true
             restoredBrowserKey = nil
@@ -1161,8 +1161,7 @@ struct SessionInspector: View {
 
     private func messageTab(_ message: SessionPreviewTab) -> SessionInspectorTabItem {
         let workspace = WorkspaceIdentity.session(model)
-        let destination: QuickDestination? =
-            if case .chat(let chat) = message.content { chat.destination } else { nil }
+        let chat: InspectorChat? = if case .chat(let chat) = message.content { chat } else { nil }
         return SessionInspectorTabItem(
             id: "preview:" + message.id.uuidString, title: message.content.title, icon: message.content.icon,
             isSelected: messageTabs.workspace(workspace).selection == message.id,
@@ -1171,8 +1170,8 @@ struct SessionInspector: View {
                 messageTabs.select(message.id, in: workspace)
             },
             close: { messageTabs.close(message.id, in: workspace) },
-            profileID: destination?.profileID, gatewayID: destination?.gatewayID,
-            fileName: message.content.fileName)
+            profileID: chat?.destination.profileID, gatewayID: chat?.destination.gatewayID,
+            fileName: message.content.fileName, bots: chat?.bots)
     }
 
     private var inspectorHeader: some View {

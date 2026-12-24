@@ -995,6 +995,42 @@ struct GatewayWorkspaceTests {
         #expect(model.attachedContexts.isEmpty && model.draft.isEmpty)
     }
 
+    @Test func aChatTabShowsItsBotsAvatarAtTheGlyphTabsWidth() async throws {
+        let fixture = try await makePeerBotFixture()
+        defer { fixture.close() }
+        let bot = try #require(fixture.ssh.bots.bots.first { !$0.isHidden })
+        func tab(profileID: String?, bots: BotModeModel?) -> SessionInspectorTabItem {
+            SessionInspectorTabItem(
+                id: "chat", title: bot.name + " · New session", icon: .chatCircle, isSelected: true, select: {},
+                close: {}, profileID: profileID, bots: bots)
+        }
+        func render(_ tab: SessionInspectorTabItem) throws -> (width: CGFloat, png: Data) {
+            let host = NSHostingView(
+                rootView: SessionInspectorTab(
+                    tab: tab, compact: false, drag: SessionInspectorTabDrag(workspace: "workspace", id: tab.id),
+                    reorder: { _ in false }, moveLeft: nil, moveRight: nil
+                ).dockThemedRoot())
+            host.frame = CGRect(origin: .zero, size: host.fittingSize)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.close() }
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            return (host.fittingSize.width, try #require(bitmap.representation(using: .png, properties: [:])))
+        }
+        let glyph = try render(tab(profileID: bot.id, bots: nil))
+        let avatar = try render(tab(profileID: bot.id, bots: fixture.ssh.bots))
+        let missing = try render(tab(profileID: "not-on-this-gateway", bots: fixture.ssh.bots))
+        #expect(avatar.png != glyph.png)
+        #expect(avatar.width == glyph.width)
+        #expect(missing.png == glyph.png)
+        if let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] {
+            try avatar.png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("chat-tab-avatar.png"))
+        }
+    }
+
     @Test func renderTheForwardedChatTab() async throws {
         guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
         let fixture = try await makePeerBotFixture()

@@ -18,6 +18,28 @@ struct SessionInspectorTabItem: Identifiable {
     /// Set for a tab that shows one file; a known file type replaces `icon` with its type icon.
     var fileName: String?
     var pluginCodicon: String?
+    /// The roster holding `profileID`'s bot, on the gateway the tab's chat belongs to.
+    var bots: BotModeModel?
+}
+
+/// The avatar of the bot a chat tab belongs to; the tab's glyph until its roster has that bot.
+private struct SessionInspectorTabBotIcon<Fallback: View>: View {
+    @ObservedObject var bots: BotModeModel
+    let profileID: String?
+    @ViewBuilder let fallback: Fallback
+
+    var body: some View {
+        if let bot = SidebarAgentGrouping.ownerBot(
+            profileID: profileID, scopeProfileID: bots.selectedProfileID, bots: bots.bots.filter { !$0.isHidden })
+        {
+            // Matches split tabs' 16pt avatar inside the 12pt icon slot the strip's widths assume.
+            BotAvatarView(bot: bot, imageData: bots.avatarImages[bot.id], size: 16, animated: false)
+                .dockPadding(.horizontal, -2)
+                .accessibilityHidden(true)
+        } else {
+            fallback
+        }
+    }
 }
 
 struct SessionInspectorTabDrag: Codable, Transferable {
@@ -125,7 +147,11 @@ struct SessionInspectorTab: View {
                 content: AnyView(
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            DockIcon(tab.icon)
+                            if let bots = tab.bots {
+                                SessionInspectorTabBotIcon(bots: bots, profileID: tab.profileID) { DockIcon(tab.icon) }
+                            } else {
+                                DockIcon(tab.icon)
+                            }
                             Text(tab.title).dockFont(.body, weight: .semibold).lineLimit(2)
                         }
                         if let file = tab.fileName, file != tab.title { Text(file).dockFont(.metadata).lineLimit(2) }
@@ -137,6 +163,12 @@ struct SessionInspectorTab: View {
                     }.dockPadding(10).frame(maxWidth: 280, alignment: .leading))))
     }
 
+    private var glyph: some View {
+        DesktopPluginTabIcon(
+            codicon: tab.pluginCodicon, fallback: tab.icon, size: 12, weight: tab.isSelected ? .fill : .regular,
+            color: tab.isSelected ? .dockPrimaryText : .dockSecondaryText)
+    }
+
     private var selectionLabel: some View {
         HStack(spacing: 6) {
             // Known file types show their type icon; anything else keeps the generic glyph.
@@ -145,10 +177,10 @@ struct SessionInspectorTab: View {
             {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
                     .frame(width: 12, height: 12).accessibilityHidden(true)
+            } else if let bots = tab.bots {
+                SessionInspectorTabBotIcon(bots: bots, profileID: tab.profileID) { glyph }
             } else {
-                DesktopPluginTabIcon(
-                    codicon: tab.pluginCodicon, fallback: tab.icon, size: 12, weight: tab.isSelected ? .fill : .regular,
-                    color: tab.isSelected ? .dockPrimaryText : .dockSecondaryText)
+                glyph
             }
             if showsTitle {
                 Text(tab.title).lineLimit(1).frame(maxWidth: 240)
