@@ -234,10 +234,12 @@ extension DockPopover {
     }
 
     var rootPopoverContent: some View {
-        Group {
+        ZStack {
             if showsStartupScreen {
+                // Fades away over the workspace that mounts beneath it.
                 DockStartupScreen(usesWindowChrome: usesWindowChrome)
-                    .transition(.identity)
+                    .transition(.opacity)
+                    .zIndex(1)
             } else if isVoiceImmersive && sessionWorkspaceMode == .voice {
                 // AppKit split panes draw above SwiftUI overlays. Replace the
                 // shell and fade only the voice stage's entrance.
@@ -260,6 +262,7 @@ extension DockPopover {
             }
         }
         .animation(.dockEase(duration: 0.2), value: isVoiceImmersive)
+        .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.45), value: showsStartupScreen)
         .frame(
             width: isFullscreen ? nil : min(popupWidth, panelPresentation.compactWidth),
             height: isFullscreen ? nil : panelPresentation.compactHeight

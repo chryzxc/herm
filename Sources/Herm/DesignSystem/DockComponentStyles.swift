@@ -1523,7 +1523,9 @@ struct DockPageHeader<Trailing: View>: View {
     private func windowTitleRow(_ row: DockTitleRow) -> some View {
         HStack(spacing: 8) {
             // Only the leftmost title row; GitHub's detail header sits beside its own navigation.
-            DockTitleLeadingControls(showsBadge: row.leadingClearance > 0, showsHistory: row.leadingClearance > 0) {
+            DockTitleLeadingControls(
+                showsBadge: row.leadingClearance > 0, showsHistory: row.leadingClearance > 0 && row.showsHistory
+            ) {
                 sidebarToggle
             }
             Text(title)
@@ -1592,6 +1594,8 @@ struct DockPageHeader<Trailing: View>: View {
 struct DockTitleRow: Equatable {
     var height: CGFloat
     var leadingClearance: CGFloat
+    /// Off while nothing is navigable yet, such as the startup screen.
+    var showsHistory = true
 }
 
 extension EnvironmentValues {
