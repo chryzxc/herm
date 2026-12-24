@@ -426,9 +426,9 @@ extension DockPopover {
         )
         .confirmationDialog(
             "Delete Session?",
-            isPresented: Binding(
+            isPresented: Binding<Bool>(
                 get: { sessionPendingDeletion != nil },
-                set: { if !$0 { sessionPendingDeletion = nil } }
+                set: { (presented: Bool) in if !presented { sessionPendingDeletion = nil } }
             ),
             presenting: sessionPendingDeletion
         ) { session in

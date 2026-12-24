@@ -772,13 +772,20 @@ private final class DiffLineRuler: NSRulerView {
             let y = convert(NSPoint(x: 0, y: frame.minY + text.textContainerOrigin.y), from: text).y
             if y > bounds.maxY { break }
             if y + frame.height >= bounds.minY {
-                let sign = line?.kind == .addition ? "+" : line?.kind == .deletion ? "−" : " "
-                let numbers =
-                    side == "LEFT"
-                    ? (line?.oldLine.map(String.init) ?? "")
-                    : side == "RIGHT"
-                        ? (line?.newLine.map(String.init) ?? "")
-                        : "\(line?.oldLine.map(String.init) ?? "")  \(line?.newLine.map(String.init) ?? "")"
+                let sign: String
+                switch line?.kind {
+                case .addition: sign = "+"
+                case .deletion: sign = "−"
+                default: sign = " "
+                }
+                let old: String = line?.oldLine.map { String($0) } ?? ""
+                let new: String = line?.newLine.map { String($0) } ?? ""
+                let numbers: String
+                switch side {
+                case "LEFT": numbers = old
+                case "RIGHT": numbers = new
+                default: numbers = "\(old)  \(new)"
+                }
                 let label = "\(sign) \(numbers)" as NSString
                 label.draw(at: NSPoint(x: blameWidth + 4, y: y), withAttributes: attributes)
                 if let entry = diffBlameEntry(line, side: side, blame: blame), blameWidth > 0 {

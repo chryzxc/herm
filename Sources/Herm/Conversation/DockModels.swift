@@ -449,10 +449,11 @@ enum SessionAgentStateRetention {
         _ states: [String: SessionAgentState], limit: Int = maximumSessionCount
     ) -> [String: SessionAgentState] {
         guard states.count > limit else { return states }
-        let kept = Set(
-            states.map { (id: $0.key, date: lastActivity($0.value)) }
-                .sorted { $0.date != $1.date ? $0.date > $1.date : $0.id < $1.id }
-                .prefix(limit).map(\.id))
+        let ranked: [(id: String, date: Date)] = states.map { entry in (entry.key, lastActivity(entry.value)) }
+        let newestFirst = ranked.sorted { (a: (id: String, date: Date), b: (id: String, date: Date)) -> Bool in
+            a.date != b.date ? a.date > b.date : a.id < b.id
+        }
+        let kept = Set<String>(newestFirst.prefix(limit).map(\.id))
         return states.filter { kept.contains($0.key) }
     }
 }

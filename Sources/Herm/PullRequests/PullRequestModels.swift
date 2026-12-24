@@ -357,12 +357,13 @@ struct PullRequestRecord: Identifiable, Equatable, Sendable {
     }
     var checksSummary: String {
         var parts: [String] = []
-        for (count, label) in [
+        let tallies: [(count: Int, label: String)] = [
             (checks.filter { $0.conclusion == "success" }.count, "passed"),
             (checks.filter(\.isFailure).count, "failed"),
             (checks.filter(\.isPending).count, "pending"),
             (checks.filter { ["skipped", "neutral"].contains($0.conclusion ?? "") }.count, "skipped"),
-        ] where count > 0 {
+        ]
+        for (count, label) in tallies where count > 0 {
             parts.append("\(count) \(label)")
         }
         let unknown = checks.filter { !$0.isSuccess && !$0.isFailure && !$0.isPending }.count

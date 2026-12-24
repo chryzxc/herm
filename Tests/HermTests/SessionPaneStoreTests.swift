@@ -66,8 +66,9 @@ struct SessionPaneStoreTests {
     }
 
     @Test func inspectorFitsOnlyWhenEveryResizedColumnKeepsItsMinimumWidth() {
-        #expect(SessionPaneStore.canDockInspector(availableColumnWidth: 840, fractions: [1 / 3, 1 / 3, 1 / 3]))
-        #expect(!SessionPaneStore.canDockInspector(availableColumnWidth: 839.5, fractions: [1 / 3, 1 / 3, 1 / 3]))
+        let thirds: [CGFloat] = Array(repeating: 1.0 / 3.0, count: 3)
+        #expect(SessionPaneStore.canDockInspector(availableColumnWidth: 840, fractions: thirds))
+        #expect(!SessionPaneStore.canDockInspector(availableColumnWidth: 839.5, fractions: thirds))
         #expect(!SessionPaneStore.canDockInspector(availableColumnWidth: 900, fractions: [0.4, 0.3, 0.3]))
         #expect(SessionPaneStore.canDockInspector(availableColumnWidth: 1000, fractions: [0.4, 0.3, 0.3]))
     }

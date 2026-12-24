@@ -202,11 +202,7 @@ struct ModelPickerView: View {
         }
         .buttonStyle(.dockHover)
         .help([selectedOption?.provider, selectedPeakNotice?.text].compactMap { $0 }.joined(separator: " · "))
-        .accessibilityLabel(
-            "Select model\(effortStatus == nil ? "" : " and effort"), currently \(selectedOption?.displayName ?? reportedModel ?? "none")"
-                + (effortStatus.map { ", effort \($0)" } ?? "")
-                + (effortModel?.sessionID != nil && effortModel?.sessionFastEnabled == true ? ", Fast enabled" : "")
-        )
+        .accessibilityLabel(pickerAccessibilityLabel)
         .dockSheet(isPresented: $showingEditor) {
             ModelPickerEditorView(options: options, activeID: selectedID, disabledIDs: $disabledModelIDs)
         }
@@ -214,6 +210,15 @@ struct ModelPickerView: View {
         .onReceive(effortModel?.composerModelLabelChanges ?? Empty().eraseToAnyPublisher()) { _ in effortRevision &+= 1
         }
         .onChange(of: selectedID) { _, _ in reconcileActiveModelPreference() }
+    }
+
+    private var pickerAccessibilityLabel: String {
+        let current: String = selectedOption?.displayName ?? reportedModel ?? "none"
+        var label = effortStatus == nil ? "Select model" : "Select model and effort"
+        label += ", currently \(current)"
+        if let effortStatus { label += ", effort \(effortStatus)" }
+        if effortModel?.sessionID != nil, effortModel?.sessionFastEnabled == true { label += ", Fast enabled" }
+        return label
     }
 
     /// Two panes: a provider rail on the left, the chosen provider's models on the right.
