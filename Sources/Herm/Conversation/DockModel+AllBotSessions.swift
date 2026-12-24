@@ -96,6 +96,8 @@ extension DockModel {
                 let scanned = try await Task.detached(priority: .utility) {
                     try Self.parseAllBotSessions(response.value)
                 }.value
+                // A changed list redraws the sidebar, so a background scan waits out a scroll.
+                if !force { guard await DockScrollActivity.waitForInputIdle() else { return } }
                 guard !Task.isCancelled, !hasShutDown else { return }
                 let incomplete =
                     !(body["errors"] as? [[String: Any]] ?? []).isEmpty
