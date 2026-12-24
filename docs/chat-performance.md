@@ -1294,3 +1294,7 @@ in `productionWorkspaceScrollUnderLoad`, so the slice stays at 4.
 - The background all-Bots session scan publishes after input settles.
 - Native session pages are checked and bridged off the main thread.
 - Diagnostic scrubbing reuses its compiled expressions.
+- A bot profile served by the local gateway is checked once per connection. The
+  check lasted five seconds, so each sidebar refresh, about every 30 seconds,
+  started `hermes config path` and `hermes gateway attach` for all 19 profiles.
+  A failed request for a profile, or a dropped connection, checks it again.

@@ -120,7 +120,9 @@ final class HermesGateway: NSObject {
     private let localCLI: HermesLocalGatewayAttach.CLI?
     private var attachedCLI: HermesLocalGatewayAttach.CLI?
     private var nativeTicketBroker: HermesNativeHTTPRead.TicketBroker?
-    private var nativeSiblingScopes: [String: (HermesLocalGatewayAttach.Endpoint, ContinuousClock.Instant)] = [:]
+    /// Checked once per connection: discovery starts two Hermes processes per profile, and the
+    /// sidebar asks for every profile on each refresh. The owner still checks each request.
+    private var nativeSiblingScopes: [String: HermesLocalGatewayAttach.Endpoint] = [:]
     private var nativeSiblingDiscoveries: [String: Task<HermesLocalGatewayAttach.Endpoint, Error>] = [:]
     private var requiresNativeReconnect = false
     private let legacyLaunchInterceptor: (@MainActor () throws -> Void)?
@@ -592,9 +594,16 @@ final class HermesGateway: NSObject {
                 connectionIsCurrent: owner.map { isCurrentNativeIdentity($0) } ?? isCurrentConnection(connection))
         }
         if let owner {
-            return try await nativeChatRequest(
-                method, params: HermesSimulatorPreference.applying(to: params, method: method, servedByPlugin: false),
-                identity: owner)
+            do {
+                return try await nativeChatRequest(
+                    method,
+                    params: HermesSimulatorPreference.applying(to: params, method: method, servedByPlugin: false),
+                    identity: owner)
+            } catch {
+                // The profile may have been removed or changed owner, so its next request checks again.
+                if let profile, !(error is CancellationError) { nativeSiblingScopes[profile] = nil }
+                throw error
+            }
         }
         let response = try await send(
             method: method,
@@ -734,9 +743,7 @@ final class HermesGateway: NSObject {
     private func nativeSiblingScope(
         _ profile: String, cli: HermesLocalGatewayAttach.CLI, identity: NativeOwnerIdentity
     ) async throws -> HermesLocalGatewayAttach.Endpoint {
-        if let (scope, checkedAt) = nativeSiblingScopes[profile], checkedAt.duration(to: .now) < .seconds(5) {
-            return scope
-        }
+        if let scope = nativeSiblingScopes[profile] { return scope }
         let discovery: Task<HermesLocalGatewayAttach.Endpoint, Error>
         if let inFlight = nativeSiblingDiscoveries[profile] {
             discovery = inFlight
@@ -748,9 +755,7 @@ final class HermesGateway: NSObject {
         guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
         nativeSiblingDiscoveries[profile] = nil
         let scope = try result.get()
-        let now = ContinuousClock.now
-        nativeSiblingScopes = nativeSiblingScopes.filter { $0.value.1.duration(to: now) < .seconds(5) }
-        nativeSiblingScopes[profile] = (scope, now)
+        nativeSiblingScopes[profile] = scope
         try Task.checkCancellation()
         return scope
     }

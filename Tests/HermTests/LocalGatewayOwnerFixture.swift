@@ -211,6 +211,14 @@ enum LocalGatewayOwnerFixture {
                             body = json.dumps([{'sessions': [row], 'total': 1}, {'profiles': [{'name': 'second'}, {'name': 'parked'}]}, {'recents': {'sessions': [row]}}, {'detail': 'profile_scope_mismatch'}][i-1]).encode()
                             status = '403 Forbidden' if i == 4 else '200 OK'
                             http.sendall(f'HTTP/1.1 {status}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n'.encode() + body)
+                if mode == 'siblings':
+                    for reply in ({'result': {'sessions': []}}, {'error': {'code': -32000, 'message': 'refused'}}, {'result': {'sessions': []}}):
+                        opcode, body = read_non_ping()
+                        assert opcode == 1
+                        frame = json.loads(body)
+                        assert frame['method'] == 'session.list' and frame['params']['profile'] == 'second'
+                        payload = json.dumps({'jsonrpc': '2.0', 'id': frame['id'], **reply}, separators=(',', ':')).encode()
+                        c.sendall(bytes([129, len(payload)]) + payload)
                 if mode.startswith('list'):
                     for index in range(2 if mode == 'list' else 1):
                         opcode, body = read_non_ping()

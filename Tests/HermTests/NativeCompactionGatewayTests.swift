@@ -65,6 +65,59 @@ struct NativeCompactionGatewayTests {
         #expect(outputText.contains("compact=1"))
     }
 
+    /// Every sidebar refresh asks for each bot, so a check that expired between refreshes
+    /// started two Hermes processes per bot every time.
+    @Test func siblingProfileIsCheckedOncePerConnectionUntilARequestFails() async throws {
+        let (peer, _, port) = try LocalGatewayOwnerFixture.startPeer("siblings")
+        defer { if peer.isRunning { peer.terminate() } }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("herm-sibling-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let script = root.appendingPathComponent("hermes")
+        let log = root.appendingPathComponent("checks")
+        let source = #"""
+            #!/usr/bin/python3
+            import base64, json, os, sys
+            profile, args = sys.argv[2], sys.argv[3:]
+            receipt = json.loads(base64.b64decode(os.environ['RECEIPT']))
+            receipt['endpoint']['control_home'] = '/scratch/control'
+            if args == ['gateway', '--help']:
+                print('attach available')
+            elif args == ['config', 'path']:
+                print('/scratch/' + profile + '/config.yaml')
+            elif args[:2] == ['gateway', 'attach']:
+                if profile == 'second':
+                    with open(os.environ['CHECKS'], 'a') as log: log.write('x')
+                receipt['endpoint']['profile_id'] = '/scratch/' + profile
+                print(json.dumps(receipt))
+            elif args[:2] == ['gateway', 'tickets']:
+                print(json.dumps({'type':'hello', 'protocol':1, 'endpoint':receipt['endpoint']}), flush=True)
+                for line in sys.stdin:
+                    print(json.dumps({'id':json.loads(line)['id'], 'ok':True, 'ticket':'synthetic'}), flush=True)
+            else:
+                sys.exit(2)
+            """#
+        try source.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let receipt = try LocalGatewayOwnerFixture.receipt(port: port).base64EncodedString()
+        let cli = HermesLocalGatewayAttach.CLI(
+            executable: script.path, environment: ["RECEIPT": receipt, "CHECKS": log.path], profile: "default")
+        let gateway = HermesGateway(connectionSettings: GatewayConnectionSettings(), localCLI: cli)
+        defer { gateway.close() }
+        func checks() -> Int { (try? Data(contentsOf: log).count) ?? 0 }
+
+        _ = try await gateway.request("session.list", params: ["profile": "second"])
+        #expect(checks() == 1)
+        // Longer than the five seconds a check used to last.
+        try await Task.sleep(for: .seconds(5.2))
+        await #expect(throws: (any Error).self) {
+            _ = try await gateway.request("session.list", params: ["profile": "second"])
+        }
+        #expect(checks() == 1)
+        _ = try await gateway.request("session.list", params: ["profile": "second"])
+        #expect(checks() == 2)
+    }
+
     @Test(arguments: ["compact", "compact-mismatch"])
     func scopedSnapshotAndMutation(mode: String) async throws {
         let (peer, output, port) = try LocalGatewayOwnerFixture.startPeer(mode)
