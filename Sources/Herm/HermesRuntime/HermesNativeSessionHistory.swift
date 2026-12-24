@@ -213,7 +213,22 @@ struct HermesNativeSessionHistory {
         }
         query.queryItems = items
         guard let path = query.string else { throw Invalid.query }
-        let body = try await fetch(path)
+        let body = UncheckedTranscriptValue(value: try await fetch(path))
+        // Bridging hundreds of rows is a visible hitch when a sidebar poll lands mid-scroll.
+        let worker = Task.detached(priority: Task.currentPriority) { [sidebar] in
+            try UncheckedTranscriptValue(
+                value: Self.pageRows(body.value, profile: profile, sidebar: sidebar, previousTotal: previousTotal))
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    nonisolated private static func pageRows(
+        _ body: [String: Any], profile: String, sidebar: Bool, previousTotal: Int?
+    ) throws -> (rows: [[String: Any]], total: Int) {
         if let state = (body["storage"] as? [String: String])?[profile] { throw StorageFailure(state: state) }
         guard (body["errors"] as? [[String: Any]] ?? []).isEmpty,
             let slice = sidebar ? body["recents"] as? [String: Any] : body,
