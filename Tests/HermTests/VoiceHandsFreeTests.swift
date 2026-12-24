@@ -368,7 +368,11 @@ struct VoiceHandsFreeTests {
         var completions: [String?] = []
         meter.onUtteranceEnd = { completions.append($0) }
         endAudioConfirmedTurn(meter)
-        try await Task.sleep(for: .seconds(8))
+        // The deadline is finalResultWait (at most 3s); poll instead of sleeping past it.
+        for _ in 0..<80 where completions.isEmpty {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(200))
         #expect(completions.count == 1)
         #expect(completions.first == .some(""))
     }

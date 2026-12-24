@@ -410,10 +410,12 @@ struct IntegrationsWorkspaceTests {
         }
     }
 
+    // The theme matrix is for visual review; renderAllCategoryDetailsAndRecoveryStates guards clipping.
     @Test func renderPopulatedLibraryAcrossThemes() async throws {
+        guard let path = ProcessInfo.processInfo.environment["INTEGRATIONS_SNAPSHOT_DIR"] else { return }
         let previous = DockThemeRuntime.current
         defer { DockThemeRuntime.current = previous }
-        let directory = URL(fileURLWithPath: "/tmp/herm-integrations-renders")
+        let directory = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let names = [
             "apple-notes", "apple-reminders", "macos-computer-use", "coding-engine-router",
@@ -496,10 +498,12 @@ struct IntegrationsWorkspaceTests {
         }
     }
 
+    // The theme matrix is for visual review; renderAllCategoryDetailsAndRecoveryStates guards clipping.
     @Test func renderResponsiveWorkspaceAndThemes() async throws {
+        guard let path = ProcessInfo.processInfo.environment["INTEGRATIONS_SNAPSHOT_DIR"] else { return }
         let previous = DockThemeRuntime.current
         defer { DockThemeRuntime.current = previous }
-        let directory = URL(fileURLWithPath: "/tmp/herm-integrations-renders")
+        let directory = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (theme, dark): (DockThemeID, Bool) in [(.clean, false), (.clean, true), (.glass, true), (.mono, true)] {
             DockThemeRuntime.current = theme

@@ -324,10 +324,12 @@ struct DockButtonSizingTests {
         #expect(ProviderMark.image(named: "clickup-color") != nil)
     }
 
+    // Writes reference images only; set BUTTON_SIZING_SNAPSHOT_DIR to review them.
     @Test func renderButtonSizeReference() throws {
+        guard let path = ProcessInfo.processInfo.environment["BUTTON_SIZING_SNAPSHOT_DIR"] else { return }
         let previous = DockThemeRuntime.current
         defer { DockThemeRuntime.current = previous }
-        let directory = URL(fileURLWithPath: "/tmp/herm-button-sizing")
+        let directory = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let appearances = DockThemeID.allCases.flatMap { theme -> [(DockThemeID, Bool)] in
             switch theme.appearance {
