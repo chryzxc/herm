@@ -840,6 +840,7 @@ final class BotModeModel: ObservableObject {
     private var polledSessionStatuses: [String: BotLiveSessionStatus] = [:]
     @Published private(set) var isRefreshing = false
     private var isPolling = false
+    var inputIdle: @MainActor () async -> Void = { _ = await DockScrollActivity.waitForInputIdle() }
     private var inventoryWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var lastInventoryAttempt: Date?
     private var isResolvingProfile = false
@@ -1091,6 +1092,8 @@ final class BotModeModel: ObservableObject {
             resolveSelectedProfile(in: roster)
             finishProfileResolution()
         }
+        // A changed roster redraws the whole workspace, so a background poll waits out a scroll.
+        if isPolling, inventory.availability == .ready { await inputIdle() }
         guard self.service === service, canonicalChatActivity.generation == activityGeneration else {
             finishInventoryRead()
             return

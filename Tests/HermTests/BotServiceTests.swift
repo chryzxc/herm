@@ -148,6 +148,22 @@ struct BotServiceTests {
         #expect(client.methods.filter { $0 == "profiles.list" }.count == 1)
     }
 
+    @Test func backgroundPollPublishesAChangedRosterOnlyAfterInputSettles() async {
+        let client = BotFixtureClient(result: ["profiles": [["name": "research"]]])
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        await model.refreshNow(force: true)
+        client.result = ["profiles": [["name": "research"], ["name": "writer"]]]
+        var heldRosters: [[String]] = []
+        model.inputIdle = { [unowned model] in heldRosters.append(model.bots.map(\.id)) }
+        await model.refreshNow()
+        #expect(heldRosters == [["research"]])
+        #expect(model.bots.map(\.id) == ["research", "writer"])
+        // Someone is waiting on a forced refresh, so it never holds back.
+        await model.refreshNow(force: true)
+        #expect(heldRosters.count == 1)
+    }
+
     @Test func voiceRosterWaitersTimeOutOrCancelIndependentlyOfThePoll() async {
         let client = BotFixtureClient(result: ["profiles": [["name": "research"]]])
         let (started, signalStarted) = AsyncStream<Void>.makeStream()
