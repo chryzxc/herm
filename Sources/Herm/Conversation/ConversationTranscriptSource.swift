@@ -409,11 +409,10 @@ final class ConversationTranscriptSource: ObservableObject {
         guard isActive, !snapshot.isPreview else { return false }
         let context = snapshot.context
         return context.workers
-            != model.spawnedWorkers(
-                for: Set(
-                    snapshot.rows.lazy.flatMap { row in
-                        row.message.id == context.streamingID ? context.streamingActivity : row.message.activity
-                    }.map(\.id)))
+            != model.workers(
+                for: snapshot.rows.flatMap { row in
+                    row.message.id == context.streamingID ? context.streamingActivity : row.message.activity
+                })
     }
 
     private func scheduleRefresh() {
@@ -618,11 +617,10 @@ final class ConversationTranscriptSource: ObservableObject {
         }
         let workers =
             preview == nil
-            ? model.spawnedWorkers(
-                for: Set(
-                    range.lazy.flatMap { index in
-                        messages[index].id == streamingID ? streamingActivity : messages[index].activity
-                    }.map(\.id))) : [:]
+            ? model.workers(
+                for: range.flatMap { index in
+                    messages[index].id == streamingID ? streamingActivity : messages[index].activity
+                }) : [:]
         let workingBots = model.workingBotDispatches
         let mentions = model.pendingBotMentions
         let mentionMoods = Dictionary(

@@ -1953,6 +1953,7 @@ extension DockModel {
         activeSubagents = []
         agentActivities = state.agentActivities
         synthesizedSubagentIDs = state.synthesizedSubagentIDs
+        reconcileRestoredWorkers()
         return true
     }
 

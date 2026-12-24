@@ -65,12 +65,39 @@ struct TurnActivityVisualTests {
         #expect(SubagentWorkerList.tally([bare, full]).contains("1 "))
     }
 
-    @Test func workerFaceSurvivesItsTemporaryIDAndDiffersByTask() {
-        let placeholder = HermesSubagent(id: "tmp-1", goal: "Audit the schema", status: "running")
-        let native = HermesSubagent(id: "sa-9", goal: "Audit the schema", status: "running")
-        let other = HermesSubagent(id: "sa-8", goal: "Check the callers", status: "running")
-        #expect(SubagentAvatar.face(for: placeholder).id == SubagentAvatar.face(for: native).id)
-        #expect(SubagentAvatar.face(for: native).id != SubagentAvatar.face(for: other).id)
+    @Test func latestReplyNamesItsRunningProcessOrLastStep() {
+        var start = call("a", "terminal", "npm run build", from: 0, to: 1)
+        start.result = #"{"output": "Background process started", "session_id": "proc_1", "pid": 7}"#
+        let edit = call("b", "patch", "task.md", from: 1, to: 2)
+        let thought = call("c", ActiveToolCall.thinkingName, "", from: 2, to: 3)
+        let turn = [start, edit, thought]
+        func process(_ id: String) -> ProcessSummary {
+            ProcessSummary(id: id, name: "npm run build", state: "running", detail: nil, latestOutput: "Bundling")
+        }
+        #expect(TurnCurrentStep.lastStep(turn) == "Edit task.md")
+        #expect(TurnCurrentStep.running([process("proc_9")], in: turn) == nil)
+        let running = TurnCurrentStep.running([process("proc_1"), process("proc_9")], in: turn)
+        #expect(running?.process.id == "proc_1")
+        #expect(running?.since == start.startedAt)
+        #expect(running?.others == 0)
+        // A later turn that only checked on it cannot say when it started.
+        var check = call("d", "process_manage", "", from: 4, to: 5)
+        check.result = #"{"session_id": "proc_1", "status": "running"}"#
+        #expect(TurnCurrentStep.running([process("proc_1")], in: [check])?.process.id == "proc_1")
+        #expect(TurnCurrentStep.running([process("proc_1")], in: [check])?.since == nil)
+
+        let shared = SessionBackgroundProcesses()
+        shared.update([
+            process("proc_1"), ProcessSummary(id: "proc_2", name: "x", state: "exited", detail: nil),
+        ])
+        #expect(shared.running.map(\.id) == ["proc_1"])
+    }
+
+    @Test func unnamedWorkersShareTheBlackDefaultFace() {
+        // Blink draws graphite only for this pair of traits.
+        let genes = HermFaceGenes(id: SubagentAvatar.defaultFaceSeed)
+        #expect(genes.body == .orb)
+        #expect(genes.gray == 0)
         #expect(ProviderMark(modelName: "gpt-6.3-astra") == .openAI)
     }
 
@@ -208,12 +235,36 @@ struct TurnActivityVisualTests {
             activity: finished, runningSince: nil, duration: 2400, isAttached: true, workers: ["d": [workers[0]]])
         let plain = TurnActivityView(
             activity: Array(finished.prefix(5)), runningSince: nil, duration: 1660, isAttached: true)
+        var background = call("bg", "terminal", "npm run build", from: 60, to: 61)
+        background.result = #"{"session_id": "proc_1"}"#
+        let left = SessionBackgroundProcesses()
+        left.update([
+            ProcessSummary(
+                id: "proc_1", name: "npm run build", state: "running", detail: nil,
+                latestOutput: "Bundling 412 of 980 modules")
+        ])
+        let latestRunning = TurnActivityView(
+            activity: Array(finished.prefix(5)) + [background], runningSince: nil, duration: 1660, isAttached: true,
+            isLatest: true, backgroundProcesses: left)
+        let latestDone = TurnActivityView(
+            activity: Array(finished.prefix(4)), runningSince: nil, duration: 1660, isAttached: true, isLatest: true,
+            backgroundProcesses: SessionBackgroundProcesses())
+        func messaged(open: Bool) -> TurnActivityView {
+            TurnActivityView(
+                activity: [finished[0], call("dm", "message_agent", "", from: 40, to: 41), finished[1]],
+                runningSince: nil, duration: 133, isAttached: true, expandsByDefault: open,
+                dispatches: ["dm": replied])
+        }
         for theme: DockThemeID in [.warmLight, .island, .glass, .notebook] {
             DockThemeRuntime.current = theme
             DockThemeRuntime.revision &+= 1
             for width: CGFloat in [360, 760] {
-                let height: CGFloat = 2500
+                let height: CGFloat = 3200
                 let view = VStack(alignment: .leading, spacing: 18) {
+                    reply("The build is running.", latestRunning, seconds: 133)
+                    reply("Updated the app.", latestDone, seconds: 133)
+                    reply("Asked Reviewer to check it.", messaged(open: false), seconds: 133)
+                    reply("Asked Reviewer to check it.", messaged(open: true), seconds: 133)
                     reply(
                         "Review 3 exited 0, but the supervisor never recorded it. I'm reading the loop.", plain,
                         seconds: 1660)

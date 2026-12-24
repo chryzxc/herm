@@ -433,7 +433,7 @@ struct ConversationTranscriptView: View, Equatable {
 
     private func turnActivity(
         _ message: ChatMessage, activity: [ActiveToolCall], context: ConversationTranscriptSnapshot.Context,
-        isStreaming: Bool,
+        isStreaming: Bool, isLatest: Bool,
         isAttached: Bool, streamingMood: BotMood?, workingBot: BotSummary?
     ) -> TurnActivityView {
         let rowDispatches = Dictionary(
@@ -449,6 +449,8 @@ struct ConversationTranscriptView: View, Equatable {
             runningSince: isStreaming ? (context.streamingStartedAt ?? message.timestamp) : nil,
             duration: message.responseDuration,
             isAttached: isAttached,
+            isLatest: isLatest,
+            backgroundProcesses: isLatest ? model.backgroundProcesses : nil,
             expandsByDefault: !message.hasBodyText && !message.hasImages,
             bot: isStreaming ? workingBot : nil,
             botAvatar: workingBot.flatMap { botMode.avatarImages[$0.id] },
@@ -457,9 +459,7 @@ struct ConversationTranscriptView: View, Equatable {
             dispatches: rowDispatches,
             workers: context.workers.isEmpty
                 ? [:]
-                : Dictionary(
-                    activity.compactMap { call in context.workers[call.id].map { (call.id, $0) } },
-                    uniquingKeysWith: { first, _ in first }),
+                : SubagentWorkerList.placed(context.workers, in: activity),
             botLiveSteps: rowSteps,
             crew: isStreaming ? context.streamingCrew(botsByID: botMode.botsByID) : [],
             crewSteps: isStreaming
@@ -503,6 +503,8 @@ struct ConversationTranscriptView: View, Equatable {
             message.role == .hermes && (isStreaming || !activity.isEmpty)
             ? turnActivity(
                 message, activity: activity, context: context, isStreaming: isStreaming,
+                isLatest: !snapshot.isPreview
+                    && snapshot.nearbyMessage(at: snapshot.messageCount - 1)?.id == message.id,
                 isAttached: !isStreaming && !hidesReply, streamingMood: streamingMood, workingBot: workingBot) : nil
         if let turn, !turn.isAttached {
             turn

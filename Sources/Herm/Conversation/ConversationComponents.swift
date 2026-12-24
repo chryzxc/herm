@@ -1072,6 +1072,10 @@ struct TurnActivityView: View, Equatable {
     let duration: TimeInterval?
     /// Sits under its reply, whose footer already shows the duration.
     var isAttached = false
+    /// The chat's last message, whose line also says what is happening now.
+    var isLatest = false
+    /// What the chat left running; read by its own line, so excluded from `==`.
+    var backgroundProcesses: SessionBackgroundProcesses? = nil
     var expandsByDefault = false
     var bot: BotSummary? = nil
     var botAvatar: Data? = nil
@@ -1106,7 +1110,7 @@ struct TurnActivityView: View, Equatable {
     nonisolated static func == (lhs: TurnActivityView, rhs: TurnActivityView) -> Bool {
         lhs.activity == rhs.activity && lhs.runningSince == rhs.runningSince
             && lhs.duration == rhs.duration && lhs.isAttached == rhs.isAttached
-            && lhs.expandsByDefault == rhs.expandsByDefault
+            && lhs.expandsByDefault == rhs.expandsByDefault && lhs.isLatest == rhs.isLatest
             && lhs.bot == rhs.bot && lhs.crew == rhs.crew && lhs.crewSteps == rhs.crewSteps
             && lhs.streamingMood == rhs.streamingMood && lhs.streamingPhase == rhs.streamingPhase
             && lhs.crewMoods == rhs.crewMoods
@@ -1183,41 +1187,55 @@ struct TurnActivityView: View, Equatable {
                     .dockPadding(.vertical, 6)
                 }
             } else {
-                let outcomes = TurnOutcomes(activity)
-                HStack {
-                    Button {
-                        expansionOverride = !isExpanded
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(summary(outcomes)).dockFont(.metadata).monospacedDigit().lineLimit(1)
-                            DockIcon(.caretRight, size: 10)
-                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                                .animation(disclosureMotion, value: isExpanded)
-                        }
-                        .foregroundStyle(Color.dockMetadataText)
-                        .dockPadding(.vertical, 6)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.dockHover)
-                    .accessibilityLabel(isExpanded ? "Hide activity" : "Show activity")
-                    .accessibilityValue(summary(outcomes))
+                // Bot messages are part of the conversation, so they never fold in with the steps.
+                let messages = segments.filter { !$0.records.isEmpty }
+                let folded = segments.filter { $0.records.isEmpty }
+                let foldedCalls = messages.isEmpty ? activity : folded.flatMap(\.calls)
+                let outcomes = TurnOutcomes(foldedCalls)
+                // Once a turn folds, a running worker stays under the step that started it only.
+                let openWorkers = workers.filter { callID, started in
+                    started.contains { $0.isRunning && ($0.spawnCallID ?? callID) == callID }
                 }
-                let openWorkers = workers.filter { $0.value.contains(where: \.isRunning) }
-                if isExpanded {
-                    if activity.count >= 3 { TurnActivityRibbon(digest: preparation.digest(activity)) }
-                    if !outcomes.isEmpty { TurnOutcomesCard(outcomes: outcomes) }
-                    steps(segments)
-                        .transition(.dockPanelReveal)
-                } else if segments.contains(where: { !$0.records.isEmpty || openWorkers[$0.id] != nil }) {
-                    // Bot interactions and unfinished workers stay visible while collapsed.
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(segments.filter { !$0.records.isEmpty || openWorkers[$0.id] != nil }) { segment in
-                            if !segment.records.isEmpty { card(segment) }
-                            if let started = openWorkers[segment.id] {
-                                SubagentWorkerList(workers: started, botsByID: botsByID, avatars: avatars)
+                ForEach(messages) { card($0).dockPadding(.vertical, DockSpacing.micro) }
+                if !folded.isEmpty {
+                    HStack {
+                        Button {
+                            expansionOverride = !isExpanded
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(summary(outcomes, of: foldedCalls)).dockFont(.metadata).monospacedDigit()
+                                    .lineLimit(1)
+                                    .layoutPriority(1)
+                                if isLatest, let backgroundProcesses {
+                                    TurnCurrentStep(
+                                        activity: foldedCalls, showsLast: !isExpanded,
+                                        processes: backgroundProcesses)
+                                }
+                                DockIcon(.caretRight, size: 10)
+                                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                                    .animation(disclosureMotion, value: isExpanded)
                             }
+                            .foregroundStyle(Color.dockMetadataText)
+                            .dockPadding(.vertical, 3)
+                            .dockPadding(.horizontal, 10)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.dockHover)
+                        // The hover pill reaches past the text, which stays in line with the reply.
+                        .dockPadding(.leading, -10)
+                        .accessibilityLabel(isExpanded ? "Hide activity" : "Show activity")
+                        .accessibilityValue(summary(outcomes, of: foldedCalls))
                     }
+                    if isExpanded {
+                        if foldedCalls.count >= 3 { TurnActivityRibbon(digest: preparation.digest(foldedCalls)) }
+                        if !outcomes.isEmpty { TurnOutcomesCard(outcomes: outcomes) }
+                        steps(folded)
+                            .transition(.dockPanelReveal)
+                    }
+                }
+                // Unfinished workers stay visible while collapsed; one a Bot message started always does.
+                ForEach(segments.filter { openWorkers[$0.id] != nil && (!isExpanded || !$0.records.isEmpty) }) {
+                    SubagentWorkerList(workers: openWorkers[$0.id] ?? [], botsByID: botsByID, avatars: avatars)
                 }
             }
             toolCards
@@ -1265,7 +1283,7 @@ struct TurnActivityView: View, Equatable {
     }
 
     /// The one line a finished turn shows until it is opened.
-    private func summary(_ outcomes: TurnOutcomes) -> String {
+    private func summary(_ outcomes: TurnOutcomes, of activity: [ActiveToolCall]) -> String {
         // Failures stay plain text here: the reply says whether they mattered.
         let failed = activity.filter(\.didFail).count
         let crew = workers.values.reduce(0) { $0 + $1.count }
@@ -1450,10 +1468,13 @@ struct TurnActivityView: View, Equatable {
                 } else {
                     stepIcon(Self.icon(for: call.name))
                 }
-                let title = Text(AgentActivityPresentation.toolActivityTitle(name: call.name, context: call.context))
-                    .dockFont(.body)
-                    .foregroundStyle(call.isComplete ? Color.dockSecondaryText : Color.dockPrimaryText)
-                    .lineLimit(1).truncationMode(.tail)
+                let title = Text(
+                    (workers[call.id] == nil ? nil : SubagentWorkerList.managedTitle(call))
+                        ?? AgentActivityPresentation.toolActivityTitle(name: call.name, context: call.context)
+                )
+                .dockFont(.body)
+                .foregroundStyle(call.isComplete ? Color.dockSecondaryText : Color.dockPrimaryText)
+                .lineLimit(1).truncationMode(.tail)
                 title
                 if call.isComplete, let note = call.resultNote {
                     Text(note).dockFont(.metadata).foregroundStyle(Color.dockMetadataText)

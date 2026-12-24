@@ -141,16 +141,9 @@ struct SessionSubagentMap: View {
             select(worker.id)
         } label: {
             HStack(spacing: 10) {
-                Group {
-                    if let bot {
-                        BotAvatarView(bot: bot, imageData: avatars[bot.id], size: 32, animated: false, orbits: false)
-                    } else {
-                        BotAvatarView(
-                            bot: SubagentAvatar.face(for: worker), imageData: nil, size: 32, animated: false,
-                            orbits: false)
-                    }
-                }
-                .accessibilityHidden(true)
+                SubagentAvatar(
+                    worker: worker, bot: bot, imageData: bot.flatMap { avatars[$0.id] },
+                    state: group == .running ? .running : .unknown, size: 32, showsStatus: false)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(title).dockFont(.body, weight: .semibold).lineLimit(1)

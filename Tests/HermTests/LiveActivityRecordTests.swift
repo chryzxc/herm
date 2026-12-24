@@ -42,6 +42,48 @@ struct LiveActivityRecordTests {
         #expect(Set(model.displayedSubagents.map(\.id)) == ["a", "b"])
     }
 
+    @Test func restoredWorkerKeepsItsStepAndIsListedOnce() {
+        let goals = ["Improve the rules", "Rebuild the street"]
+        for restoresPair in [false, true] {
+            let model = model()
+            model.synthesizeSubagent(toolCallID: "call", args: ["tasks": goals.map { ["goal": $0] }])
+            if restoresPair {
+                // Saved before the link was found: both identities are in the history.
+                for (index, goal) in goals.enumerated() {
+                    model.sessionAgents.append(HermesSubagent(id: "sa-\(index)", goal: goal, status: "running"))
+                }
+            }
+            model.cacheAgentState(for: "session")
+            #expect(model.restoreAgentState(for: "session"))
+            if !restoresPair {
+                for (index, goal) in goals.enumerated() {
+                    send(model, "subagent.progress", ["subagent_id": "sa-\(index)", "goal": goal])
+                }
+            }
+            #expect(Set(model.sessionAgents.map(\.id)) == ["sa-0", "sa-1"])
+            #expect(Set(model.spawnedWorkers(for: ["call"])["call"]?.map(\.id) ?? []) == ["sa-0", "sa-1"])
+        }
+    }
+
+    @Test func stoppedAndSteeredWorkersShowOnTheirStep() throws {
+        let model = model()
+        send(model, "subagent.start", ["subagent_id": "sa-1", "goal": "Rebuild the street"])
+        for (id, action, worker) in [
+            ("a", "steer", "sa-1"), ("b", "stop", "sa-1"), ("c", "stop", "sa-gone"), ("d", "list", "sa-1"),
+        ] {
+            send(
+                model, "tool.start",
+                ["tool_id": id, "name": "delegate_task", "args": ["action": action, "subagent_id": worker]])
+        }
+        let calls = model.activeToolCalls
+        let workers = model.workers(for: calls)
+        #expect(Set(workers.keys) == ["a", "b"])
+        #expect(workers["a"]?.map(\.id) == ["sa-1"])
+        #expect(Set(SubagentWorkerList.placed(workers, in: calls).keys) == ["a"])
+        #expect(SubagentWorkerList.managedTitle(try #require(calls.first { $0.id == "a" })) == "Steer subagent")
+        #expect(model.sessionAgents.count == 1)
+    }
+
     @Test func toolProgressAndRiskStayOnTheirCall() {
         let model = model()
         send(model, "tool.start", ["tool_id": "t", "name": "terminal", "args": ["command": "ls"]])

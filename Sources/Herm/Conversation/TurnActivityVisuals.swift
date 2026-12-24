@@ -212,35 +212,105 @@ struct SubagentLanes: Equatable {
     }
 }
 
-/// A worker's Bot when it runs as one, otherwise a face of its own seeded by its task, so
-/// parallel workers are told apart at a glance and look the same wherever they appear.
+/// What the latest reply is doing now: a background process it started, otherwise its last step.
+struct TurnCurrentStep: View {
+    let activity: [ActiveToolCall]
+    /// Off while the turn is open, which already lists its steps.
+    let showsLast: Bool
+    @ObservedObject var processes: SessionBackgroundProcesses
+
+    struct Running: Equatable {
+        let process: ProcessSummary
+        /// Known only when this turn started the process, not when it just checked on it.
+        let since: Date?
+        let others: Int
+    }
+
+    /// Matched by the ID Hermes gave the process, so one left over from an earlier turn, such as
+    /// a dev server, never makes a finished reply look busy.
+    static func running(
+        _ processes: [ProcessSummary], in activity: [ActiveToolCall]
+    ) -> Running? {
+        guard !processes.isEmpty else { return nil }
+        let calls = activity.filter { $0.result != nil }
+        let linked = processes.filter { process in
+            !process.id.isEmpty && calls.contains { $0.result?.contains(process.id) == true }
+        }
+        guard let process = linked.last else { return nil }
+        let start = calls.first {
+            $0.name == "terminal" && $0.result.flatMap(DockModel.dispatchProcessID) == process.id
+        }
+        return Running(process: process, since: start?.startedAt, others: linked.count - 1)
+    }
+
+    static func lastStep(_ activity: [ActiveToolCall]) -> String? {
+        activity.last {
+            $0.name != ActiveToolCall.thinkingName && $0.name != ActiveToolCall.compactionName
+        }.map { AgentActivityPresentation.toolActivityTitle(name: $0.name, context: $0.context) }
+    }
+
+    var body: some View {
+        Group {
+            if let running = Self.running(processes.running, in: activity) {
+                HStack(spacing: 6) {
+                    DockStatusDot(tone: .working, size: 7, pulses: true)
+                    if let since = running.since {
+                        ConversationRoughElapsedTime(since: since) { line(running, elapsed: $0) }
+                    } else {
+                        line(running, elapsed: nil)
+                    }
+                }
+            } else if showsLast, let last = Self.lastStep(activity) {
+                Text("· Last: \(last)").help(last)
+            }
+        }
+        .dockFont(.metadata).monospacedDigit().lineLimit(1).truncationMode(.tail)
+    }
+
+    private func line(_ running: Running, elapsed: String?) -> some View {
+        let name = AgentActivityPresentation.toolActivityTitle(name: "terminal", context: running.process.name)
+        let detail = DockModel.safeUserDiagnostic(running.process.latestOutput ?? name)
+        let state = [
+            running.others > 0 ? "\(running.others + 1) running in background" : "Running in background",
+            elapsed.map { "for \($0)" },
+        ].compactMap { $0 }.joined(separator: " ")
+        return Text("\(Text(state).foregroundStyle(Color.dockPrimaryText)) · \(detail)")
+            .help("\(name)\n\(detail)")
+    }
+}
+
+/// A worker's Bot when it runs as one, otherwise the default black face every unnamed
+/// subagent shares. Moves only while the worker runs.
 struct SubagentAvatar: View {
+    /// Draws Blink's graphite circle.
+    static let defaultFaceSeed = "subagent-25"
+
     let worker: HermesSubagent
     var bot: BotSummary?
     var imageData: Data?
     let state: DockStatusIconState
     var size: CGFloat = 26
+    /// Off where the status is already written beside the avatar.
+    var showsStatus = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dockWorkspaceScale) private var workspaceScale
 
-    static func face(for worker: HermesSubagent) -> BotSummary {
-        // The goal survives a worker's temporary ID being replaced by Hermes' own.
-        BotSummary(
-            id: worker.goal.isEmpty ? worker.id : worker.goal, name: worker.name ?? "Subagent", title: nil,
-            description: nil, model: nil, isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
-            isHidden: false, hasAvatar: false, isDefault: false)
-    }
+    private var isRunning: Bool { state == .running }
 
     var body: some View {
-        let identity = bot ?? Self.face(for: worker)
         // The working ring already says running; an uploaded picture has no ring.
-        let showsBadge = state != .running || !BotAvatarView.showsHermFace(imageData, id: identity.id)
-        BotAvatarView(
-            bot: identity, imageData: imageData, size: size, animated: false, animatesToolRing: true,
-            mood: state == .running ? .tool : .idle, orbits: false
-        )
-        .frame(width: size, height: size)
+        let hasRing = bot.map { BotAvatarView.showsHermFace(imageData, id: $0.id) } ?? true
+        Group {
+            if let bot {
+                BotAvatarView(
+                    bot: bot, imageData: imageData, size: size, animated: isRunning, animatesToolRing: true,
+                    mood: isRunning ? .tool : .idle, orbits: false)
+            } else {
+                defaultFace
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
-            if showsBadge {
+            if showsStatus, !isRunning || !hasRing {
                 DockStatusIcon(state: state, size: 11)
                     .padding(1)
                     .background(Circle().fill(Color.dockOpaqueCanvas))
@@ -253,6 +323,23 @@ struct SubagentAvatar: View {
         .help(bot?.name ?? "")
         .accessibilityHidden(true)
     }
+
+    private var defaultFace: some View {
+        let points = DockWorkspaceScale.points(size, scale: workspaceScale)
+        let mood: BotMood = isRunning ? .tool : .idle
+        return BotFaceMark(
+            id: worker.id, size: points, animated: isRunning, mood: mood, showsToolRing: false,
+            previewAppearance: .scout, faceSeed: Self.defaultFaceSeed
+        )
+        .botStatusMotion(BotStatusMotion(mood: mood), size: points, profileID: worker.id, mood: mood)
+        .overlay {
+            if isRunning {
+                DockLayerMotion(kind: .botToolRing(avatarSize: points), color: .dockAccent)
+                    .frame(width: points * 1.2, height: points * 1.2)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
 }
 
 /// Workers one step started, from Hermes' own subagent state. Each opens its journal.
@@ -263,6 +350,31 @@ struct SubagentWorkerList: View {
     var botsByID: [String: BotSummary] = [:]
     var avatars: [String: Data] = [:]
     @State private var showsAll = false
+
+    /// One turn shows each worker once, under the first of its steps that involved it.
+    static func placed(
+        _ workers: [String: [HermesSubagent]], in activity: [ActiveToolCall]
+    ) -> [String: [HermesSubagent]] {
+        var shown: Set<String> = []
+        var result: [String: [HermesSubagent]] = [:]
+        for call in activity {
+            guard let started = workers[call.id]?.filter({ shown.insert($0.id).inserted }), !started.isEmpty
+            else { continue }
+            result[call.id] = started
+        }
+        return result
+    }
+
+    /// The card names the worker, so its step says what happened instead of repeating the ID.
+    static func managedTitle(_ call: ActiveToolCall) -> String? {
+        let done = call.isComplete && !call.didFail
+        switch call.managedSubagent?.action {
+        case "stop": return done ? "Asked subagent to stop" : "Stop subagent"
+        case "steer": return done ? "Sent subagent new instructions" : "Steer subagent"
+        case "continue": return done ? "Continued subagent" : "Continue subagent"
+        default: return nil
+        }
+    }
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

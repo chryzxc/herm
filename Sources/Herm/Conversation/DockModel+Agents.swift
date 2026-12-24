@@ -744,8 +744,12 @@ extension DockModel {
         guard !synthesizedSubagentIDs.isEmpty, !synthesizedSubagentIDs.contains(nativeAgent.id) else { return }
         let normalizedGoal = nativeAgent.goal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalizedGoal.isEmpty, normalizedGoal != "hermes subagent" else { return }
-        let matches = activeSubagents.filter {
+        // Restoring a session empties the live list, so its placeholders wait in the history.
+        let liveIDs = Set(activeSubagents.map(\.id))
+        let link = nativeAgent.spawnCallID
+        let matches = (activeSubagents + sessionAgents.filter { !liveIDs.contains($0.id) }).filter {
             synthesizedSubagentIDs.contains($0.id)
+                && (link == nil || $0.spawnCallID == nil || $0.spawnCallID == link)
                 && $0.goal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedGoal
         }
         guard let placeholder = matches.first else { return }
@@ -775,7 +779,17 @@ extension DockModel {
         agentActivities.removeAll { $0.agentID == placeholder.id }
     }
 
-    static func isDelegationTool(_ name: String) -> Bool {
+    /// Links restored workers to the calls that started them. Finished ones report nothing
+    /// further, so a pair saved unmatched would otherwise stay listed twice.
+    func reconcileRestoredWorkers() {
+        for worker in sessionAgents where !synthesizedSubagentIDs.contains(worker.id) {
+            var linked = worker
+            reconcileSyntheticPlaceholder(for: &linked)
+            if linked != worker { upsertSessionAgent(linked) }
+        }
+    }
+
+    nonisolated static func isDelegationTool(_ name: String) -> Bool {
         let lower = name.lowercased()
         return lower.contains("delegate") || lower == "spawn" || lower == "spawn_agent"
             || lower == "launch_agent" || lower == "create_subagent" || lower == "dispatch_agent"

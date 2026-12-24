@@ -462,6 +462,11 @@ controls do not compress. Existing skin-specific feedback curves remain in use.
   failures, in plain text without color. Every other visual waits until that line is
   opened. Nothing about the work sits above the reply once it has finished. Live steps stay above, where
   the reply streams in below them. A turn without a reply keeps its activity on its own.
+- The chat's latest reply adds what is happening now to that same line, truncated to fit: a pulsing dot,
+  "Running in background", how long, and the last output of a process the turn started or checked,
+  matched by its process ID. With nothing running it names the last step instead. Older replies keep the plain line.
+- Messages to other Bots and cards assigned to them are conversation, not steps. In a finished turn they stay centered
+  between the reply and the steps line, open or closed, and are left out of the step count and list.
 - Opening that line on a turn with three or more steps shows its activity ribbon: a 5pt bar placing each step by its recorded start and end, then
   counts by kind, lines added and removed, and failures. Kind hues are decorative and
   always repeat beside a labelled icon; a failed step ends in a 3pt destructive tick. The bar
@@ -481,10 +486,11 @@ controls do not compress. Existing skin-specific feedback curves remain in use.
   or more add a count by state and a shared time axis, so parallel and sequential work
   look different. Only running lanes carry a sweep, on one clock for the group. Rows keep
   their start order, six show before "Show more", and unreported facts are omitted.
-  A worker running as a Bot shows that Bot's avatar; any other gets a face seeded by its task,
-  the same one the Subagents tab shows. The working ring marks a running worker and a corner badge
+  A worker running as a Bot shows that Bot's avatar; any other gets the default black
+  Blink face. The Subagents tab shows the same avatars, which move only while the worker runs. The working ring marks a running worker and a corner badge
   names every other state. Each opens the worker's journal. Once every worker of a step finishes, its rows fold into
-  the collapsed turn, which keeps their count. A worker that cannot be matched to one call is left out
+  the collapsed turn, which keeps their count. A step that stops, steers or continues a worker shows
+  that worker too; one turn shows each worker once. A worker that cannot be matched to one call is left out
   of the chat and stays in the Subagents list.
 - Steps show the real mark of what they used when Herm bundles it (`ToolArtwork`): the file type,
   terminal, Git, GitHub, npm, Python or a connected app. Search sources show the site's own icon.

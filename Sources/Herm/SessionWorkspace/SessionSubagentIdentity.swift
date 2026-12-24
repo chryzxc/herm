@@ -3,6 +3,8 @@ import SwiftUI
 struct SessionSubagentIdentity: View {
     let worker: HermesSubagent
     let showsActivity: Bool
+    /// Off when the connection is gone and the last status may be old.
+    var isRunning = false
     var bot: BotSummary?
     var avatar: Data?
 
@@ -24,10 +26,9 @@ struct SessionSubagentIdentity: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if let bot {
-                BotAvatarView(bot: bot, imageData: avatar, size: 36, animated: false, orbits: false)
-                    .accessibilityLabel(bot.name).help(bot.name)
-            }
+            SubagentAvatar(
+                worker: worker, bot: bot, imageData: avatar, state: isRunning ? .running : .unknown, size: 36,
+                showsStatus: false)
             VStack(alignment: .leading, spacing: 4) {
                 if let heading {
                     Text(verbatim: heading).dockFont(.body, weight: .semibold)

@@ -912,6 +912,8 @@ struct BotFaceMark: View {
     var accessory: HermFaceAccessory = .none
     var profileID: String?
     var previewAppearance: BotAppearance?
+    /// Draws another identity's traits while `id` keeps its own motion phase.
+    var faceSeed: String?
     @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @ObservedObject private var themeStore = DockThemeStore.shared
     @DockChromeTheme private var chrome
@@ -922,7 +924,7 @@ struct BotFaceMark: View {
         let ink = theme ?? chrome
         let theme = theme ?? themeStore.selectedThemeID
         let mood = self.mood ?? (busy ? .tool : .idle)
-        let genes = HermFaceGenes(id: id)
+        let genes = HermFaceGenes(id: faceSeed ?? id)
         BotPointerTracking(enabled: animated && appearance.tracksPointer(in: mood), size: size) {
             pointer in
             BotMotion(

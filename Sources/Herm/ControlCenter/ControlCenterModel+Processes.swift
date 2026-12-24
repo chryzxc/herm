@@ -1,6 +1,18 @@
 import Combine
 import Foundation
 
+/// The composer's latest process inventory, shared with the transcript so a finished reply can
+/// show what it left running without a second poll.
+@MainActor
+final class SessionBackgroundProcesses: ObservableObject {
+    @Published private(set) var running: [ProcessSummary] = []
+
+    func update(_ processes: [ProcessSummary]) {
+        let next = processes.filter { $0.state == "running" }
+        if next != running { running = next }
+    }
+}
+
 /// A composer's process inventory follows its own conversation, not window focus.
 @MainActor
 final class SessionProcessProjection: ObservableObject {

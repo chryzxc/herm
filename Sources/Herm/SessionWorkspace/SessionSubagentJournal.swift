@@ -361,7 +361,8 @@ struct SessionSubagentJournal: View {
         _ worker: HermesSubagent, prepared: SessionSubagentJournalProjection.History?,
         group: SessionSubagentJournalProjection.Group
     ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let isRunning = SessionSubagentJournalProjection.Group(worker, connected: trace.connected) == .running
+        return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     DockSegmentedPicker(selection: $showsActivity, options: [(false, "Overview"), (true, "Activity")])
@@ -379,11 +380,11 @@ struct SessionSubagentJournal: View {
                     DockObservedPane(model: botMode) { roster in
                         let bot = roster.botsByID[profile]
                         SessionSubagentIdentity(
-                            worker: worker, showsActivity: showsActivity, bot: bot,
+                            worker: worker, showsActivity: showsActivity, isRunning: isRunning, bot: bot,
                             avatar: bot.flatMap { roster.avatarImages[$0.id] })
                     }
                 } else {
-                    SessionSubagentIdentity(worker: worker, showsActivity: showsActivity)
+                    SessionSubagentIdentity(worker: worker, showsActivity: showsActivity, isRunning: isRunning)
                 }
                 if showsActivity {
                     DockSearchField(placeholder: "Search activity", text: $query)

@@ -99,6 +99,14 @@ struct ActiveToolCall: Identifiable, Equatable, Codable, Sendable {
     /// Set when Hermes classified this call's output as risky.
     var outputRisk: ToolOutputRisk? = nil
 
+    /// The running subagent this call stops, steers or continues, as Hermes names it.
+    var managedSubagent: (action: String, id: String)? {
+        guard DockModel.isDelegationTool(name), let action = args?["action"]?.lowercased(),
+            ["stop", "steer", "continue"].contains(action), let id = args?["subagent_id"], !id.isEmpty
+        else { return nil }
+        return (action, id)
+    }
+
     var didFail: Bool { isComplete && didFailOutcome }
     private var didFailOutcome: Bool { traceOutcome == "Failed" }
 

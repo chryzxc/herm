@@ -581,6 +581,20 @@ extension DockModel {
         return (botActivityBySessionID[id] ?? []).sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// Workers each visible call started, or stopped, steered or continued by ID.
+    func workers(for calls: @autoclosure () -> [ActiveToolCall]) -> [String: [HermesSubagent]] {
+        guard !activeSubagents.isEmpty || !sessionAgents.isEmpty else { return [:] }
+        let calls = calls()
+        var result = spawnedWorkers(for: Set(calls.map(\.id)))
+        let managing = calls.compactMap { call in call.managedSubagent.map { (call.id, $0.id) } }
+        guard !managing.isEmpty else { return result }
+        let byID = Dictionary(displayedSubagents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (callID, workerID) in managing where result[callID] == nil {
+            if let worker = byID[workerID] { result[callID] = [worker] }
+        }
+        return result
+    }
+
     /// Workers grouped by the visible tool call that started them.
     func spawnedWorkers(for callIDs: @autoclosure () -> Set<String>) -> [String: [HermesSubagent]] {
         guard

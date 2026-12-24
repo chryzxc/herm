@@ -543,6 +543,7 @@ final class DockModel: ObservableObject {
     /// waiting for their periodic Kanban refresh.
     @Published var observedKanbanTaskRevision = 0
     @Published var backgroundTasks: [HermesBackgroundTask] = []
+    let backgroundProcesses = SessionBackgroundProcesses()
     @Published var runtimeConfiguration: HermesRuntimeConfiguration?
     var runtimeConfigurationRefresh = HermesRuntimeConfigurationRefresh()
     var isRuntimeModelMutationPending = false

@@ -1692,6 +1692,10 @@ struct RunningProcessesStrip: View {
                 Publishers.Merge(
                     DockModel.change(model.$sessionID), DockModel.change(model.$isHermesConnected))
             ) { _ in presentationRevision &+= 1 }
+            // A lost connection says nothing about what still runs.
+            .onReceive(projection.$processes.combineLatest(model.$isHermesConnected)) { processes, connected in
+                model.backgroundProcesses.update(connected ? processes : [])
+            }
             .onAppear { if hostVisible { projection.startObserving() } }
             .onChange(of: hostVisible) { _, visible in
                 if visible { projection.startObserving() } else { projection.stopObserving() }
