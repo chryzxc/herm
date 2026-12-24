@@ -216,6 +216,7 @@ enum DockScrollActivity {
     static let settleInterval: TimeInterval = 0.15
     private static var lastScrollTimestamp: TimeInterval = -.infinity
     private static var lastInputTimestamp: TimeInterval = -.infinity
+    private static var lastPressTimestamp: TimeInterval = -.infinity
     private static let windowScrollTimestamps = NSMapTable<NSWindow, NSNumber>.weakToStrongObjects()
     private static let monitor: Any? = NSEvent.addLocalMonitorForEvents(
         matching: [
@@ -228,7 +229,11 @@ enum DockScrollActivity {
         MainActor.assumeIsolated {
             let now = ProcessInfo.processInfo.systemUptime
             lastInputTimestamp = now
-            if isScrollWheel { recordScroll(in: NSApp?.window(withWindowNumber: windowNumber), at: now) }
+            if isScrollWheel {
+                recordScroll(in: NSApp?.window(withWindowNumber: windowNumber), at: now)
+            } else {
+                recordPress(at: now)
+            }
         }
         return event
     }
@@ -237,6 +242,16 @@ enum DockScrollActivity {
         lastScrollTimestamp = timestamp
         if let window { windowScrollTimestamps.setObject(NSNumber(value: timestamp), forKey: window) }
         HermPerformanceRecorder.mark("scrollWheel")
+    }
+
+    static func recordPress(at timestamp: TimeInterval) { lastPressTimestamp = timestamp }
+
+    /// How long a redraw nobody asked for should wait. A recent click or key means
+    /// the change is likely the reader's own, so it never waits behind momentum.
+    static func remainingRedrawHold(at timestamp: TimeInterval) -> TimeInterval {
+        _ = monitor
+        guard timestamp - lastPressTimestamp >= 1 else { return 0 }
+        return max(0, lastScrollTimestamp + settleInterval - timestamp)
     }
 
     static func isScrolling(at timestamp: TimeInterval) -> Bool {
@@ -268,6 +283,39 @@ enum DockScrollActivity {
     static func remainingInputSettle() -> TimeInterval {
         _ = monitor
         return max(0, lastInputTimestamp + settleInterval - ProcessInfo.processInfo.systemUptime)
+    }
+}
+
+/// Coalesces redraws of one view while the reader scrolls. Every update redraws
+/// the same body, so one pending update stands in for all that arrive behind it.
+@MainActor
+final class DockScrollRedrawHold {
+    /// Bounds how stale the view may get during one long scroll.
+    private let limit: TimeInterval
+    private var pending: Task<Void, Never>?
+
+    init(limit: TimeInterval = 2) { self.limit = limit }
+
+    func run(_ update: @escaping @MainActor () -> Void) {
+        let start = ProcessInfo.processInfo.systemUptime
+        guard DockScrollActivity.remainingRedrawHold(at: start) > 0 else {
+            pending?.cancel()
+            pending = nil
+            update()
+            return
+        }
+        guard pending == nil else { return }
+        pending = Task { [limit] in
+            while !Task.isCancelled {
+                let now = ProcessInfo.processInfo.systemUptime
+                let remaining = min(DockScrollActivity.remainingRedrawHold(at: now), start + limit - now)
+                guard remaining > 0 else { break }
+                do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            pending = nil
+            update()
+        }
     }
 }
 

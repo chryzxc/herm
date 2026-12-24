@@ -1271,3 +1271,26 @@ The clock is a display link. A `Timer` in the same probe delivered 5–15 of its
 - A changed Bot roster redraws the workspace: one background poll held the main
   thread for 99 ms in the same trace. Background polls now publish after input
   settles. Forced refreshes and the first load do not wait.
+
+## Background work during a scroll — 24 December 2026
+
+An Animation Hitches trace of a live debug build, scrolled through a long
+conversation, put its longest main-thread blocks on work unrelated to that
+conversation:
+
+| Block | Cause |
+| ---: | --- |
+| 138 ms, 87 ms | Bot roster poll redrawing the workspace |
+| 125 ms | Measuring newly mounted history rows |
+| 110 ms | A notice and an automation refresh, then a workspace redraw |
+
+The build predated the roster fix above. Mount slices of 4, 2 and 1 rows, and
+turns with 0, 8 or 30 activity steps, did not separate beyond run-to-run noise
+in `productionWorkspaceScrollUnderLoad`, so the slice stays at 4.
+
+- `DockScrollRedrawHold` folds model, control and repository redraws of the root
+  into one after the scroll settles. It waits two seconds at most, and a click or
+  key in the last second skips it.
+- The background all-Bots session scan publishes after input settles.
+- Native session pages are checked and bridged off the main thread.
+- Diagnostic scrubbing reuses its compiled expressions.

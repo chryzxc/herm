@@ -78,3 +78,67 @@ struct CallbackGapSummaryTests {
         #expect(summary.contains(">50ms=2 >100ms=1"))
     }
 }
+
+@MainActor
+@Suite(.serialized)
+struct ScrollRedrawHoldTests {
+    private func scroll() {
+        DockScrollActivity.recordPress(at: -.infinity)
+        DockScrollActivity.recordScroll(at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func reset() {
+        DockScrollActivity.recordPress(at: -.infinity)
+        DockScrollActivity.recordScroll(at: -.infinity)
+    }
+
+    private func wait(until done: () -> Bool) async throws {
+        for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test func redrawsRunImmediatelyWithoutAScroll() {
+        reset()
+        var redraws = 0
+        DockScrollRedrawHold().run { redraws += 1 }
+        #expect(redraws == 1)
+    }
+
+    @Test func redrawsDuringAScrollBecomeOneAfterItSettles() async throws {
+        defer { reset() }
+        var redraws = 0
+        let hold = DockScrollRedrawHold()
+        scroll()
+        for _ in 0..<3 { hold.run { redraws += 1 } }
+        #expect(redraws == 0)
+        try await wait { redraws > 0 }
+        #expect(redraws == 1)
+        hold.run { redraws += 1 }
+        #expect(redraws == 2)
+    }
+
+    @Test func aClickDuringMomentumRedrawsAtOnceAndReplacesThePendingRedraw() async throws {
+        defer { reset() }
+        var redraws = 0
+        let hold = DockScrollRedrawHold()
+        scroll()
+        hold.run { redraws += 1 }
+        DockScrollActivity.recordPress(at: ProcessInfo.processInfo.systemUptime)
+        hold.run { redraws += 1 }
+        #expect(redraws == 1)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(redraws == 1)
+    }
+
+    @Test func aLongScrollCannotHoldARedrawPastItsLimit() async throws {
+        defer { reset() }
+        var redraws = 0
+        let hold = DockScrollRedrawHold(limit: 0.1)
+        scroll()
+        hold.run { redraws += 1 }
+        try await wait {
+            scroll()
+            return redraws > 0
+        }
+        #expect(redraws == 1)
+    }
+}
