@@ -73,8 +73,11 @@ struct DockPopover: View {
     @State private var focusedPaneModel: DockModel? = nil
     var model: DockModel { focusedPaneModel ?? workspaceModel }
     @State var modelPresentationRevision = 0
-    /// Background changes redraw every pane, so they wait out a scroll.
-    @State private var redrawHold = DockScrollRedrawHold()
+    /// Background changes redraw every pane, so they wait out a scroll. One hold per
+    /// revision: a hold keeps only its first pending update.
+    @State private var modelRedrawHold = DockScrollRedrawHold()
+    @State private var controlRedrawHold = DockScrollRedrawHold()
+    @State private var workflowRedrawHold = DockScrollRedrawHold()
     @ObservedObject var panelPresentation: DockPanelPresentation
     let controlCenter: ControlCenterModel
     @ObservedObject var botMode: BotModeModel
@@ -333,16 +336,16 @@ struct DockPopover: View {
         // Bound the root's generic layout before observer modifiers copy its sheet state.
         return observerLayerFour(observerLayerThree(observerLayerTwo(observerLayerOne(AnyView(rootPopoverContent)))))
             .onReceive(workspaceModel.workspacePresentationChanges) { _ in
-                redrawHold.run { modelPresentationRevision &+= 1 }
+                modelRedrawHold.run { modelPresentationRevision &+= 1 }
             }
             .onReceive(
                 workspaceModel.selectedSessionPresentationChanges(
                     id: model.navigationSessionID, profileID: model.sessionProfileID ?? model.profileScopeID
                 )
                 .receive(on: DispatchQueue.main)
-            ) { _ in redrawHold.run { modelPresentationRevision &+= 1 } }
+            ) { _ in modelRedrawHold.run { modelPresentationRevision &+= 1 } }
             .onReceive(focusedPaneModel?.workspacePresentationChanges ?? Empty().eraseToAnyPublisher()) { _ in
-                redrawHold.run { modelPresentationRevision &+= 1 }
+                modelRedrawHold.run { modelPresentationRevision &+= 1 }
             }
             .onReceive(sessionPanes.$focusedProjection) { focused in
                 // Local-only toolbar, modes and repo callbacks must not follow a foreign tab.
@@ -358,7 +361,7 @@ struct DockPopover: View {
                 if sessionWorkspaceMode == .voice { modelPresentationRevision &+= 1 }
             }
             .onReceive(controlCenter.workspacePresentationChanges) { _ in
-                redrawHold.run { controlPresentationRevision &+= 1 }
+                controlRedrawHold.run { controlPresentationRevision &+= 1 }
             }
             .onReceive(controlCenter.$cronJobs.dropFirst().receive(on: RunLoop.main)) { _ in
                 if sessionWorkspaceMode == .voice { controlPresentationRevision &+= 1 }
@@ -388,7 +391,7 @@ struct DockPopover: View {
                 }
             }
             .onReceive(developerWorkflow.rootPresentationChanges) { _ in
-                redrawHold.run { workflowPresentationRevision &+= 1 }
+                workflowRedrawHold.run { workflowPresentationRevision &+= 1 }
             }
             .environment(\.dockWorkspaceScale, CGFloat(DockWorkspaceScale.supportedTextSize(textSize)))
             .environment(\.botActivityPresentation, botMode.activityPresentation)
