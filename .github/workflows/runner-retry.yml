@@ -45,7 +45,7 @@ jobs:
             return 1
           }
 
-          # Newest finished run per group: the nightly and main CI only matter for their latest
+          # Newest finished run per group: the nightlies and main CI only matter for their latest
           # commit, while each stable DMG dispatch is its own release.
           candidates() {
             gh api "repos/$REPO/actions/workflows/$1/runs?created=>=$since&per_page=50" -q "
@@ -58,6 +58,7 @@ jobs:
 
           { candidates release-dmg.yml 'true'
             candidates ci.yml '.event == "push" and .head_branch == "main"'
+            candidates hermes-compatibility.yml '.head_branch == "main"'
           } | { grep -E '^[0-9]+ [0-9]+$' || true; } | while read -r run attempt; do
             if (( attempt >= MAX_ATTEMPTS )); then
               echo "run $run: giving up after $attempt attempts"
