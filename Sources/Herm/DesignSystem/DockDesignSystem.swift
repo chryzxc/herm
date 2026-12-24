@@ -463,10 +463,13 @@ struct DockIconButtonLabel: View {
     @DockChromeTheme private var theme
     @State private var isHovering = false
     @Environment(\.dockActionSize) private var actionSize
+    @Environment(\.dockInToolGroup) private var grouped
 
     var body: some View {
         let size = self.size ?? actionSize.height
         let style = style ?? DockThemePalette(theme: theme)
+        // A tool group draws bare icons; only a selected or prominent tool keeps its face.
+        let hasBackground = hasBackground && (!grouped || isProminent)
         let shape = DockThemeShape.action(theme: style.theme)
         let hovered = enabled && isHovering
         let ink =

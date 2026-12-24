@@ -301,7 +301,14 @@ struct PullRequestLandingView: View {
 
     @ViewBuilder private var toolbarControl: some View {
         if record.mergedAt != nil {
-            Button("Merged") { showsRequirements = true }.buttonStyle(.dockSecondary)
+            Button {
+                showsRequirements = true
+            } label: {
+                DockIconLabel("Merged", icon: record.presentationIcon, iconColor: record.presentationColor)
+                    .foregroundStyle(record.presentationColor)
+            }
+            .buttonStyle(.dockSecondary)
+            .help("Show merge details")
         } else {
             mergeControl { request(.merge) }
         }

@@ -683,72 +683,78 @@ struct PullRequestDetailView: View {
     private func detailActions(_ pr: PullRequestRecord, compact: Bool = false, wraps: Bool = false) -> some View {
         let layout = wraps ? AnyLayout(DockChipFlow(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
         return layout {
-            DockIconButton(
-                icon: watches.contains(pr) ? .pushPinSlash : .pushPin,
-                label: watches.contains(pr) ? "Stop watching pull request" : "Watch pull request", size: 28,
-                style: DockThemePalette(theme: DockThemeRuntime.current)
-            ) { watches.toggle(pr) }
-            if let url = pr.webURL {
-                DockMenu {
-                    let ref = "\(pr.repository.id)#\(pr.number)"
-                    Button("Copy PR reference", icon: .copy) { copyPR(ref) }
-                    Button("Copy Markdown link", icon: .link) { copyPR("[\(ref)](\(url.absoluteString))") }
-                } label: {
-                    DockIcon(.copy, size: 14, color: .dockSecondaryText)
-                }.accessibilityLabel("Copy pull request")
-                GitHubLinkButton(destination: url, accessibilityLabel: "Open pull request on GitHub")
-            }
-            DockIconButton(
-                icon: .arrowsClockwise, label: "Refresh pull request details",
-                isBusy: center.isLoadingDetail(for: pr.id), hasBackground: false,
-                style: DockThemePalette(theme: DockThemeRuntime.current)
-            ) {
-                center.invalidateSelectedDetail()
-                detailRefreshID += 1
-            }
-            GitHubAuthoringMenu(
-                reference: pr.reference, client: center.api.client, isAdditionalActionPending: guide.requesting,
-                additionalActions: {
-                    if contextRouter?.model != nil {
-                        Button(
-                            guide.requesting
-                                ? "Generating review guide…"
-                                : (hasCurrentGuide(pr) ? "Read review guide" : "Generate review guide"), icon: .bookOpen
-                        ) {
-                            openReviewGuide(pr)
+            DockToolGroup {
+                DockIconButton(
+                    icon: watches.contains(pr) ? .pushPinSlash : .pushPin,
+                    label: watches.contains(pr) ? "Stop watching pull request" : "Watch pull request", size: 28,
+                    style: DockThemePalette(theme: DockThemeRuntime.current)
+                ) { watches.toggle(pr) }
+                if let url = pr.webURL {
+                    DockMenu {
+                        let ref = "\(pr.repository.id)#\(pr.number)"
+                        Button("Copy PR reference", icon: .copy) { copyPR(ref) }
+                        Button("Copy Markdown link", icon: .link) { copyPR("[\(ref)](\(url.absoluteString))") }
+                    } label: {
+                        DockIconButtonLabel(icon: .copy, size: 28)
+                    }
+                    .fixedSize()
+                    .help("Copy pull request")
+                    .accessibilityLabel("Copy pull request")
+                    GitHubLinkButton(destination: url, accessibilityLabel: "Open pull request on GitHub")
+                }
+                DockIconButton(
+                    icon: .arrowsClockwise, label: "Refresh pull request details",
+                    isBusy: center.isLoadingDetail(for: pr.id), size: 28,
+                    style: DockThemePalette(theme: DockThemeRuntime.current)
+                ) {
+                    center.invalidateSelectedDetail()
+                    detailRefreshID += 1
+                }
+                GitHubAuthoringMenu(
+                    reference: pr.reference, client: center.api.client, isAdditionalActionPending: guide.requesting,
+                    additionalActions: {
+                        if contextRouter?.model != nil {
+                            Button(
+                                guide.requesting
+                                    ? "Generating review guide…"
+                                    : (hasCurrentGuide(pr) ? "Read review guide" : "Generate review guide"),
+                                icon: .bookOpen
+                            ) {
+                                openReviewGuide(pr)
+                            }
+                            .disabled(
+                                guide.requesting
+                                    || (!hasCurrentGuide(pr)
+                                        && (guide.uncertain || !center.filesAreCurrent(for: pr)
+                                            || !(center.filesByID[pr.id] ?? []).contains { $0.patch?.isEmpty == false }))
+                            )
+                            .help(ReviewGuideCoordinator.skillTooltip)
+                            Divider()
                         }
-                        .disabled(
-                            guide.requesting
-                                || (!hasCurrentGuide(pr)
-                                    && (guide.uncertain || !center.filesAreCurrent(for: pr)
-                                        || !(center.filesByID[pr.id] ?? []).contains { $0.patch?.isEmpty == false }))
-                        )
-                        .help(ReviewGuideCoordinator.skillTooltip)
-                        Divider()
                     }
+                ) {
+                    Task { await center.refreshSelectedDetail() }
+                }.id(pr.id)
+                if isInspector, let contextRouter, contextRouter.model != nil {
+                    SendToChatButton(primary: false, outlined: !compact) { destination in
+                        let context = ChatContext(pullRequest: pr)
+                        if let destination {
+                            contextRouter.attach(context, toBot: destination.bot, chat: destination.chat)
+                        } else {
+                            contextRouter.attachToCurrentChat(context)
+                        }
+                    } label: {
+                        if compact {
+                            DockIconButtonLabel(icon: .chatCircleText, size: 28)
+                        } else {
+                            DockIconLabel("Attach to chat", icon: .chatCircleText)
+                        }
+                    }
+                    .help("Attach to chat")
+                    .accessibilityLabel("Attach to chat")
+                } else if !isInspector {
+                    AttachToChatMenu(icon: true) { ChatContext(pullRequest: pr) }
                 }
-            ) {
-                Task { await center.refreshSelectedDetail() }
-            }.id(pr.id)
-            if isInspector, let contextRouter, contextRouter.model != nil {
-                SendToChatButton(primary: false, outlined: !compact) { destination in
-                    let context = ChatContext(pullRequest: pr)
-                    if let destination {
-                        contextRouter.attach(context, toBot: destination.bot, chat: destination.chat)
-                    } else {
-                        contextRouter.attachToCurrentChat(context)
-                    }
-                } label: {
-                    if compact {
-                        DockIconButtonLabel(icon: .chatCircleText, size: 28)
-                    } else {
-                        DockIconLabel("Attach to chat", icon: .chatCircleText)
-                    }
-                }
-                .help("Attach to chat")
-                .accessibilityLabel("Attach to chat")
-            } else if !isInspector {
-                AttachToChatMenu(icon: true) { ChatContext(pullRequest: pr) }
             }
             if pr.isOpenForWork || pr.mergedAt != nil {
                 PullRequestLandingView(
@@ -1117,14 +1123,19 @@ struct PullRequestDetailView: View {
         let expanded = reviewPreferences.expandedFileIDs.contains(file.id)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
-                Button(reviewed.contains(file.id) ? "Reviewed" : "Mark reviewed") {
+                DockIconButton(
+                    icon: .checkCircle,
+                    label: reviewed.contains(file.id) ? "Mark \(file.path) unreviewed" : "Mark \(file.path) reviewed",
+                    help: reviewed.contains(file.id) ? "Reviewed" : "Mark reviewed",
+                    isOn: reviewed.contains(file.id)
+                ) {
                     if reviewed.contains(file.id) {
                         reviewed.remove(file.id)
                     } else {
                         reviewed.insert(file.id)
                         if collapseCompleted && expanded { reviewPreferences.toggleExpanded(file.id) }
                     }
-                }.buttonStyle(.dockCompact).disabled(center.selected.map { !center.filesAreCurrent(for: $0) } ?? true)
+                }.disabled(center.selected.map { !center.filesAreCurrent(for: $0) } ?? true)
                 Button {
                     selectedFileID = file.id
                     withAnimation(DockMotion.disclosure(reduceMotion: reduceMotion)) {
