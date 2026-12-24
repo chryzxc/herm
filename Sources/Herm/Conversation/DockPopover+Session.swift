@@ -846,18 +846,9 @@ extension DockPopover {
     }
 
     var sessionPicker: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            sessionList
-            if UserDefaults.standard.object(forKey: OnDeviceAssist.nameSessionsKey) as? Bool ?? true {
-                OnDeviceAssistNotice(
-                    text: "Automatic titles use Apple Intelligence",
-                    help: OnDeviceAssist.sessionTitleHelp
-                )
-                .dockPadding(8)
-            }
-        }
-        .background(Color.dockCanvas)
-        .clipShape(RoundedRectangle(cornerRadius: DockLayout.paneRadius + 2, style: .continuous))
+        sessionList
+            .background(Color.dockCanvas)
+            .clipShape(RoundedRectangle(cornerRadius: DockLayout.paneRadius + 2, style: .continuous))
     }
 
     var sessionList: some View {
