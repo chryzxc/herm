@@ -470,8 +470,10 @@ private struct KanbanTaskCard: View, Equatable {
 
     // Hover is local so it re-renders one card, not the board.
     @State private var isHovered = false
+    @State private var hasHovered = false
     @GestureState private var isDragging = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     #if DEBUG
         @Environment(\.kanbanCardEvaluations) private var evaluations
     #endif
@@ -528,37 +530,35 @@ private struct KanbanTaskCard: View, Equatable {
         }
         .onDisappear(perform: cancelInterruptedDrag)
         // Attached after the tap/drag gestures so they cannot swallow the
-        // click, and kept in the tree so losing hover while the menu is open
-        // does not tear it down.
+        // click, and kept in the tree once hovered so losing hover while the
+        // menu is open does not tear it down. Until then a static label stands
+        // in, so scrolling never mounts a popover anchor per card.
         .overlay(alignment: .topTrailing) {
-            DockMenu {
-                actionMenu
-            } label: {
-                Group {
-                    if isMutationPending {
-                        DockLoadingIndicator().controlSize(.mini)
-                    } else {
-                        Ph.dotsThree.image(size: 14, color: NSColor(Color.dockSecondaryText))
+            Group {
+                if hasHovered || voiceOverEnabled {
+                    DockMenu {
+                        actionMenu
+                    } label: {
+                        menuLabel
                     }
+                    // `.borderlessButton` drops custom labels on macOS, leaving only the indicator.
+                    .buttonStyle(.dockHover)
+                    .disabled(isMutationPending)
+                    .help("More Kanban actions")
+                    .accessibilityLabel("More actions for \(task.title)")
+                } else {
+                    menuLabel.opacity(isMutationPending ? 0.4 : 1).accessibilityHidden(true)
                 }
-                .frame(width: 28, height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: DockLayout.controlRadius - 2, style: .continuous).dockSurfaceFill(
-                        Color.dockSurface2.opacity(0.9))
-                )
-                .contentShape(Rectangle())
             }
-            // `.borderlessButton` drops custom labels on macOS, leaving only the indicator.
-            .buttonStyle(.dockHover)
             .fixedSize()
             .dockPadding(.top, 6)
             .dockPadding(.trailing, 6)
             .opacity(isLifted ? 0 : 1)
-            .disabled(isMutationPending)
-            .help("More Kanban actions")
-            .accessibilityLabel("More actions for \(task.title)")
         }
-        .onHover { isHovered = $0 }
+        .onHover {
+            isHovered = $0
+            if $0 { hasHovered = true }
+        }
         .modifier(
             DockDragCursor(
                 isEnabled: isDraggable,
@@ -634,8 +634,10 @@ private struct KanbanTaskCard: View, Equatable {
                 GatewaySessionPill(name: gateway.name, isLocal: gateway.isLocal)
             }
 
-            // Format only mounted cards; task bodies can be large on old boards.
-            if let summary = KanbanBoardPresentation.cardDetail(task.detail) ?? nonEmpty(task.detail) {
+            // Format only mounted cards, and only the head of the body: two lines
+            // never show more, and old boards can carry very large task bodies.
+            let head = task.detail.map { String($0.prefix(600)) }
+            if let summary = KanbanBoardPresentation.cardDetail(head) ?? nonEmpty(head) {
                 Text(summary)
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockSecondaryText)
@@ -671,6 +673,22 @@ private struct KanbanTaskCard: View, Equatable {
                     .stroke(Color.dockAccent.opacity(0.7), lineWidth: 1)
             }
         }
+    }
+
+    private var menuLabel: some View {
+        Group {
+            if isMutationPending {
+                DockLoadingIndicator().controlSize(.mini)
+            } else {
+                Ph.dotsThree.image(size: 14, color: NSColor(Color.dockSecondaryText))
+            }
+        }
+        .frame(width: 28, height: 22)
+        .background(
+            RoundedRectangle(cornerRadius: DockLayout.controlRadius - 2, style: .continuous).dockSurfaceFill(
+                Color.dockSurface2.opacity(0.9))
+        )
+        .contentShape(Rectangle())
     }
 
     private func cancelInterruptedDrag() {
