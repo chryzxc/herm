@@ -118,6 +118,8 @@ struct DockPopover: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var conversationPerformance = ConversationPerformanceMonitor()
     @State var isWorkspaceManuallyExpanded = false
+    /// The inspector fills the workspace; the chat floats at the bottom right.
+    @State var isInspectorMaximized = false
     @State var isNarrowLayout = false
     @State var isNarrowControlVisible = true
     @State var selectedChatImage: ChatImagePreview?

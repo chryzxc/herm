@@ -3422,6 +3422,16 @@ instead of replacing a tool tab. The focused chat determines which gateway
 and session the inspector uses. A gateway that cannot be resolved does not
 borrow the host workspace's data or tools.
 
+Maximize workspace, beside the inspector's collapse toggle (in the tab strip or
+the chat toolbar), hides the chat list and the chat column so the whole inspector
+panel fills the workspace, whatever it shows. Dragging the divider past the chat's
+minimum width fades the chat out; releasing below 60% of that minimum maximizes,
+anything else springs back. The tab strip then insets past the window controls.
+The chat stays mounted and floats at the bottom right as a pill that expands into
+a compact transcript and composer for the focused conversation. Restore chat, in
+the tab strip and the floating chat header, returns to the previous layout. Split
+columns keep the side-by-side layout.
+
 In Timeline, use the shared search field with inline clearing, match count and
 keyboard focus. Keep the search and view controls available as the pane narrows.
 Reserve one aligned slot per step in the waterfall. Missing timing and offscreen

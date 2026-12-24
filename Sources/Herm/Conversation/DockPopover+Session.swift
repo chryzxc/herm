@@ -652,7 +652,19 @@ extension DockPopover {
         isFullscreen ? isMissionInspectorVisible : isWorkspaceVisibleForLayout
     }
 
+    /// Maximizing fills the workspace with the whole inspector panel, whatever it shows.
+    /// Split columns host the inspector inside a column, so they keep the side-by-side layout.
+    var isInspectorMaximizedForLayout: Bool {
+        isInspectorMaximized && !isNarrowLayout && isInspectorVisibleForDesktopWorkspace && !isGlobalSurfaceActive
+            && (gatewayChatWorkspace?.panes ?? sessionPanes).panels.count <= 1
+    }
+
+    func toggleInspectorMaximized() {
+        withAnimation(reduceMotion ? nil : .dockEase(duration: 0.2)) { isInspectorMaximized.toggle() }
+    }
+
     func toggleInspectorPanel() {
+        isInspectorMaximized = false
         if isFullscreen {
             isMissionInspectorVisible.toggle()
         } else if isNarrowLayout {

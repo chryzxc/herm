@@ -1834,6 +1834,11 @@ extension DockPopover {
                 }
 
                 if showsInspector && !inspectorHasOwnToggle && (scopedChat != nil || gatewayChatWorkspace == nil) {
+                    if inspectorPanelIsVisible && !isNarrowLayout {
+                        DockIconButton(
+                            icon: .arrowsOut, label: "Maximize workspace", help: "Fill the window with the workspace",
+                            hasBackground: false, style: style, action: toggleInspectorMaximized)
+                    }
                     DockSidebarToggle(
                         isCollapsed: !inspectorPanelIsVisible, edge: .trailing, action: toggleInspectorPanel)
                 }
@@ -1897,6 +1902,10 @@ extension DockPopover {
                 }),
             showsHeader: false,
             onToggle: onToggle,
+            isMaximized: isInspectorMaximizedForLayout,
+            onMaximize: talkPanel ? nil : { toggleInspectorMaximized() },
+            titleRowLeadingInset: !talkPanel && usesWindowChrome && isInspectorMaximizedForLayout
+                ? DockWindowChrome.sidebarToggleLeading : 0,
             headerHeight: usesWindowChrome ? DockWindowChrome.titleRowHeight : conversationMetrics.headerHeight,
             usesWindowChrome: usesWindowChrome,
             tabRequest: $sessionInspectorTabRequest,

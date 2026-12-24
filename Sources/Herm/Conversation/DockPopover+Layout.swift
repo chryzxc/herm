@@ -492,6 +492,7 @@ extension DockPopover {
                         },
                         leadingResizePace: .sidebar,
                         isLeadingCollapsed: isNarrowLayout || !showsChatsPanel || hidesChatList
+                            || isInspectorMaximizedForLayout
                     )
                     workspaceStatusFooter
                 }
@@ -663,9 +664,30 @@ extension DockPopover {
                     minimumTrailingWidth: usesExplorerLayout ? ExplorerWorkspaceMetrics.minimumEditorWidth : 360,
                     liveMinimumLeadingWidth: adaptiveConversationMinimum,
                     leadingWidth: usesExplorerLayout ? $explorerNavigatorWidth : nil,
-                    isLeadingCollapsed: isNarrowLayout && isVisible,
-                    isTrailingCollapsed: !isVisible || besideColumn
+                    isLeadingCollapsed: (isNarrowLayout && isVisible)
+                        || (isInspectorMaximizedForLayout && !besideColumn),
+                    isTrailingCollapsed: !isVisible || besideColumn,
+                    onCollapseLeading: !usesExplorerLayout && isVisible && !besideColumn && !isNarrowLayout
+                        ? { isInspectorMaximized = true } : nil
                 )
+                .overlay(alignment: .bottomTrailing) {
+                    if isInspectorMaximizedForLayout && !besideColumn {
+                        DockObservedPane(model: panes) { selectedPanes in
+                            let chat =
+                                selectedPanes.focusedProjection ?? selectedPanes.runtime ?? gateway?.model
+                                ?? workspaceModel
+                            FloatingConversationChat(
+                                model: chat,
+                                controlCenter: gateway?.control ?? controlCenter, botMode: gateway?.bots ?? botMode,
+                                onRestore: toggleInspectorMaximized
+                            )
+                            // The transcript's source belongs to one conversation.
+                            .id(ObjectIdentifier(chat))
+                        }
+                        .dockPadding(16)
+                        .transition(.opacity)
+                    }
+                }
             }
             .id(gateway?.id)
         )

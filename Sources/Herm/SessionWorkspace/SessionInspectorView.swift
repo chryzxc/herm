@@ -24,6 +24,11 @@ struct SessionInspector: View {
     var showsHeader = true
     /// Collapses the inspector; shown at the right of the tab strip when set.
     var onToggle: (() -> Void)?
+    /// The inspector fills the workspace; the restore control returns to the chat beside it.
+    var isMaximized = false
+    var onMaximize: (() -> Void)?
+    /// Keeps the tab strip clear of the window controls once no pane sits to its left.
+    var titleRowLeadingInset: CGFloat = 0
     /// Matches the chat header beside it so both rows share one baseline and separator.
     var headerHeight: CGFloat = 44
     var usesWindowChrome = false
@@ -1031,11 +1036,24 @@ struct SessionInspector: View {
                 tabs: orderedTabs, workspace: WorkspaceIdentity.session(model),
                 reorder: { moveTab($0, to: $1) })
             if !visibleSections.isEmpty || conversationPanes != nil || !availablePlugins.isEmpty { newTabMenu }
-            if let onToggle {
+            if let onMaximize {
+                DockIconButton(
+                    icon: isMaximized ? .arrowsIn : .arrowsOut,
+                    label: isMaximized ? "Restore chat" : "Maximize workspace",
+                    help: isMaximized
+                        ? "Return to the chat beside the workspace" : "Fill the window with the workspace",
+                    hasBackground: false, size: 28, action: onMaximize
+                )
+                .dockPadding(.leading, 4)
+            }
+            if let onToggle, !isMaximized {
                 DockSidebarToggle(isCollapsed: false, edge: .trailing, action: onToggle)
                     .dockPadding(.horizontal, 8)
+            } else if isMaximized {
+                Spacer().frame(width: 8)
             }
         }
+        .dockPadding(.leading, titleRowLeadingInset)
         .frame(height: headerHeight)
         // In the unified window title row, match the conversation header's toolbar color.
         .dockShellChrome(usesWindowChrome)

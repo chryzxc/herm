@@ -17,10 +17,14 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     var leadingResizePace: DockPaneResizePace = .richContent
     var isLeadingCollapsed = false
     var isTrailingCollapsed = false
+    /// When set, dragging the divider past the leading minimum fades the leading pane out,
+    /// and releasing it far enough collapses the pane so the trailing pane takes the width.
+    var onCollapseLeading: (() -> Void)?
 
     @Environment(\.dockHostVisible) private var hostVisible
     @Environment(\.dockHostResizing) private var hostResizing
     @Environment(\.dockShellToolbarHeight) private var toolbarHeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var adjustedWidth: CGFloat?
     @State private var dragOffset: CGFloat = 0
     @State private var dividerUpdates = DockDividerUpdates()
@@ -40,7 +44,10 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
                 leadingWidth?.wrappedValue ?? adjustedWidth ?? initialLeadingWidth ?? geometry.size.width
                 * leadingFraction
             let start = min(max(preferred, limits.lowerBound), limits.upperBound)
-            let dragged = min(max(start + dragOffset, limits.lowerBound), limits.upperBound)
+            let dragFloor = onCollapseLeading == nil ? limits.lowerBound : 0
+            let dragged = min(max(start + dragOffset, dragFloor), limits.upperBound)
+            // Past its minimum the leading pane keeps its layout width, clipped, and fades out.
+            let overshoot = !isLeadingCollapsed && dragged < limits.lowerBound
             let visibleLeadingWidth = hidesTrailing ? available : dragged
             let leadingExtent = isLeadingCollapsed ? 0 : visibleLeadingWidth
             let trailingExtent = available - leadingExtent
@@ -50,9 +57,13 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
                 leading: leadingExtent, divider: hasDivider ? dividerWidth : 0,
                 trailing: trailingExtent, height: geometry.size.height
             ) {
-                pane(leading, hiddenWidth: isLeadingCollapsed ? start : nil, resizePace: leadingResizePace)
+                pane(
+                    leading, hiddenWidth: isLeadingCollapsed ? start : nil,
+                    retainedWidth: overshoot ? limits.lowerBound : nil, resizePace: leadingResizePace
+                )
+                .opacity(overshoot && limits.lowerBound > 0 ? Double(dragged / limits.lowerBound) : 1)
                 if hasDivider {
-                    divider(position: start, limits: limits)
+                    divider(position: start, limits: limits, floor: dragFloor)
                 }
                 pane(trailing, hiddenWidth: hidesTrailing ? dividedWidth - start : nil)
             }
@@ -67,10 +78,11 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     }
 
     private func pane<Content: View>(
-        _ content: Content, hiddenWidth: CGFloat?, resizePace: DockPaneResizePace = .richContent
+        _ content: Content, hiddenWidth: CGFloat?, retainedWidth: CGFloat? = nil,
+        resizePace: DockPaneResizePace = .richContent
     ) -> some View {
         let collapsed = hiddenWidth != nil
-        return DockPaneViewport(retainedWidth: hiddenWidth, resizePace: resizePace) {
+        return DockPaneViewport(retainedWidth: hiddenWidth ?? retainedWidth, resizePace: resizePace) {
             content
                 .environment(\.dockHostVisible, hostVisible && !collapsed)
         }
@@ -80,7 +92,7 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
         .disabled(collapsed)
     }
 
-    private func divider(position: CGFloat, limits: ClosedRange<CGFloat>) -> some View {
+    private func divider(position: CGFloat, limits: ClosedRange<CGFloat>, floor: CGFloat) -> some View {
         Color.dockBorder
             .padding(.top, toolbarHeight)
             .frame(width: DockLayout.paneDivider)
@@ -93,16 +105,23 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
                         DragGesture(minimumDistance: 1, coordinateSpace: .global)
                             .updating($isDragging) { _, dragging, _ in dragging = true }
                             .onChanged { value in
-                                let width = min(
-                                    max(position + value.translation.width, limits.lowerBound), limits.upperBound)
+                                let width = min(max(position + value.translation.width, floor), limits.upperBound)
                                 let offset = width - position
                                 dividerUpdates.submit {
                                     if dragOffset != offset { dragOffset = offset }
                                 }
                             }
                             .onEnded { value in
-                                discardDrag()
-                                setWidth(position + value.translation.width, within: limits)
+                                let width = position + value.translation.width
+                                if let onCollapseLeading, width < limits.lowerBound * 0.6 {
+                                    discardDrag()
+                                    onCollapseLeading()
+                                    return
+                                }
+                                withAnimation(reduceMotion ? nil : .dockEase(duration: 0.2)) {
+                                    discardDrag()
+                                    setWidth(width, within: limits)
+                                }
                             }
                     )
                     .accessibilityElement()
