@@ -422,7 +422,7 @@ final class OfficePreviewTaskBubble: NSView {
             bob.autoreverses = true
             bob.repeatCount = .infinity
             bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            layer?.add(bob, forKey: "bob")
+            if let layer { DockMotionPower.shared.install(bob, on: layer, key: "bob") }
         }
         if content.isWorking || content.needsAttention {
             let pulse = CABasicAnimation(keyPath: "opacity")
@@ -431,7 +431,7 @@ final class OfficePreviewTaskBubble: NSView {
             pulse.duration = content.needsAttention ? 0.7 : 1.1
             pulse.autoreverses = true
             pulse.repeatCount = .infinity
-            dot.add(pulse, forKey: "pulse")
+            DockMotionPower.shared.install(pulse, on: dot, key: "pulse")
         }
         if !shimmerTrack.isHidden {
             let sweep = CABasicAnimation(keyPath: "position.x")
@@ -440,7 +440,7 @@ final class OfficePreviewTaskBubble: NSView {
             sweep.toValue = 260
             sweep.duration = 1.6
             sweep.repeatCount = .infinity
-            shimmer.add(sweep, forKey: "sweep")
+            DockMotionPower.shared.install(sweep, on: shimmer, key: "sweep")
         }
     }
 
@@ -687,7 +687,6 @@ struct OfficePreviewSceneView: NSViewRepresentable {
     @Environment(\.dockHostVisible) private var hostVisible
     let agents: [OfficePreviewAgentPresentation]
     var avatarImages: [String: Data] = [:]
-    @ObservedObject private var power = DockMotionPower.shared
     let reduceMotion: Bool
     let resetToken: Int
     var wholeOffice = false
@@ -747,7 +746,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         context.coordinator.showsAgents = showsAgents
         context.coordinator.isDataCurrent = isDataCurrent
         context.coordinator.avatarImages = avatarImages
-        context.coordinator.install(in: view, agents: agents, reduceMotion: reduceMotion || power.paused)
+        context.coordinator.install(in: view, agents: agents, reduceMotion: reduceMotion)
         return view
     }
 
@@ -767,7 +766,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             context.coordinator.resetCamera(
                 reduceMotion: reduceMotion, wholeOffice: wholeOffice, focusAgentID: focusAgentID)
         }
-        context.coordinator.update(agents: agents, reduceMotion: reduceMotion || power.paused)
+        context.coordinator.update(agents: agents, reduceMotion: reduceMotion)
         context.coordinator.select(selectedAgentID)
     }
 

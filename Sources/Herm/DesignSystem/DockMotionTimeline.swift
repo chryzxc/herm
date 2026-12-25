@@ -24,13 +24,13 @@ struct DockMotionTimeline<Content: View>: View {
     }
 
     var body: some View {
-        let running = !paused && hostVisible && !power.paused
+        let cadence = paused || !hostVisible ? 0 : power.rate(for: rate)
         content(DockMotionContext(date: date))
-            .task(id: running ? rate : 0) {
-                guard running else { return }
+            .task(id: cadence) {
+                guard cadence > 0 else { return }
                 // A resumed timeline must not show the instant it stopped at until the first tick.
                 date = .now
-                await DockMotionClock.shared.run(rate: rate) { date = $0 }
+                await DockMotionClock.shared.run(rate: cadence) { date = $0 }
             }
     }
 }

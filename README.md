@@ -27,7 +27,7 @@
 
 Double-tap **⌘** to open or close the workspace. Press **⌥ Space** for a quick message or **⌥ ⇧ Space** to talk. Change shortcuts in **Settings → General**.
 
-Herm pauses decorative animations in Low Power Mode and while another app is active on battery. Workspace and notch indicators still show status changes, and agents keep working.
+Herm keeps visible workspace and notch animations moving on battery. It requests fewer frames in Low Power Mode and when another app has focus. Animation timing and agent work stay independent of the frame rate.
 
 ## The notch
 
