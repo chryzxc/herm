@@ -228,8 +228,26 @@ struct ConversationTranscriptSourceTests {
         #expect(source.snapshot.navigatorItems.allSatisfy { $0.sessionID == "another-owner" })
     }
 
+    @Test func workerTimerSkipsRecentAndInFlightReadsWithoutDroppingLifecycleRequests() {
+        let model = DockModel(initialSessionID: "worker-poll")
+        defer { model.shutdown() }
+        let now = Date()
+        model.lastDelegationRefreshAt = now
+        model.pollDelegationIfNeeded(now: now.addingTimeInterval(1))
+        #expect(!model.delegationRefreshRequested)
+        model.isRefreshingDelegationStatus = true
+        model.pollDelegationIfNeeded(now: now.addingTimeInterval(10))
+        #expect(!model.delegationRefreshRequested)
+        model.refreshDelegationStatus()
+        #expect(model.delegationRefreshRequested)
+    }
+
     @Test func delegatedWorkerPollingKeepsFastCadenceOnlyWithWorkers() {
-        #expect(DockModel.delegationPollInterval(hasLiveWorkers: true, working: true, visible: false) == .seconds(3))
+        #expect(DockModel.delegationPollInterval(hasLiveWorkers: true, working: true, visible: true) == .seconds(3))
+        #expect(DockModel.delegationPollInterval(hasLiveWorkers: true, working: true, visible: false) == .seconds(30))
+        #expect(
+            DockModel.delegationPollInterval(hasLiveWorkers: true, working: true, visible: true, reduced: true)
+                == .seconds(10))
         #expect(DockModel.delegationPollInterval(hasLiveWorkers: false, working: true, visible: true) == .seconds(15))
         #expect(DockModel.delegationPollInterval(hasLiveWorkers: false, working: true, visible: false) == .seconds(60))
         #expect(

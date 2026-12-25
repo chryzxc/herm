@@ -170,8 +170,9 @@ struct GatewayBotSection: View {
         .task(id: hostVisible) {
             guard hostVisible else { return }
             while !Task.isCancelled {
-                await bots.refreshNow(probeCapability: true, minimumInterval: 10)
-                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                let interval = GatewaySyncPolicy.current(local: source.isLocal).inventoryInterval
+                await bots.refreshNow(probeCapability: true, minimumInterval: interval)
+                do { try await Task.sleep(for: .seconds(interval), tolerance: .seconds(1)) } catch { return }
             }
         }
         .onChange(of: bots.bots, initial: true) { _, roster in folders.sync(roster, model: bots) }

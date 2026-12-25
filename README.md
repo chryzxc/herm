@@ -141,6 +141,8 @@ Choose a skin in **Settings → Appearance**. See the workspace in [dark and lig
 
 ## How it works
 
+On battery, in Low Power Mode, or with remote gateways, Herm checks rosters and session lists less often. Live replies, approvals and animations continue while agents run.
+
 Hermes Agent runs the agents and owns sessions, profiles, memory and schedules. Herm keeps local preferences, queued drafts and review notes. Controls depend on what the connected gateway supports. See [Integrations](docs/guide.md#integrations-workspace), [compatibility checks](docs/guide.md#hermes-compatibility-tracker) and [current limitations](docs/guide.md#current-limitations).
 
 ### Privacy

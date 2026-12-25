@@ -2951,6 +2951,14 @@ last row, or the drag ends; a new drag starts from wherever the list then is.
 The dragged row stays under the pointer, and the pointer's own travel still
 counts, so an ordinary short drag behaves as before.
 
+On remote connections or while conserving power, visible roster and session
+fallback reads use a 30-second interval. Native cross-profile scans have a
+60-second minimum. Secondary gateway bursts share a trailing recents read
+at least eight seconds after the previous automatic read. Live worker status
+falls back to ten seconds when visible under this policy, three seconds on
+local mains power and 30 seconds when hidden. Manual refreshes and streamed
+turn events remain independent of those timers.
+
 Session activity uses `session.active_list`, not the REST index’s recent-write
 flag. The visible sidebar refreshes activity every ten seconds for the selected
 profile, including unopened Bot sessions and pins. Successful live snapshots

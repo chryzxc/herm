@@ -599,10 +599,12 @@ extension DockPopover {
             guard isWorkspaceVisible, hostPresentation.isVisible else { return }
             // Keep Chats status current even when its session list is unmounted.
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
+                let interval = workspaceModel.syncPolicy.inventoryInterval
+                try? await Task.sleep(for: .seconds(interval), tolerance: .seconds(1))
                 guard !Task.isCancelled else { return }
                 // Activity events already re-read the index; skip a redundant read.
-                guard workspaceModel.isHermesConnected, !workspaceModel.sessionIndexReadRecently(within: 10) else {
+                guard workspaceModel.isHermesConnected, !workspaceModel.sessionIndexReadRecently(within: interval)
+                else {
                     continue
                 }
                 await workspaceModel.loadSessions(quiet: true)?.value

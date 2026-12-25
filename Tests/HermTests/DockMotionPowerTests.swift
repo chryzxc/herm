@@ -15,6 +15,7 @@ struct DockMotionPowerTests {
             (true, false, true, 20), (true, false, false, 15),
         ] {
             power.update(lowPower: lowPower, onBattery: battery, active: active)
+            #expect(power.conservesPower == (lowPower || battery))
             #expect(power.rate(for: 60) == expected)
             #expect(power.rate(for: 10) == 10)
         }

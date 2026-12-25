@@ -248,14 +248,13 @@ struct BotChatsPage: View, Equatable {
             await bots.loadBotDeletionCapability()
         }
         .task(id: hostVisible ? ObjectIdentifier(bots) : nil) {
-            // ponytail: 10s roster poll while the page is on screen, as on the Sessions rail; Hermes has
-            // no roster push event. Share recent inventory with the other Bot surfaces.
             guard hostVisible else { return }
-            await bots.refreshNow(probeCapability: true, minimumInterval: 10)
+            var probe = true
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                guard !Task.isCancelled else { return }
-                await bots.refreshNow(minimumInterval: 10)
+                let interval = GatewaySyncPolicy.current(local: activeGateway?.isLocal ?? true).inventoryInterval
+                await bots.refreshNow(probeCapability: probe, minimumInterval: interval)
+                probe = false
+                do { try await Task.sleep(for: .seconds(interval), tolerance: .seconds(1)) } catch { return }
             }
         }
         // Coming back from another client (e.g. Hermes Agent Desktop) shows its changes at once.
