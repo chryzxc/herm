@@ -687,6 +687,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
     @Environment(\.dockHostVisible) private var hostVisible
     let agents: [OfficePreviewAgentPresentation]
     var avatarImages: [String: Data] = [:]
+    @ObservedObject private var power = DockMotionPower.shared
     let reduceMotion: Bool
     let resetToken: Int
     var wholeOffice = false
@@ -746,7 +747,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         context.coordinator.showsAgents = showsAgents
         context.coordinator.isDataCurrent = isDataCurrent
         context.coordinator.avatarImages = avatarImages
-        context.coordinator.install(in: view, agents: agents, reduceMotion: reduceMotion)
+        context.coordinator.install(in: view, agents: agents, reduceMotion: reduceMotion || power.paused)
         return view
     }
 
@@ -766,7 +767,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             context.coordinator.resetCamera(
                 reduceMotion: reduceMotion, wholeOffice: wholeOffice, focusAgentID: focusAgentID)
         }
-        context.coordinator.update(agents: agents, reduceMotion: reduceMotion)
+        context.coordinator.update(agents: agents, reduceMotion: reduceMotion || power.paused)
         context.coordinator.select(selectedAgentID)
     }
 

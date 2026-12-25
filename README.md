@@ -27,6 +27,8 @@
 
 Double-tap **⌘** to open or close the workspace. Press **⌥ Space** for a quick message or **⌥ ⇧ Space** to talk. Change shortcuts in **Settings → General**.
 
+Herm pauses decorative animations in Low Power Mode and while another app is active on battery. Workspace and notch indicators still show status changes, and agents keep working.
+
 ## The notch
 
 Hover over the side notch or top island to see which sessions need a decision, which are running and which have replies you haven’t opened. Pick a session to answer it, or switch to **Quota** for provider limits and reset times. **Quick message** keeps your workspace draft intact.

@@ -14,6 +14,7 @@ struct DockMotionTimeline<Content: View>: View {
     private let paused: Bool
     private let content: (DockMotionContext) -> Content
     @Environment(\.dockHostVisible) private var hostVisible
+    @ObservedObject private var power = DockMotionPower.shared
     @State private var date = Date.now
 
     init(rate: Int = 30, paused: Bool = false, @ViewBuilder content: @escaping (DockMotionContext) -> Content) {
@@ -23,9 +24,10 @@ struct DockMotionTimeline<Content: View>: View {
     }
 
     var body: some View {
+        let running = !paused && hostVisible && !power.paused
         content(DockMotionContext(date: date))
-            .task(id: paused || !hostVisible ? 0 : rate) {
-                guard !paused, hostVisible else { return }
+            .task(id: running ? rate : 0) {
+                guard running else { return }
                 // A resumed timeline must not show the instant it stopped at until the first tick.
                 date = .now
                 await DockMotionClock.shared.run(rate: rate) { date = $0 }

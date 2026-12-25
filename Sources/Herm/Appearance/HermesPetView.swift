@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct HermesPetView: View {
+    @ObservedObject private var power = DockMotionPower.shared
     @ObservedObject var pet: HermesPetModel
     var mirrored = false
     var poseOverride: String? = nil
@@ -11,7 +12,8 @@ struct HermesPetView: View {
         Group {
             if let sheet = pet.sheet, pet.visible {
                 HermesPetSprite(
-                    sheet: sheet, pose: poseOverride ?? pet.pose, animates: !reduceMotion && pet.online && !pet.stale
+                    sheet: sheet, pose: poseOverride ?? pet.pose,
+                    animates: !power.paused && !reduceMotion && pet.online && !pet.stale
                 )
                 .aspectRatio(CGFloat(sheet.info.frameW ?? 1) / CGFloat(sheet.info.frameH ?? 1), contentMode: .fit)
                 .scaleEffect(x: mirrored ? -1 : 1, y: 1)

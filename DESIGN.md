@@ -434,7 +434,7 @@ and motion-free skins show all four tiles at rest. Native layer loops
 centrally honor Reduce Motion and host visibility. Shared effects also honor still
 skins, while Bot status artwork does not. Native loops release
 animations on dismantle. No extra continuous animation clock is introduced.
-Visible animations keep their cadence during direct scrolling, momentum, and when another app has focus. App activation does not gate motion. Hidden surfaces may stop scheduling presentation work without changing the underlying agent state.
+Visible decorative loops keep their cadence during scrolling and momentum. Low Power Mode pauses them across the workspace and notch. On battery they also pause while another app has focus. Power and activation changes resume eligible loops without restarting an agent or hiding current status. Hidden surfaces may stop scheduling presentation work without changing the underlying agent state.
 Reduce Motion and motion-free skins suppress shared motion, including press
 scaling and inherited explicit animation transactions at themed roots. Disabled
 controls do not compress. Existing skin-specific feedback curves remain in use.

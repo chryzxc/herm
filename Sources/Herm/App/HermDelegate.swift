@@ -414,6 +414,7 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DockMotionPower.start()
         DockDragAutoscroller.shared.install()
         let agents = model.agentStateStore
         let bots = model.botActivityStore
