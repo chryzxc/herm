@@ -69,12 +69,18 @@ struct FloatingConversationChat: View {
         }
         .frame(width: expanded ? 440 : nil)
         .frame(maxWidth: expanded ? 440 : 260)
+        // The collapsed pill is a secondary button with its own capsule; only the card gets a frame.
         .background {
-            DockThemeShape(cornerRadius: DockLayout.paneRadius).dockSurfaceFill(Color.dockCanvas)
+            if expanded {
+                DockThemeShape(cornerRadius: DockLayout.paneRadius).dockSurfaceFill(Color.dockCanvas)
+            }
         }
         .clipShape(DockThemeShape(cornerRadius: DockLayout.paneRadius))
         .overlay {
-            DockThemeShape(cornerRadius: DockLayout.paneRadius).stroke(Color.dockBorder, lineWidth: DockLayout.hairline)
+            if expanded {
+                DockThemeShape(cornerRadius: DockLayout.paneRadius).stroke(
+                    Color.dockBorder, lineWidth: DockLayout.hairline)
+            }
         }
         .shadow(color: Color.dockPrimaryText.opacity(0.08), radius: 16, y: 4)
         .animation(reduceMotion ? nil : .dockEase(duration: 0.2), value: expanded)
