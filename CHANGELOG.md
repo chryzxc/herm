@@ -1,5 +1,75 @@
 # Changelog
 
+## [0.11.0](https://github.com/chryzxc/herm/compare/v0.10.0...v0.11.0) (2026-12-25)
+
+
+### Features
+
+* **agents:** show every agent as a card grid with its model, fallback and tools ([02ee88e](https://github.com/chryzxc/herm/commit/02ee88ebec7f6a47dc432cde71aa6c9bea7576bd))
+* **changes:** compare file sizes and fold long change lists ([5728e8b](https://github.com/chryzxc/herm/commit/5728e8b2e51c6b9ca9261966115ec8147f799f72))
+* **chats:** show a bot's avatar and name in its main chat's session header ([a63660e](https://github.com/chryzxc/herm/commit/a63660ebbb0b362381af3487430d7d60d3db2e02))
+* **context:** fill the context ring toward the compaction point ([5e4edd3](https://github.com/chryzxc/herm/commit/5e4edd3ae9fc8127ab33acec3b9a4c42c51ad7f4))
+* **context:** send to chat picks a bot, then its main chat, a new session or an existing one ([1504dc9](https://github.com/chryzxc/herm/commit/1504dc96f07deb71671a301814836cfa1da10fc6))
+* **diff:** keep the split view down to 520pt panes ([71cc825](https://github.com/chryzxc/herm/commit/71cc82585a1568e31b4e46203a12defec0c4c3ae))
+* **forward:** open the forwarded chat as a tab beside the current one ([4311c00](https://github.com/chryzxc/herm/commit/4311c00ba6ad8a9704bf872d6426280f0a78309c))
+* **generative-ui:** connect subagent, plan, task, goal, loop and bot records ([37f3907](https://github.com/chryzxc/herm/commit/37f3907fa0af5cda13ee49603a7269f70ca1a26e))
+* **kanban:** mark the rail with the most urgent live lane and its count ([6f3ae0a](https://github.com/chryzxc/herm/commit/6f3ae0a31df3b2eb4c5dce3a74f32666e8adaa54))
+* **markdown:** render indented lines as code blocks ([4cd845c](https://github.com/chryzxc/herm/commit/4cd845c4904250c08a9b77174ad8fd78efd650ef))
+* **notch:** keep launch-time standing state from popping the notch ([0297745](https://github.com/chryzxc/herm/commit/0297745b7a2fc69404eb525ccbe6d90867e2fe3e))
+* **notch:** name a kanban row's board in a pill instead of its detail line ([e92396c](https://github.com/chryzxc/herm/commit/e92396cec3ffcdc1f4110b741173b3319b499d90))
+* **providers:** manage backend pool accounts per gateway and profile ([1d2da54](https://github.com/chryzxc/herm/commit/1d2da54ed0bbfb9f36cb6b33b2221af867a213e6))
+* **pull-requests:** group detail actions in one tool group ([67b6877](https://github.com/chryzxc/herm/commit/67b68771cc3ca7b68b96a75a44a85723544d2c9b))
+* **sidebar:** drag a section boundary to resize it in all ([38d56b4](https://github.com/chryzxc/herm/commit/38d56b40e7b910ea694813ba8ca5f9f0ae14c338))
+* **sidebar:** drop the automatic titles notice under the session list ([36336c8](https://github.com/chryzxc/herm/commit/36336c86c7627ca08f6f99f06613a2ad7784efab))
+* **sidebar:** open agent settings from an agent row's context menu ([59bc430](https://github.com/chryzxc/herm/commit/59bc430833ae0dde014ebdd526d4cc9cc50a7e80))
+* **sidebar:** set session row titles in the navigation font ([a908e42](https://github.com/chryzxc/herm/commit/a908e4272fb6ed9730b10222427d9460a9547775))
+* **startup:** fade the startup screen in and out over the workspace ([ef8a772](https://github.com/chryzxc/herm/commit/ef8a7720d67f373b009bcd62e7337c75806494c5))
+* **tabs:** show the bot's avatar on a forwarded chat tab ([9dfb0e4](https://github.com/chryzxc/herm/commit/9dfb0e4e8e3301fad7b98974724e4ced8b2d1751))
+* **tasks:** offer send to chat from the current work row menu ([14635c9](https://github.com/chryzxc/herm/commit/14635c992ef67eab4e791e054ae1c4d3ba061832))
+* **theme:** fade supporting ink so primary and message text lead ([983a6a6](https://github.com/chryzxc/herm/commit/983a6a601e6ff8d1870f369329e756a893891e2e))
+* **transcript:** drop the jump-to-latest arrow while a response arrives ([10e2fcb](https://github.com/chryzxc/herm/commit/10e2fcbdee8452c6ba9db650bc379c0d8a38eea1))
+* **transcript:** lead with the reply and show what each turn did beneath it ([836ab62](https://github.com/chryzxc/herm/commit/836ab62e1c49734bee8c7a26709bb80729091995))
+* **transcript:** say what the latest reply left running and keep bot messages in view ([7f5f7d9](https://github.com/chryzxc/herm/commit/7f5f7d9a35ba84deb4abad56630b14034791c640))
+* **transcript:** show subagent faces and the real marks of tools and sites ([fed0b84](https://github.com/chryzxc/herm/commit/fed0b84ef5ed5fe6b1370cb35d7c05d8f4560171))
+* **workspace:** maximize the inspector with the chat floating beside it ([fbe3960](https://github.com/chryzxc/herm/commit/fbe3960e5188d394eb0e49d1f47e84c7c570d7fc))
+
+
+### Bug Fixes
+
+* **agents:** link workers to their step by reported id and list them on newer gateways ([b5a9a16](https://github.com/chryzxc/herm/commit/b5a9a16737cc7b26bd9d9bd7d7ff3eaf8e56f949))
+* **attention:** route a notch answer through the pane that shows the request ([712cfd3](https://github.com/chryzxc/herm/commit/712cfd3e526bd244bd93e7af6c2e4b91f4933e51))
+* **attention:** send clarify answers in the shape hermes accepts and share one path ([6d4603c](https://github.com/chryzxc/herm/commit/6d4603c6f7f870cafec0dcd4592b5ebfe5cea8ed))
+* **chats:** attach context to a bot chat known only by its title ([976f64a](https://github.com/chryzxc/herm/commit/976f64accfd6c307c4f2bc1821c223adb94a802a))
+* **ci:** authenticate raw github reads and retry rate limits in the compatibility tracker ([aad4fd7](https://github.com/chryzxc/herm/commit/aad4fd75a2db771c93f557edf074cb46f4100575))
+* **composer:** keep the overlay scroller off the input text ([566170d](https://github.com/chryzxc/herm/commit/566170d63df41a5926b0331609fedc7fd8fc46a7))
+* **faces:** save herm faces in the agent's own appearance ([39658bc](https://github.com/chryzxc/herm/commit/39658bc21b0c6ee524d97eb4197170e337439528))
+* **gateway:** restore worker and bot records for secondary gateways after relaunch ([3e3b49b](https://github.com/chryzxc/herm/commit/3e3b49b965f04f5e2f83bb941891156f48638b7f))
+* **inspector:** draw the floating chat frame only when it is expanded ([47860cb](https://github.com/chryzxc/herm/commit/47860cb0c5262facabaa9e1c1925eddd8774969b))
+* **inspector:** keep the maximized tab strip clear of the window controls and build badge ([ffa676a](https://github.com/chryzxc/herm/commit/ffa676a84d670bd96184755978ea90ececa26c2d))
+* **inspector:** let the floating chat minimize while a reply is running ([356a92c](https://github.com/chryzxc/herm/commit/356a92c0f68ab66c192e5c85b004e526a15b477f))
+* **pull-requests:** show an unavailable state instead of no matches when loading fails ([f8c4acc](https://github.com/chryzxc/herm/commit/f8c4acca028f59d271d8cd6114ea606a16d41650))
+* **sessions:** keep answered prompts out of needs you ([77fd534](https://github.com/chryzxc/herm/commit/77fd5340a0561b8313d998f3b41ee33f3c8ea19e))
+* **theme:** keep glass supporting text readable over any desktop ([cdd7064](https://github.com/chryzxc/herm/commit/cdd7064378d31b623a61d39c0f2e615718aaf283))
+* **window:** stop toolbar icon drags from moving the window ([991327e](https://github.com/chryzxc/herm/commit/991327e47536ccb24a1612222281e634e8256d3b))
+* **workspace:** give each root revision its own scroll redraw hold ([a2e7399](https://github.com/chryzxc/herm/commit/a2e73993bfe78eb3624ca06182e4388ca6304d3f))
+* **workspace:** shrink the chat with the divider when dragging past its minimum ([3ae99ac](https://github.com/chryzxc/herm/commit/3ae99acb6dea605d13ebfc599215dc2fd28b9c50))
+
+
+### Performance Improvements
+
+* **agents:** redraw only the changed subagent card and play recorded faces in chat ([3f98b88](https://github.com/chryzxc/herm/commit/3f98b888b3271ad2c14d3783d597973c2b58e16b))
+* **app:** keep animations moving at adaptive frame rates on battery ([#444](https://github.com/chryzxc/herm/issues/444)) ([18ab094](https://github.com/chryzxc/herm/commit/18ab094432da8f0d06b1abc9b1dd682305456bd0))
+* **app:** pause decorative rendering in low power mode and on background battery use ([#443](https://github.com/chryzxc/herm/issues/443)) ([dad0b4a](https://github.com/chryzxc/herm/commit/dad0b4a2b2f96074a207ac775528565edc4b2002))
+* **bots:** publish background roster polls after input settles ([47808ac](https://github.com/chryzxc/herm/commit/47808ac63bad3cc073a863ece26757fa382334ff))
+* **diagnostics:** reuse compiled scrubbing expressions ([e67a508](https://github.com/chryzxc/herm/commit/e67a5084c0c01b440e6feacba3fb12bbef9348d0))
+* **gateway:** check a sibling bot profile once per connection ([0d162fc](https://github.com/chryzxc/herm/commit/0d162fcea9fd426b909eeb463e8eadbc356cbe2a))
+* **gateway:** space remote and battery polling around live updates ([#445](https://github.com/chryzxc/herm/issues/445)) ([8450fe6](https://github.com/chryzxc/herm/commit/8450fe6187d841681b04921e9298a8d729db26b7))
+* **history:** check and bridge native session pages off the main thread ([ab58ebb](https://github.com/chryzxc/herm/commit/ab58ebb8cd198295705d99c180e5c9316017bbb2))
+* **kanban:** mount card menus on first hover and format only the body head ([6ce505d](https://github.com/chryzxc/herm/commit/6ce505dc2501480458100e5f88bc849c142acfc3))
+* **motion:** drive animations from one shared display clock per rate ([bb195d0](https://github.com/chryzxc/herm/commit/bb195d03e0c5c5807a3b9d69f785ef9edba30d43))
+* **sidebar:** publish the background all-bots session scan after input settles ([9151e1f](https://github.com/chryzxc/herm/commit/9151e1fa7332905401259cece0373dfdb85c2a41))
+* **workspace:** fold background root redraws into one after a scroll settles ([b0430ba](https://github.com/chryzxc/herm/commit/b0430ba04f4e1a9e031d86ae4b5c9ff56747d956))
+
 ## [0.10.0](https://github.com/chryzxc/herm/compare/v0.9.0...v0.10.0) (2026-12-23)
 
 
