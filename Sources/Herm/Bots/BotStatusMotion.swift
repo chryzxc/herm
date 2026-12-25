@@ -60,7 +60,6 @@ struct BotNotchFaceMotion: NSViewRepresentable {
     let cue: Int
     let turnSlot: Int?
     var profileID: String?
-    @ObservedObject private var power = DockMotionPower.shared
     @ObservedObject private var appearanceStore = BotAppearanceStore.shared
 
     func makeNSView(context: Context) -> Host { Host(size: size) }
@@ -73,7 +72,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
         let environment = context.environment
         let motion = BotStatusMotion(mood: mood)
         let enabled =
-            !power.paused && environment.dockHostVisible && !environment.dockHostResizing
+            environment.dockHostVisible && !environment.dockHostResizing
             && !environment.accessibilityReduceMotion
         let appearance = profileID.flatMap { appearanceStore[$0] } ?? appearanceStore.standard
         let turns = appearance.spins && DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion)
@@ -147,7 +146,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
             if let animation = Self.loop(
                 motion, size: size, cue: cue, layer: layer, turnBeat: beat, intensity: intensity, accent: accent)
             {
-                layer.add(animation, forKey: Self.animationKey)
+                DockMotionPower.shared.install(animation, on: layer, key: Self.animationKey)
             }
         }
 
@@ -182,7 +181,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
                 }
             reaction.duration = duration
             stride.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + duration
-            layer.add(stride, forKey: Self.animationKey)
+            DockMotionPower.shared.install(stride, on: layer, key: Self.animationKey)
             layer.add(reaction, forKey: Self.reactionKey)
         }
 
@@ -262,7 +261,6 @@ struct BotWorkingAvatarLayer: NSViewRepresentable {
     let size: CGFloat
     let activity: BotChatActivity
     let engaged: Bool
-    @ObservedObject private var power = DockMotionPower.shared
     @ObservedObject private var appearanceStore = BotAppearanceStore.shared
 
     func makeNSView(context: Context) -> BotNotchFaceMotion.Host { .init(size: size) }
@@ -279,8 +277,7 @@ struct BotWorkingAvatarLayer: NSViewRepresentable {
                 .environment(\.dockBotIndicatorLive, false)
                 .environment(\.self, environment))
         let appearance = appearanceStore[avatar.bot.id] ?? appearanceStore.standard
-        view.applyWorking(
-            enabled: engaged && !power.paused, activity: activity, id: avatar.bot.id, intensity: appearance.motion)
+        view.applyWorking(enabled: engaged, activity: activity, id: avatar.bot.id, intensity: appearance.motion)
     }
 
     static func dismantleNSView(_ view: BotNotchFaceMotion.Host, coordinator: ()) { view.apply(.resting, cue: 0) }
@@ -330,7 +327,6 @@ private struct BotStatusMotionModifier: ViewModifier {
     let live: Bool
     let profileID: String?
     let mood: BotMood
-    @ObservedObject private var power = DockMotionPower.shared
     @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
@@ -338,7 +334,7 @@ private struct BotStatusMotionModifier: ViewModifier {
     @State private var hopAt: Date?
 
     private var moves: Bool {
-        !power.paused && hostVisible && !hostResizing && !reduceMotion
+        hostVisible && !hostResizing && !reduceMotion
     }
 
     func body(content: Content) -> some View {

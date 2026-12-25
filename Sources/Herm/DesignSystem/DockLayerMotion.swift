@@ -40,7 +40,6 @@ struct DockLayerMotion: NSViewRepresentable {
     /// Edge color for the tide, or the graphite casing of the startup logo.
     var rim: Color?
     var paused = false
-    @ObservedObject var power = DockMotionPower.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
 
@@ -71,7 +70,7 @@ struct DockLayerMotion: NSViewRepresentable {
             kind: kind, color: color.resolve(in: context.environment).cgColor,
             glow: glow?.resolve(in: context.environment).cgColor,
             rim: rim?.resolve(in: context.environment).cgColor,
-            paused: paused || power.paused || !hostVisible || hostResizing || reduceMotion || skinPausesMotion)
+            paused: paused || !hostVisible || hostResizing || reduceMotion || skinPausesMotion)
     }
 }
 
@@ -156,7 +155,7 @@ final class DockLayerMotionView: NSView {
                 pass.duration = 1.25
                 pass.autoreverses = true
                 pass.repeatCount = .infinity
-                bead.add(pass, forKey: "relay")
+                DockMotionPower.shared.install(pass, on: bead, key: "relay")
             }
 
         case .compactLines:
@@ -235,7 +234,7 @@ final class DockLayerMotionView: NSView {
                     motion.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 4)
                     motion.duration = BotWorkingPose.stridePeriod
                     motion.repeatCount = .infinity
-                    tile.add(motion, forKey: key)
+                    DockMotionPower.shared.install(motion, on: tile, key: key)
                 }
             }
 
@@ -263,13 +262,13 @@ final class DockLayerMotionView: NSView {
                 lift.values = [rest + up * 0.10, rest, rest, rest + up * 0.10]
                 let highlight = CAKeyframeAnimation(keyPath: "opacity")
                 highlight.values = [1, 0.45, 0.45, 1]
-                for animation in [lift, highlight] {
+                for (key, animation) in [("position.y", lift), ("opacity", highlight)] {
                     animation.keyTimes = [0, 0.25, 0.75, 1]
                     animation.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 3)
                     animation.duration = period
                     animation.repeatCount = .infinity
                     animation.timeOffset = period * Double((4 - index) % 4) / 4
-                    tile.add(animation, forKey: animation.keyPath)
+                    DockMotionPower.shared.install(animation, on: tile, key: key)
                 }
             }
 
@@ -297,7 +296,7 @@ final class DockLayerMotionView: NSView {
                 motion.timingFunctions = [.linear, .easeIn, .linear, .easeOut].map { CAMediaTimingFunction(name: $0) }
                 motion.duration = period
                 motion.repeatCount = .infinity
-                arrow.add(motion, forKey: key)
+                DockMotionPower.shared.install(motion, on: arrow, key: key)
             }
 
         case .breathe(let period):
@@ -405,6 +404,6 @@ final class DockLayerMotionView: NSView {
         animation.isRemovedOnCompletion = false
         let cycle = autoreverses ? duration * 2 : duration
         animation.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: cycle)
-        layer.add(animation, forKey: keyPath)
+        DockMotionPower.shared.install(animation, on: layer, key: keyPath)
     }
 }

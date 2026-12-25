@@ -1,6 +1,7 @@
 import QuartzCore
 
 /// The period works the H like a spring-loaded key. All coordinates use a top-left 128pt artboard.
+@MainActor
 enum DockStartupLogo {
     static func install(in host: CALayer, flipped: Bool, ivory: CGColor, mint: CGColor, graphite: CGColor, paused: Bool)
     {
@@ -55,7 +56,7 @@ enum DockStartupLogo {
                 repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: beats.count - 1)
             animation.duration = 1.85
             animation.repeatCount = .infinity
-            layer.add(animation, forKey: keyPath)
+            DockMotionPower.shared.install(animation, on: layer, key: keyPath)
         }
 
         play(ball, "position.x", [96, 96, 79, 58, 58, 58, 67, 91, 96, 96, 96].map { position($0, 0).x })
