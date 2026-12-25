@@ -490,7 +490,9 @@ controls do not compress. Existing skin-specific feedback curves remain in use.
   Blink face. The Subagents tab shows the same avatars, which move only while the worker runs. The working ring marks a running worker and a corner badge
   names every other state. Each opens the worker's journal. Once every worker of a step finishes, its rows fold into
   the collapsed turn, which keeps their count. A step that stops, steers or continues a worker shows
-  that worker too; one turn shows each worker once. A worker that cannot be matched to one call is left out
+  that worker too; one turn shows each worker once. The link comes from the worker IDs in the
+  step's stored result, so it is the same on every gateway and in a chat opened after the workers
+  started. A worker that cannot be matched to one call is left out
   of the chat and stays in the Subagents list.
 - Steps show the real mark of what they used when Herm bundles it (`ToolArtwork`): the file type,
   terminal, Git, GitHub, npm, Python or a connected app. Search sources show the site's own icon.

@@ -112,18 +112,8 @@ extension DockModel {
                 if delegationRefreshRequested, !hasShutDown { refreshDelegationStatus() }
             }
             do {
-                let result = try await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.delegationStatus.rawValue,
-                    params: ["session_id": expectedSessionID]
-                )
+                let rows = try await liveWorkerRows(sessionID: expectedSessionID)
                 guard sessionID == expectedSessionID, !hasShutDown else { return }
-                // Hermes can return global live workers even when a session is
-                // supplied. An unscoped worker must never animate in the
-                // current conversation; showing no activity is safer than
-                // attributing another session's work to this one.
-                let rows = (result["active"] as? [[String: Any]] ?? []).filter {
-                    Self.delegationStatusRow($0, belongsTo: expectedSessionID)
-                }
                 let projections = rows.compactMap { row -> (row: [String: Any], agent: HermesSubagent)? in
                     guard row["subagent_id"] is String,
                         let agent = self.telemetry(from: row, fallbackStatus: "running")
@@ -133,6 +123,12 @@ extension DockModel {
                 let previous = (sessionAgents, activeSubagents, agentActivities, synthesizedSubagentIDs)
                 let rpcAgents = projections.map { projection in
                     var agent = projection.agent
+                    if usesSubagentList, let known = sessionAgents.first(where: { $0.id == agent.id }) {
+                        // These rows are a summary; the worker's own events reported more.
+                        agent = Self.refreshed(known, from: agent)
+                        self.reconcileSyntheticPlaceholder(for: &agent)
+                        return agent
+                    }
                     self.reconcileSyntheticPlaceholder(for: &agent)
                     self.recordTelemetryActivityIfChanged(row: projection.row, agent: agent)
                     return agent
@@ -158,6 +154,54 @@ extension DockModel {
                     "workspace: delegation status failed: \(Self.safeUserDiagnostic(error.localizedDescription))")
             }
         }
+    }
+
+    /// The session's live workers. Current gateways answer only the session-scoped
+    /// `subagent.list`; older ones answer `delegation.status`.
+    private func liveWorkerRows(sessionID: String) async throws -> [[String: Any]] {
+        if !usesSubagentList {
+            do {
+                let result = try await sessionRPCClient.request(
+                    HermesFeatureIDs.ID.delegationStatus.rawValue, params: ["session_id": sessionID])
+                // Hermes can return global live workers even when a session is
+                // supplied. An unscoped worker must never animate in the
+                // current conversation; showing no activity is safer than
+                // attributing another session's work to this one.
+                return (result["active"] as? [[String: Any]] ?? []).filter {
+                    Self.delegationStatusRow($0, belongsTo: sessionID)
+                }
+            } catch let error as NSError where error.userInfo["HermesRPCCode"] as? Int == -32601 {
+                guard self.sessionID == sessionID, !hasShutDown else { throw CancellationError() }
+            }
+        }
+        do {
+            let result = try await sessionRPCClient.request(
+                HermesFeatureIDs.ID.subagentList.rawValue, params: scopedSessionParams(["session_id": sessionID]))
+            guard let rows = result["subagents"] as? [[String: Any]] else {
+                throw HermesGateway.GatewayError.malformedResponse
+            }
+            usesSubagentList = true
+            return rows
+        } catch let error as NSError where error.userInfo["HermesRPCCode"] as? Int == -32601 {
+            // The gateway may have been replaced by one that answers the older request.
+            usesSubagentList = false
+            throw error
+        }
+    }
+
+    /// Updates a known worker from a live summary row without dropping what its events reported.
+    static func refreshed(_ known: HermesSubagent, from row: HermesSubagent) -> HermesSubagent {
+        var agent = known
+        if !isTerminalAgentStatus(known.status) { agent.status = row.status }
+        agent.parentID = known.parentID ?? row.parentID
+        agent.childSessionID = known.childSessionID ?? row.childSessionID
+        agent.depth = row.depth
+        if known.goal == "Hermes subagent" { agent.goal = row.goal }
+        agent.model = row.model ?? known.model
+        agent.startedAt = known.startedAt ?? row.startedAt
+        agent.toolCount = max(known.toolCount, row.toolCount)
+        agent.latestActivity = known.latestActivity ?? row.latestActivity
+        return agent
     }
 
     nonisolated static func isTerminalAgentStatus(_ status: String) -> Bool {

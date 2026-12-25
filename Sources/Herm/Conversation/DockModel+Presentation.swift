@@ -585,12 +585,47 @@ extension DockModel {
     func workers(for calls: @autoclosure () -> [ActiveToolCall]) -> [String: [HermesSubagent]] {
         guard !activeSubagents.isEmpty || !sessionAgents.isEmpty else { return [:] }
         let calls = calls()
-        var result = spawnedWorkers(for: Set(calls.map(\.id)))
+        var result = startedWorkers(for: calls)
+        let named = Set(result.values.joined().map(\.id))
+        for (callID, workers) in spawnedWorkers(for: Set(calls.map(\.id))) where result[callID] == nil {
+            let unnamed = workers.filter { !named.contains($0.id) }
+            if !unnamed.isEmpty { result[callID] = unnamed }
+        }
         let managing = calls.compactMap { call in call.managedSubagent.map { (call.id, $0.id) } }
         guard !managing.isEmpty else { return result }
         let byID = Dictionary(displayedSubagents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (callID, workerID) in managing where result[callID] == nil {
             if let worker = byID[workerID] { result[callID] = [worker] }
+        }
+        return result
+    }
+
+    /// Workers matched from what each call's result reported: their IDs, or for an older Hermes
+    /// an assignment that exactly one call and one worker share.
+    private func startedWorkers(for calls: [ActiveToolCall]) -> [String: [HermesSubagent]] {
+        guard calls.contains(where: { $0.startedSubagentIDs != nil || $0.startedSubagentGoals != nil }) else {
+            return [:]
+        }
+        let displayed = displayedSubagents
+        let byID = Dictionary(displayed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var result: [String: [HermesSubagent]] = [:]
+        for call in calls {
+            let workers = (call.startedSubagentIDs ?? []).compactMap { byID[$0] }
+            if !workers.isEmpty { result[call.id] = workers }
+        }
+        let pending = calls.filter { $0.startedSubagentGoals != nil }
+        guard !pending.isEmpty else { return result }
+        let named = Set(calls.flatMap { $0.startedSubagentIDs ?? [] })
+        let unlinked = Dictionary(
+            grouping: displayed.filter { $0.spawnCallID == nil && !named.contains($0.id) },
+            by: { ActiveToolCall.assignmentKey($0.goal) })
+        let uses = Dictionary(pending.flatMap { $0.startedSubagentGoals ?? [] }.map { ($0, 1) }, uniquingKeysWith: +)
+        for call in pending {
+            let workers = (call.startedSubagentGoals ?? []).compactMap { goal -> HermesSubagent? in
+                guard uses[goal] == 1, let matches = unlinked[goal], matches.count == 1 else { return nil }
+                return matches[0]
+            }
+            if !workers.isEmpty { result[call.id] = workers }
         }
         return result
     }

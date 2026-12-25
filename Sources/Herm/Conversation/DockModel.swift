@@ -815,6 +815,8 @@ final class DockModel: ObservableObject {
     var delegationRefreshTask: Task<Void, Never>?
     var delegationRefreshRequested = false
     var lastDelegationRefreshAt: Date = .distantPast
+    /// This gateway answers the session-scoped `subagent.list` instead of `delegation.status`.
+    var usesSubagentList = false
     /// Hermes stamps gateway events with a per-session sequence. Keep a
     /// bounded de-duplication window so reconnect replay and live delivery
     /// can safely share the same projection path.

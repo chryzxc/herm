@@ -107,6 +107,30 @@ struct ActiveToolCall: Identifiable, Equatable, Codable, Sendable {
         return (action, id)
     }
 
+    /// The workers this call started, as its stored result names them. The link holds on any
+    /// gateway, including for a chat opened after they started.
+    var startedSubagentIDs: [String]? = nil
+    /// Their assignments, kept only when an older Hermes returns no IDs.
+    var startedSubagentGoals: [String]? = nil
+
+    /// Assignments are compared by a bounded prefix, since stored arguments are shortened.
+    static func assignmentKey(_ goal: String) -> String {
+        String(goal.prefix(400)).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private mutating func readStartedSubagents(_ result: [String: Any]?) {
+        guard DockModel.isDelegationTool(name), managedSubagent == nil, let result, !didFailOutcome else { return }
+        // Hermes sends null for a task it could not start.
+        let ids = (result["subagent_ids"] as? [Any] ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty }
+        guard ids.isEmpty else {
+            startedSubagentIDs = ids
+            return
+        }
+        let goals = (result["goals"] as? [String] ?? [args?["goal"]].compactMap { $0 })
+            .map(Self.assignmentKey).filter { !$0.isEmpty }
+        startedSubagentGoals = goals.isEmpty ? nil : goals
+    }
+
     var didFail: Bool { isComplete && didFailOutcome }
     private var didFailOutcome: Bool { traceOutcome == "Failed" }
 
@@ -132,6 +156,7 @@ struct ActiveToolCall: Identifiable, Equatable, Codable, Sendable {
         }
         traceOutcome = SessionTraceProjection.outcome(result)
         resultNote = result.flatMap(note)
+        readStartedSubagents(result)
         evidence = result.flatMap {
             ToolEvidence(
                 name: name, command: args?["command"] ?? (input.isEmpty ? context : input), result: $0,

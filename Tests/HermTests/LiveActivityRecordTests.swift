@@ -65,6 +65,65 @@ struct LiveActivityRecordTests {
         }
     }
 
+    /// A chat opened after its workers started has only the stored calls and the live workers.
+    private func storedCalls(_ results: [(id: String, result: [String: Any])]) throws -> [ActiveToolCall] {
+        var rows: [[String: Any]] = [["role": "user", "text": "Go"]]
+        for (id, result) in results {
+            let text = String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)
+            rows.append(["role": "tool", "tool_call_id": id, "tool_name": "delegate_task", "content": text])
+        }
+        rows.append(["role": "assistant", "text": "Running"])
+        return DockModel.parseMessages(rows).messages.flatMap(\.activity)
+    }
+
+    @Test func chatOpenedLateLinksWorkersByReportedID() throws {
+        let model = model()
+        model.sessionAgents = ["a", "b", "c"].map { HermesSubagent(id: $0, goal: "Audit", status: "running") }
+        let calls = try storedCalls([
+            ("one", ["status": "dispatched", "goals": ["Audit"], "subagent_ids": ["a"]]),
+            ("two", ["status": "dispatched", "goals": ["Audit", "Audit"], "subagent_ids": [NSNull(), "b"]]),
+            ("gone", ["status": "dispatched", "goals": ["Audit"], "subagent_ids": ["missing"]]),
+        ])
+        #expect(model.workers(for: calls).mapValues { $0.map(\.id) } == ["one": ["a"], "two": ["b"]])
+    }
+
+    @Test func olderHermesLinksOnlyAnUnmistakableAssignment() throws {
+        let model = model()
+        model.sessionAgents = [("a", "Lane 1"), ("b", "Audit"), ("c", "Audit")].map {
+            HermesSubagent(id: $0.0, goal: $0.1, status: "running")
+        }
+        let calls = try storedCalls([
+            ("one", ["status": "dispatched", "goals": ["Lane 1"]]),
+            ("two", ["status": "dispatched", "goals": ["Audit"]]),
+        ])
+        #expect(model.workers(for: calls).mapValues { $0.map(\.id) } == ["one": ["a"]])
+    }
+
+    @Test func gatewayWithoutDelegationStatusListsItsLiveWorkers() async throws {
+        let client = SubagentListClient()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = DockModel(
+            sessionAgentStateFileURL: root.appendingPathComponent("agents.json"),
+            defaults: UserDefaults(suiteName: "live-activity-\(UUID())")!, initialSessionID: "session",
+            botActivityFileURL: root.appendingPathComponent("bots.json"), rpcClient: client)
+        defer { model.shutdown() }
+        model.sessionProfileID = "profile"
+        model.sessionAgents = [
+            HermesSubagent(id: "a", goal: "Lane 1", status: "running", latestActivity: "swift build")
+        ]
+        for expected in [["delegation.status", "subagent.list"], ["subagent.list"]] {
+            client.methods = []
+            model.performDelegationStatusRefresh()
+            for _ in 0..<500 where model.isRefreshingDelegationStatus { await Task.yield() }
+            #expect(client.methods == expected)
+            #expect(Set(model.activeSubagents.map(\.id)) == ["a", "b"])
+        }
+        #expect(client.listParams["session_id"] as? String == "session")
+        #expect(client.listParams["profile"] as? String == "profile")
+        #expect(model.activeSubagents.first { $0.id == "a" }?.latestActivity == "swift build")
+        #expect(model.activeSubagents.first { $0.id == "a" }?.toolCount == 4)
+    }
+
     @Test func stoppedAndSteeredWorkersShowOnTheirStep() throws {
         let model = model()
         send(model, "subagent.start", ["subagent_id": "sa-1", "goal": "Rebuild the street"])
@@ -186,5 +245,34 @@ struct LiveActivityRecordTests {
         let bot = BotActivityRecord(
             originSessionID: "session", botID: "builder", botName: "Builder", summary: "Fix it", state: .failed)
         #expect(RichHostActionRouter.ResolvedRecord(bot: bot).status == .failed)
+    }
+}
+
+@MainActor
+private final class SubagentListClient: HermesRPCClientProtocol {
+    var onEvent: ((String, [String: Any]) -> Void)?
+    var methods: [String] = []
+    var listParams: [String: Any] = [:]
+    func connect() async throws {}
+    func close() {}
+    func fetchHTTP(_ path: String) async throws -> [String: Any] { [:] }
+    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        switch method {
+        case "delegation.status":
+            methods.append(method)
+            throw NSError(domain: "Hermes", code: 1, userInfo: ["HermesRPCCode": NSNumber(value: -32601)])
+        case "subagent.list":
+            methods.append(method)
+            listParams = params
+            return [
+                "subagents": ["a", "b"].map {
+                    [
+                        "subagent_id": $0, "goal": "Lane 1", "status": "running", "tool_count": 4,
+                        "last_tool": "terminal",
+                    ] as [String: Any]
+                }
+            ]
+        default: return [:]
+        }
     }
 }
