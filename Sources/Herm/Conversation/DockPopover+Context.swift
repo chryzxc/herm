@@ -1904,8 +1904,8 @@ extension DockPopover {
             onToggle: onToggle,
             isMaximized: isInspectorMaximizedForLayout,
             onMaximize: talkPanel ? nil : { toggleInspectorMaximized() },
-            titleRowLeadingInset: !talkPanel && usesWindowChrome && isInspectorMaximizedForLayout
-                ? DockWindowChrome.sidebarToggleLeading : 0,
+            titleRowLeading: !talkPanel && usesWindowChrome && isInspectorMaximizedForLayout
+                ? AnyView(DockTitleLeadingControls(showsHistory: false) { EmptyView() }) : nil,
             headerHeight: usesWindowChrome ? DockWindowChrome.titleRowHeight : conversationMetrics.headerHeight,
             usesWindowChrome: usesWindowChrome,
             tabRequest: $sessionInspectorTabRequest,

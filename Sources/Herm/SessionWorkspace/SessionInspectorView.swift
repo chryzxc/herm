@@ -27,8 +27,8 @@ struct SessionInspector: View {
     /// The inspector fills the workspace; the restore control returns to the chat beside it.
     var isMaximized = false
     var onMaximize: (() -> Void)?
-    /// Keeps the tab strip clear of the window controls once no pane sits to its left.
-    var titleRowLeadingInset: CGFloat = 0
+    /// Set when the inspector is the leftmost title row: the traffic-light gutter and build badge slot.
+    var titleRowLeading: AnyView?
     /// Matches the chat header beside it so both rows share one baseline and separator.
     var headerHeight: CGFloat = 44
     var usesWindowChrome = false
@@ -1032,6 +1032,7 @@ struct SessionInspector: View {
 
     private var sessionModePicker: some View {
         HStack(spacing: 0) {
+            if let titleRowLeading { titleRowLeading }
             SessionInspectorTabStrip(
                 tabs: orderedTabs, workspace: WorkspaceIdentity.session(model),
                 reorder: { moveTab($0, to: $1) })
@@ -1053,7 +1054,7 @@ struct SessionInspector: View {
                 Spacer().frame(width: 8)
             }
         }
-        .dockPadding(.leading, titleRowLeadingInset)
+        .dockPadding(.leading, titleRowLeading == nil ? 0 : DockWindowChrome.sidebarToggleLeading)
         .frame(height: headerHeight)
         // In the unified window title row, match the conversation header's toolbar color.
         .dockShellChrome(usesWindowChrome)
