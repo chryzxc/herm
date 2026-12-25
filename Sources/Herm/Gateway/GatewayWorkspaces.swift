@@ -59,7 +59,9 @@ final class GatewayWorkspaces: ObservableObject {
 
     init(
         makeWorkspace: @escaping (GatewayConnectionSettings) -> SecondaryGatewayWorkspace = {
-            SecondaryGatewayWorkspace(settings: $0)
+            SecondaryGatewayWorkspace(
+                settings: $0,
+                archiveDirectory: $0.scopedFile(SessionAgentStateStore().fileURL).deletingLastPathComponent())
         }
     ) {
         self.makeWorkspace = makeWorkspace
@@ -239,6 +241,8 @@ final class SecondaryGatewayWorkspace: Identifiable {
     @ObservationIgnored private var projectScopeGeneration: UInt64 = 0
     @ObservationIgnored private var authenticated = false
     @ObservationIgnored private var stopped = false
+    /// Finished worker cards and bot handoffs are drawn from these records, not from Hermes history.
+    @ObservationIgnored private var restoresArchives: Bool
 
     private struct Refresh: OptionSet {
         let rawValue: Int
@@ -256,7 +260,8 @@ final class SecondaryGatewayWorkspace: Identifiable {
 
     init(
         settings: GatewayConnectionSettings, client: HermesRPCClientProtocol? = nil,
-        refreshDelay: Duration = .seconds(2), projectBackstopDelay: Duration = .seconds(30)
+        refreshDelay: Duration = .seconds(2), projectBackstopDelay: Duration = .seconds(30),
+        archiveDirectory: URL? = nil
     ) {
         self.refreshDelay = refreshDelay
         self.projectBackstopDelay = projectBackstopDelay
@@ -264,11 +269,17 @@ final class SecondaryGatewayWorkspace: Identifiable {
         self.settings = settings
         let defaults = UserDefaults(suiteName: "herm.gateway." + settings.id)!
         control = ControlCenterModel(presentationDefaults: defaults)
-        let cache = FileManager.default.temporaryDirectory
+        restoresArchives = archiveDirectory != nil
+        let archives =
+            archiveDirectory
+            ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("herm-gateway-" + UUID().uuidString, isDirectory: true)
         model = DockModel(
-            sessionAgentStateFileURL: cache.appendingPathComponent("agents.json"), defaults: defaults,
-            botActivityFileURL: cache.appendingPathComponent("bots.json"), loadArchives: false, rpcClient: client,
+            sessionAgentStateFileURL: archives.appendingPathComponent(
+                SessionAgentStateStore().fileURL.lastPathComponent),
+            defaults: defaults,
+            botActivityFileURL: archives.appendingPathComponent(BotActivityStore().fileURL.lastPathComponent),
+            loadArchives: false, rpcClient: client,
             refreshesSessionIndexFromEvents: false, secondaryGatewaySettings: settings,
             messagePinStore: MessagePinStore(fileURL: settings.scopedFile(MessagePinStore().fileURL)),
             sendRecovery: .application)
@@ -517,7 +528,25 @@ final class SecondaryGatewayWorkspace: Identifiable {
         GatewaySessionReference(gatewayID: id, session: session.scopedID)
     }
 
+    /// Reads this gateway's saved records before connecting, as launch does for the main one.
     func start() {
+        guard restoresArchives else { return beginObserving() }
+        restoresArchives = false
+        let agents = model.agentStateStore
+        let bots = model.botActivityStore
+        Task { [weak self] in
+            async let agentArchive = Task.detached(priority: .userInitiated) { agents.load() }.value
+            async let botArchive = Task.detached(priority: .userInitiated) { bots.load() }.value
+            let archives = await (agentArchive, botArchive)
+            guard let self, !stopped else { return }
+            // Anything recorded while the files were read is newer.
+            model.agentStateBySessionID = archives.0.merging(model.agentStateBySessionID) { $1 }
+            model.restoreBotActivityArchive(archives.1.merging(model.botActivityBySessionID) { $1 })
+            beginObserving()
+        }
+    }
+
+    private func beginObserving() {
         guard connectionObservation == nil, !stopped else { return }
         bots.$inventory.map { SessionSidebarBotChats($0.bots) }.removeDuplicates()
             .sink { [weak self] in self?.sidebarBotChats = $0 }

@@ -190,6 +190,35 @@ struct GatewayWorkspaceTests {
         #expect(gateway.matchingSessions("Kite").isEmpty)
     }
 
+    /// Worker cards and bot handoffs come from these records, so without them a finished
+    /// turn on another gateway lost its cards at the next launch.
+    @Test func aSecondaryGatewayRestoresItsWorkerAndBotRecords() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let previous = SecondaryGatewayWorkspace(
+            settings: sshSettings(), client: GatewayWorkspaceClient(label: "Remote"), archiveDirectory: directory)
+        defer { previous.stop() }
+        previous.model.agentStateStore.save([
+            "chat": SessionAgentState(
+                activeToolCalls: [], recentEvents: [],
+                sessionAgents: [HermesSubagent(id: "worker", goal: "Check the build", status: "complete")],
+                activeSubagents: [], agentActivities: [], synthesizedSubagentIDs: [])
+        ])
+        let record = BotActivityRecord(
+            originSessionID: "chat", botID: "reviewer", botName: "Reviewer", summary: "Check the build")
+        try #require(previous.model.botActivityStore.encoded(["chat": [record]]))
+            .write(to: previous.model.botActivityStore.fileURL)
+
+        let gateway = SecondaryGatewayWorkspace(
+            settings: sshSettings(), client: GatewayWorkspaceClient(label: "Remote"), archiveDirectory: directory)
+        defer { gateway.stop() }
+        gateway.start()
+        try await waitUntil { !gateway.model.agentStateBySessionID.isEmpty }
+        #expect(gateway.model.restoreAgentState(for: "chat"))
+        #expect(gateway.model.sessionAgents.map(\.id) == ["worker"])
+        #expect(gateway.model.botActivityBySessionID["chat"]?.map(\.id) == [record.id])
+    }
+
     @Test func sshShortPreviewDoesNotTruncateHistoryOrSkipCappedPages() async throws {
         let client = GatewayWorkspaceClient(label: "Remote")
         client.previewLimit = 2

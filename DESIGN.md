@@ -6856,7 +6856,9 @@ for the title row. When multiple gateways are available, the picker at the right
 selects one gateway and follows the Chats sidebar scope, defaulting to the primary
 gateway when the sidebar shows all. Switching gateways resets the grid identity.
 Secondary gateways use their existing session index, live events, projects, bots,
-unread store and conversation workspace. Opening a remote tile or starting a
+unread store and conversation workspace. Their chats use the same transcript as the
+main gateway, and each keeps its own saved worker and bot records, so finished cards
+survive a relaunch. Opening a remote tile or starting a
 remote chat enters that gateway’s workspace directly. Preview reads are cached
 per runtime, profile, session, update time and message count.
 Use a full-width adaptive grid (320pt minimum card width, no maximum so
