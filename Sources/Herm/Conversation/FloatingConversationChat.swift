@@ -17,6 +17,7 @@ struct FloatingConversationChat: View {
     @State private var jumpID: UUID?
     @State private var image: ChatImagePreview?
     @State private var sessionTitle: String?
+    @State private var isSending = false
     private let metrics = ConversationWorkspaceMetrics.resolve(isFullscreen: false, usesContextChatInsets: true)
     private var style: DockThemePalette { DockThemePalette(theme: DockThemeRuntime.current) }
     private var title: String {
@@ -84,7 +85,9 @@ struct FloatingConversationChat: View {
         }
         .shadow(color: Color.dockPrimaryText.opacity(0.08), radius: 16, y: 4)
         .animation(reduceMotion ? nil : .dockEase(duration: 0.2), value: expanded)
-        .onReceive(model.$isSending.removeDuplicates()) { if $0 { expanded = true } }
+        // A resubscription replays the current value, so open only when a send starts.
+        .onReceive(model.$isSending.removeDuplicates()) { isSending = $0 }
+        .onChange(of: isSending) { was, sending in if sending && !was { expanded = true } }
         .onReceive(model.$currentSessionTitle.removeDuplicates()) { sessionTitle = $0 }
         .dockSheet(item: $image) { ChatImagePreviewModal(image: $0.image) }
     }
