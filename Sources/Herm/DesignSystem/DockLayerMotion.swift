@@ -40,6 +40,7 @@ struct DockLayerMotion: NSViewRepresentable {
     /// Edge color for the tide, or the graphite casing of the startup logo.
     var rim: Color?
     var paused = false
+    @ObservedObject var power = DockMotionPower.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
 
@@ -70,7 +71,7 @@ struct DockLayerMotion: NSViewRepresentable {
             kind: kind, color: color.resolve(in: context.environment).cgColor,
             glow: glow?.resolve(in: context.environment).cgColor,
             rim: rim?.resolve(in: context.environment).cgColor,
-            paused: paused || !hostVisible || hostResizing || reduceMotion || skinPausesMotion)
+            paused: paused || power.paused || !hostVisible || hostResizing || reduceMotion || skinPausesMotion)
     }
 }
 
