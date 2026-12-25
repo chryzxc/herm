@@ -65,6 +65,94 @@ struct TurnActivityVisualTests {
         #expect(SubagentWorkerList.tally([bare, full]).contains("1 "))
     }
 
+    @Test func runningCardsShareOneRecordedMovingFace() throws {
+        func loops(in view: NSView) -> [BotExpressionLoopView] {
+            if let face = view as? BotExpressionLoopView { return [face] }
+            return view.subviews.flatMap { loops(in: $0) }
+        }
+        let workers = (0..<4).map {
+            HermesSubagent(id: "\($0)", goal: "Lane", status: $0 == 3 ? "completed" : "running", startedAt: base)
+        }
+        let host = NSHostingView(rootView: SubagentWorkerList(workers: workers).frame(width: 600))
+        host.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let faces = loops(in: host)
+        #expect(faces.count == 3)
+        let strips = faces.compactMap { $0.sprite.contents as AnyObject? }
+        #expect(strips.count == 3 && strips.allSatisfy { $0 === strips[0] })
+    }
+
+    @Test func recordedFaceMovesAndLoopsWithoutAJump() throws {
+        let strip = BotExpressionStrip(
+            seed: SubagentAvatar.defaultFaceSeed, appearance: .scout, accessory: .none, mood: .tool, theme: .glass,
+            ink: .glass, scheme: .dark, size: 26, scale: 2)
+        let image = try #require(strip.image)
+        let side = image.width / BotExpressionStrip.frames
+        #expect(side == image.height)
+        let frames = try (0..<BotExpressionStrip.frames).map { index in
+            let cell = try #require(
+                image.cropping(to: CGRect(x: index * side, y: 0, width: side, height: side)))
+            return try #require(NSBitmapImageRep(cgImage: cell).representation(using: .png, properties: [:]))
+        }
+        #expect(Set(frames).count > 10)
+        #expect((0..<BotExpressionStrip.frames).contains { BotExpressionStrip.pose($0).blink < 0.7 })
+
+        let view = BotExpressionLoopView(frame: NSRect(x: 0, y: 0, width: 37, height: 37))
+        view.configure(image, frames: BotExpressionStrip.frames, phase: 0.5, playing: true)
+        let loop = try #require(view.sprite.animation(forKey: BotExpressionLoopView.loopKey) as? CAKeyframeAnimation)
+        #expect(loop.values?.count == BotExpressionStrip.frames)
+        #expect(loop.calculationMode == .discrete)
+        // Playing back to the start is what hides the seam.
+        #expect(loop.autoreverses && loop.repeatCount == .infinity)
+        view.configure(image, frames: BotExpressionStrip.frames, phase: 0.5, playing: false)
+        #expect(view.sprite.animation(forKey: BotExpressionLoopView.loopKey) == nil)
+    }
+
+    #if DEBUG
+        @MainActor private final class Workers: ObservableObject { @Published var rows: [HermesSubagent] = [] }
+        @MainActor private final class Counter { var rows = 0 }
+        private struct WorkerListHost: View {
+            @ObservedObject var workers: Workers
+            var body: some View { SubagentWorkerList(workers: workers.rows).frame(width: 600) }
+        }
+
+        @Test func oneWorkersProgressRedrawsOnlyItsCard() async throws {
+            let workers = Workers()
+            workers.rows = (0..<6).map {
+                HermesSubagent(id: "\($0)", goal: "Lane \($0)", status: "running", startedAt: base)
+            }
+            let counter = Counter()
+            let host = NSHostingView(
+                rootView: WorkerListHost(workers: workers)
+                    .environment(\.conversationRowEvaluation) { name, _ in
+                        if name == "subagent-row" { counter.rows += 1 }
+                    })
+            host.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+            let window = NSWindow(
+                contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            let settled = counter.rows
+            #expect(settled >= 6)
+            // Longer than one clock tick: time passing never rebuilds a card.
+            try await Task.sleep(for: .milliseconds(1_200))
+            #expect(counter.rows == settled)
+
+            workers.rows[2].latestActivity = "swift build"
+            try await Task.sleep(for: .milliseconds(200))
+            host.layoutSubtreeIfNeeded()
+            #expect(counter.rows == settled + 1)
+        }
+    #endif
+
     @Test func latestReplyNamesItsRunningProcessOrLastStep() {
         var start = call("a", "terminal", "npm run build", from: 0, to: 1)
         start.result = #"{"output": "Background process started", "session_id": "proc_1", "pid": 7}"#

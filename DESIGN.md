@@ -484,10 +484,12 @@ controls do not compress. Existing skin-specific feedback curves remain in use.
 - A step that started subagents lists them beneath it in one well: avatar, name,
   latest activity or summary, the model with its provider's mark, tools, files written, tokens and elapsed time. Two
   or more add a count by state and a shared time axis, so parallel and sequential work
-  look different. Only running lanes carry a sweep, on one clock for the group. Rows keep
+  look different. Only running lanes carry a sweep, advancing on the same second. Rows keep
   their start order, six show before "Show more", and unreported facts are omitted.
   A worker running as a Bot shows that Bot's avatar; any other gets the default black
-  Blink face. The Subagents tab shows the same avatars, which move only while the worker runs. The working ring marks a running worker and a corner badge
+  Blink face. The Subagents tab shows the same avatars, which move only while the worker runs. In the chat their
+  expressions play from a recorded loop, since many can run at once, so they do not follow the pointer.
+  The working ring marks a running worker and a corner badge
   names every other state. Each opens the worker's journal. Once every worker of a step finishes, its rows fold into
   the collapsed turn, which keeps their count. A step that stops, steers or continues a worker shows
   that worker too; one turn shows each worker once. The link comes from the worker IDs in the

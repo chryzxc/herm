@@ -585,15 +585,19 @@ extension DockModel {
     func workers(for calls: @autoclosure () -> [ActiveToolCall]) -> [String: [HermesSubagent]] {
         guard !activeSubagents.isEmpty || !sessionAgents.isEmpty else { return [:] }
         let calls = calls()
-        var result = startedWorkers(for: calls)
+        // Most chats with saved workers have none in the rows on screen; `displayedSubagents` copies them all.
+        guard !calls.isEmpty else { return [:] }
+        let displayed = displayedSubagents
+        var result = startedWorkers(for: calls, displayed: displayed)
         let named = Set(result.values.joined().map(\.id))
-        for (callID, workers) in spawnedWorkers(for: Set(calls.map(\.id))) where result[callID] == nil {
+        let spawned = Self.spawnedWorkers(displayed, for: Set(calls.map(\.id)))
+        for (callID, workers) in spawned where result[callID] == nil {
             let unnamed = workers.filter { !named.contains($0.id) }
             if !unnamed.isEmpty { result[callID] = unnamed }
         }
         let managing = calls.compactMap { call in call.managedSubagent.map { (call.id, $0.id) } }
         guard !managing.isEmpty else { return result }
-        let byID = Dictionary(displayedSubagents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(displayed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (callID, workerID) in managing where result[callID] == nil {
             if let worker = byID[workerID] { result[callID] = [worker] }
         }
@@ -602,11 +606,12 @@ extension DockModel {
 
     /// Workers matched from what each call's result reported: their IDs, or for an older Hermes
     /// an assignment that exactly one call and one worker share.
-    private func startedWorkers(for calls: [ActiveToolCall]) -> [String: [HermesSubagent]] {
+    private func startedWorkers(
+        for calls: [ActiveToolCall], displayed: [HermesSubagent]
+    ) -> [String: [HermesSubagent]] {
         guard calls.contains(where: { $0.startedSubagentIDs != nil || $0.startedSubagentGoals != nil }) else {
             return [:]
         }
-        let displayed = displayedSubagents
         let byID = Dictionary(displayed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var result: [String: [HermesSubagent]] = [:]
         for call in calls {
@@ -636,8 +641,13 @@ extension DockModel {
             activeSubagents.contains(where: { $0.spawnCallID != nil })
                 || sessionAgents.contains(where: { $0.spawnCallID != nil })
         else { return [:] }
-        let visible = callIDs()
-        let linked = displayedSubagents.filter { $0.spawnCallID.map(visible.contains) == true }
+        return Self.spawnedWorkers(displayedSubagents, for: callIDs())
+    }
+
+    private static func spawnedWorkers(
+        _ displayed: [HermesSubagent], for callIDs: Set<String>
+    ) -> [String: [HermesSubagent]] {
+        let linked = displayed.filter { $0.spawnCallID.map(callIDs.contains) == true }
         return Dictionary(grouping: linked) { $0.spawnCallID ?? "" }
     }
 

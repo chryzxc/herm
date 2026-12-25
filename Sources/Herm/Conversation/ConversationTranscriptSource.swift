@@ -154,6 +154,7 @@ final class ConversationTranscriptSource: ObservableObject {
     private var heldMeasurementContext: NativeMarkdownDocumentContainerView.MeasurementContext?
     private var isActive = true
     private var showingPreview = false
+    private let workerRefreshHold = DockScrollRedrawHold()
     let markdownPrefetch = ConversationMarkdownPrefetch()
 
     @MainActor
@@ -331,8 +332,16 @@ final class ConversationTranscriptSource: ObservableObject {
         observe(model.$profileScopeID)
         observe(model.$compactingSessionID)
         model.activityPresentation.$revision.dropFirst().sink { [weak self] _ in
-            guard let self, hasVisibleActivityChanges || hasVisibleWorkerChanges else { return }
-            scheduleRefresh()
+            guard let self else { return }
+            if hasVisibleActivityChanges {
+                scheduleRefresh()
+            } else {
+                // Worker progress can wait for the reader to stop scrolling.
+                workerRefreshHold.run { [weak self] in
+                    guard let self, hasVisibleWorkerChanges else { return }
+                    scheduleRefresh()
+                }
+            }
         }.store(in: &subscriptions)
         model.botArchiveChanges.sink { [weak self] sessionID in
             guard let self, sessionID == nil || sessionID == (model.sessionStorageID ?? model.sessionID) else { return }

@@ -384,13 +384,13 @@ struct SubagentWorkerList: View {
         let visible = showsAll ? workers : Array(workers.prefix(Self.visibleLimit))
         VStack(alignment: .leading, spacing: DockSpacing.micro) {
             if workers.count > 1 { header }
-            // One clock for the group: elapsed time and every lane advance together.
-            TimelineView(.dockMotion(rate: 1, paused: !live)) { context in
-                VStack(alignment: .leading, spacing: DockSpacing.micro) {
-                    ForEach(visible) { worker in
-                        entry(worker, lanes: lanes, live: live, now: live ? context.date : Date())
-                    }
-                }
+            ForEach(visible) { worker in
+                let bot = worker.profileID.flatMap { botsByID[$0] }
+                SubagentWorkerRow(
+                    worker: worker, lanes: lanes, isLive: lanes != nil && live, bot: bot,
+                    avatar: bot.flatMap { avatars[$0.id] }, workspace: previewWorkspace
+                )
+                .equatable()
             }
             if workers.count > Self.visibleLimit {
                 Button(showsAll ? "Show fewer" : "Show \(workers.count - Self.visibleLimit) more") {
@@ -439,53 +439,88 @@ struct SubagentWorkerList: View {
             tokens > 0 ? "\(UsageWorkspaceView.tokens(tokens)) tokens" : nil,
         ].compactMap { $0 }.joined(separator: " · ")
     }
+}
 
-    @ViewBuilder
-    private func entry(_ worker: HermesSubagent, lanes: SubagentLanes?, live: Bool, now: Date) -> some View {
-        let range = lanes?.range(worker, live: live, now: now)
-        if let previewWorkspace {
+/// One worker's card. Equatable, so a change to one worker leaves the others alone, and the
+/// clock redraws only the time and the lane, not the scrubbed detail or its layout.
+private struct SubagentWorkerRow: View, Equatable {
+    #if DEBUG
+        @Environment(\.conversationRowEvaluation) private var evaluation
+    #endif
+    let worker: HermesSubagent
+    let lanes: SubagentLanes?
+    /// The shared axis still grows because one of the group is running.
+    let isLive: Bool
+    let bot: BotSummary?
+    let avatar: Data?
+    let workspace: String?
+    private let themeRevision = DockThemeRuntime.revision
+
+    init(
+        worker: HermesSubagent, lanes: SubagentLanes?, isLive: Bool, bot: BotSummary?, avatar: Data?,
+        workspace: String?
+    ) {
+        self.worker = worker
+        self.lanes = lanes
+        self.isLive = isLive
+        self.bot = bot
+        self.avatar = avatar
+        self.workspace = workspace
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.worker == rhs.worker && lhs.lanes == rhs.lanes && lhs.isLive == rhs.isLive && lhs.bot == rhs.bot
+            && lhs.avatar == rhs.avatar && lhs.workspace == rhs.workspace && lhs.themeRevision == rhs.themeRevision
+    }
+
+    var body: some View {
+        let _ = HermPerformanceRecorder.countBody("SubagentWorkerRow")
+        #if DEBUG
+            let _ = evaluation?("subagent-row", 0)
+        #endif
+        if let workspace {
             Button {
-                SessionMessageTabs.shared.open(.subagents(.init(workerID: worker.id)), in: previewWorkspace)
+                SessionMessageTabs.shared.open(.subagents(.init(workerID: worker.id)), in: workspace)
             } label: {
-                row(worker, hasLane: lanes != nil, range: range, now: now)
+                row
             }
             .buttonStyle(.dockHover)
             .help("Open this worker's activity")
         } else {
-            row(worker, hasLane: lanes != nil, range: range, now: now)
+            row
         }
     }
 
-    private func row(_ worker: HermesSubagent, hasLane: Bool, range: ClosedRange<Double>?, now: Date) -> some View {
+    private var row: some View {
         let record = RichHostActionRouter.ResolvedRecord(subagent: worker) {}
         let state = record.status ?? .unknown
         let title = worker.name ?? SessionTraceProjection.taskTitle(worker.goal)
         let detail = DockModel.safeUserDiagnostic(record.detail)
-        let elapsed =
-            worker.isRunning
-            ? worker.startedAt.map { now.timeIntervalSince($0) }
-            : worker.durationSeconds
-                ?? SubagentLanes.end(worker).flatMap { end in
-                    worker.startedAt.map { end.timeIntervalSince($0) }
-                }
-        // Running and finished read from the icon and time; anything else is named.
-        let label = [.running, .complete].contains(state) && elapsed != nil ? nil : record.statusLabel
-        let bot = worker.profileID.flatMap { botsByID[$0] }
         return HStack(alignment: .top, spacing: DockSpacing.control) {
-            SubagentAvatar(worker: worker, bot: bot, imageData: bot.flatMap { avatars[$0.id] }, state: state)
+            SubagentAvatar(worker: worker, bot: bot, imageData: avatar, state: state)
+                .environment(\.botExpressionLoops, true)
                 .dockPadding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: DockSpacing.control) {
                     Text(title).dockFont(.body).foregroundStyle(Color.dockPrimaryText)
                         .lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
-                    Text([label, elapsed.map(BotDispatchCard.clock)].compactMap { $0 }.joined(separator: " · "))
-                        .dockFont(.metadata).monospacedDigit()
-                        .foregroundStyle(state == .failed ? Color.dockDestructive : Color.dockSecondaryText)
-                        .fixedSize()
+                    TimelineView(.dockMotion(rate: 1, paused: !worker.isRunning || worker.startedAt == nil)) {
+                        context in
+                        Text(status(state, label: record.statusLabel, now: context.date))
+                            .dockFont(.metadata).monospacedDigit()
+                            .foregroundStyle(state == .failed ? Color.dockDestructive : Color.dockSecondaryText)
+                            .fixedSize()
+                    }
                 }
-                secondLine(detail == title ? "" : detail, worker: worker)
-                if hasLane { DockLaneBar(range: range, tint: state.color, isRunning: state == .running) }
+                secondLine(detail == title ? "" : detail)
+                if let lanes {
+                    TimelineView(.dockMotion(rate: 1, paused: !isLive)) { context in
+                        DockLaneBar(
+                            range: lanes.range(worker, live: isLive, now: context.date), tint: state.color,
+                            isRunning: state == .running)
+                    }
+                }
             }
         }
         .dockPadding(.horizontal, DockSpacing.control)
@@ -495,11 +530,24 @@ struct SubagentWorkerList: View {
         .accessibilityValue(record.statusLabel ?? "")
     }
 
+    private func status(_ state: DockStatusIconState, label: String?, now: Date) -> String {
+        let elapsed =
+            worker.isRunning
+            ? worker.startedAt.map { now.timeIntervalSince($0) }
+            : worker.durationSeconds
+                ?? SubagentLanes.end(worker).flatMap { end in
+                    worker.startedAt.map { end.timeIntervalSince($0) }
+                }
+        // Running and finished read from the icon and time; anything else is named.
+        let label = [.running, .complete].contains(state) && elapsed != nil ? nil : label
+        return [label, elapsed.map(BotDispatchCard.clock)].compactMap { $0 }.joined(separator: " · ")
+    }
+
     /// Activity and metrics share a line when both stay readable, else metrics drop below.
     @ViewBuilder
-    private func secondLine(_ detail: String, worker: HermesSubagent) -> some View {
+    private func secondLine(_ detail: String) -> some View {
         let model = worker.model.flatMap { $0.isEmpty ? nil : $0 }
-        let metrics = Self.metrics(worker)
+        let metrics = SubagentWorkerList.metrics(worker)
         // "Reading server/routes/uploads.ts" shows the file's own icon.
         let file = detail.split(separator: " ").last.flatMap {
             ArtifactFileIcon.inlineImage(forPath: String($0), size: 12)

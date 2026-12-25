@@ -661,15 +661,20 @@ private struct BotLiveImage: View {
     let size: CGFloat
     let busy: Bool
     let animated: Bool
+    @Environment(\.botExpressionLoops) private var loops
 
     var body: some View {
-        BotMotion(id: id, animated: animated, busy: busy) { pose, _ in
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: size, height: size)
-                .scaleEffect(1.03 + pose.bob)
-                .clipped()
+        if loops, animated, busy {
+            BotExpressionLoop(contents: image, frames: 1, id: id).frame(width: size, height: size)
+        } else {
+            BotMotion(id: id, animated: animated, busy: busy) { pose, _ in
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .scaleEffect(1.03 + pose.bob)
+                    .clipped()
+            }
         }
     }
 }
@@ -917,6 +922,9 @@ struct BotFaceMark: View {
     @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @ObservedObject private var themeStore = DockThemeStore.shared
     @DockChromeTheme private var chrome
+    @Environment(\.botExpressionLoops) private var loops
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let appearance = previewAppearance ?? appearanceStore[profileID ?? id] ?? appearanceStore.standard
@@ -924,8 +932,21 @@ struct BotFaceMark: View {
         let ink = theme ?? chrome
         let theme = theme ?? themeStore.selectedThemeID
         let mood = self.mood ?? (busy ? .tool : .idle)
+        let strip = BotExpressionStrip(
+            seed: faceSeed ?? id, appearance: appearance, accessory: accessory, mood: mood, theme: theme, ink: ink,
+            scheme: scheme, size: size, scale: displayScale)
+        if loops, animated, mood.moves, !showsToolRing, size <= BotStillFace.maximumSize, let image = strip.image {
+            BotExpressionLoop(contents: image, frames: BotExpressionStrip.frames, id: id)
+                .frame(width: strip.side, height: strip.side)
+                .frame(width: size, height: size)
+        } else {
+            live(mood: mood, appearance: appearance, theme: theme, ink: ink)
+        }
+    }
+
+    private func live(mood: BotMood, appearance: BotAppearance, theme: DockThemeID, ink: DockThemeID) -> some View {
         let genes = HermFaceGenes(id: faceSeed ?? id)
-        BotPointerTracking(enabled: animated && appearance.tracksPointer(in: mood), size: size) {
+        return BotPointerTracking(enabled: animated && appearance.tracksPointer(in: mood), size: size) {
             pointer in
             BotMotion(
                 id: id, animated: animated, busy: mood.moves, idle: mood == .idle && appearance.idle,

@@ -1298,3 +1298,19 @@ in `productionWorkspaceScrollUnderLoad`, so the slice stays at 4.
   check lasted five seconds, so each sidebar refresh, about every 30 seconds,
   started `hermes config path` and `hermes gateway attach` for all 19 profiles.
   A failed request for a profile, or a dropped connection, checks it again.
+
+## Many subagent cards — 25 December 2026
+
+Found by reading the code; no before-and-after trace exists yet.
+
+- Each card is an equatable row. One worker's progress redraws its own card. The
+  one-second clock redraws only the elapsed time and the lane, where it used to
+  scrub and measure every card's text again.
+- Chat avatars play a recorded expression (`BotExpressionLoop`). A live one redraws on
+  the main thread 15 times a second for each running worker. The 36 frames are drawn
+  once per distinct face, on the main thread, then Core Animation steps through them;
+  unnamed workers all share one strip. The ring and reach were already layer animations.
+- A refresh caused only by worker progress waits for the scroll to settle, two
+  seconds at most (`DockScrollRedrawHold`). Replies and tool steps never wait.
+- Matching workers to steps reads the saved worker list once per pass, and not at
+  all when no step is mounted.
