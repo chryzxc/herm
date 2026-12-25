@@ -8,6 +8,26 @@ import os
 
 @MainActor
 struct GatewayInventoryRefreshTests {
+    @Test func remoteAndBatterySyncBoundRepeatedReadsWithoutDelayingFirstChange() {
+        let local = GatewaySyncPolicy(remote: false, conservingPower: false)
+        #expect(local.inventoryInterval == 10)
+        #expect(local.allProfilesInterval(native: true) == 30)
+        #expect(local.allProfilesInterval(native: false) == 5)
+        #expect(local.recentsDelay(sinceLastRead: .seconds(1)) == .seconds(2))
+        for policy in [
+            GatewaySyncPolicy(remote: true, conservingPower: false),
+            GatewaySyncPolicy(remote: false, conservingPower: true),
+            GatewaySyncPolicy(remote: true, conservingPower: true),
+        ] {
+            #expect(policy.inventoryInterval == 30)
+            #expect(policy.allProfilesInterval(native: true) == 60)
+            #expect(policy.allProfilesInterval(native: false) == 30)
+            #expect(policy.recentsDelay(sinceLastRead: nil) == .seconds(2))
+            #expect(policy.recentsDelay(sinceLastRead: .seconds(1)) == .seconds(7))
+            #expect(policy.recentsDelay(sinceLastRead: .seconds(20)) == .seconds(2))
+        }
+    }
+
     @Test func tilesKeepIdenticalSessionIDsAndReadReceiptsOnTheirGateway() async throws {
         let fixture = try await makeFixture()
         defer { fixture.manager.stop() }

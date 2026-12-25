@@ -8,11 +8,13 @@ import IOKit.ps
 final class DockMotionPower: ObservableObject {
     static let shared = DockMotionPower()
     @Published private(set) var frameLimit: Int?
+    private(set) var conservesPower = false
     private let loops = NSMapTable<CALayer, NSMutableSet>.weakToStrongObjects()
     private var observers: [NSObjectProtocol] = []
     private var source: CFRunLoopSource?
 
     func update(lowPower: Bool, onBattery: Bool, active: Bool) {
+        conservesPower = lowPower || onBattery
         let next: Int?
         if !lowPower && !onBattery {
             next = nil

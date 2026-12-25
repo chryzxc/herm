@@ -2016,14 +2016,14 @@ struct SessionNavQueue: View, Equatable {
         }
         .task(id: hostVisible && !isSidebarCollapsed) {
             guard hostVisible, !isSidebarCollapsed else { return }
-            // ponytail: 10s roster poll while the rail is on screen (cancelled
-            // on disappear); Hermes has no roster push event.
+            // Hermes has no roster push event. Share the read budget with the Bots page.
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
+                let interval = model.syncPolicy.inventoryInterval
+                try? await Task.sleep(for: .seconds(interval), tolerance: .seconds(1))
                 guard !Task.isCancelled else { return }
-                await botMode.refreshNow(minimumInterval: 10)
+                await botMode.refreshNow(minimumInterval: interval)
                 if visibleBots.count > 1, !model.isLoadingSessions, !model.isPollingSessions,
-                    !model.sessionIndexReadRecently(within: 10)
+                    !Task.isCancelled, !model.sessionIndexReadRecently(within: interval)
                 {
                     model.loadAllBotSessions()
                 }

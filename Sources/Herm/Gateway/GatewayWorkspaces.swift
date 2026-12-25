@@ -226,7 +226,8 @@ final class SecondaryGatewayWorkspace: Identifiable {
     let panes = SessionPaneStore()
     var activeConversation: DockModel { panes.focusedProjection ?? model }
     private let rpc: HermesControlRPC
-    private let refreshDelay: Duration
+    private let refreshDelay: Duration?
+    @ObservationIgnored private var lastRecentsRead: ContinuousClock.Instant?
     private let projectBackstopDelay: Duration
     @ObservationIgnored private var connectionObservation: AnyCancellable?
     @ObservationIgnored private var paneObservations: Set<AnyCancellable> = []
@@ -260,7 +261,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
 
     init(
         settings: GatewayConnectionSettings, client: HermesRPCClientProtocol? = nil,
-        refreshDelay: Duration = .seconds(2), projectBackstopDelay: Duration = .seconds(30),
+        refreshDelay: Duration? = nil, projectBackstopDelay: Duration = .seconds(30),
         archiveDirectory: URL? = nil
     ) {
         self.refreshDelay = refreshDelay
@@ -658,6 +659,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
     private func cancelReads() {
         connectionGeneration &+= 1
         authenticated = false
+        lastRecentsRead = nil
         control.cancelEventRefreshes()
         pending = []
         refreshTask?.cancel()
@@ -712,7 +714,9 @@ final class SecondaryGatewayWorkspace: Identifiable {
 
     private func schedulePending() {
         guard refreshTask == nil, delayedRefresh == nil, !pending.isEmpty else { return }
-        let delay = refreshDelay
+        // Fixed deadline so continuous changes cannot starve a trailing snapshot.
+        let elapsed = pending.contains(.recents) ? lastRecentsRead?.duration(to: .now) : nil
+        let delay = refreshDelay ?? model.syncPolicy.recentsDelay(sinceLastRead: elapsed)
         delayedRefresh = Task { [weak self] in
             do { try await Task.sleep(for: delay) } catch { return }
             guard !Task.isCancelled, let self else { return }
@@ -739,6 +743,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         let work = pending
         pending = []
         let explicit = work.contains(.authenticate)
+        if work.contains(.recents) { lastRecentsRead = explicit ? nil : .now }
         if explicit {
             // A successful recents read must not reveal a recovering gateway's old project tree.
             if reachability != .connected {

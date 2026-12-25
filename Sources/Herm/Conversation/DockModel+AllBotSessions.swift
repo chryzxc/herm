@@ -51,11 +51,6 @@ extension DockModel {
             (recent + older).filter { seen.insert($0.scopedID).inserted }, tieBreakByID: true)
     }
     private static let earlyTranscriptPreloadLimit = 2
-    static func allBotSessionsRefreshInterval(native: Bool) -> TimeInterval {
-        // Native attachment reads each named profile. Legacy Hermes coalesces the combined endpoint itself.
-        native ? 30 : 5
-    }
-
     /// Loads every bot's recent sessions in one request. One read runs at a
     /// time, and reads closer together than the refresh interval are skipped
     /// unless forced.
@@ -64,7 +59,7 @@ extension DockModel {
         if force { resetAllBotHistory() }
         if !force, let loadedAt = allBotSessionsLoadedAt,
             Date().timeIntervalSince(loadedAt)
-                < Self.allBotSessionsRefreshInterval(native: sessionRPCClient.nativeVerified)
+                < syncPolicy.allProfilesInterval(native: sessionRPCClient.nativeVerified)
         {
             return
         }

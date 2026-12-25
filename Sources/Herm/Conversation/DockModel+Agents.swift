@@ -5,18 +5,53 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
 
+/// Space bulk reads independently of streamed replies and manual refreshes.
+struct GatewaySyncPolicy {
+    let remote: Bool
+    let conservingPower: Bool
+
+    @MainActor static func current(local: Bool) -> Self {
+        Self(remote: !local, conservingPower: DockMotionPower.shared.conservesPower)
+    }
+
+    var reduced: Bool { remote || conservingPower }
+    var inventoryInterval: TimeInterval { reduced ? 30 : 10 }
+
+    func allProfilesInterval(native: Bool) -> TimeInterval {
+        // Native attachment reads every named profile separately.
+        if native { return reduced ? 60 : 30 }
+        return reduced ? 30 : 5
+    }
+
+    func recentsDelay(sinceLastRead elapsed: Duration?) -> Duration {
+        guard reduced, let elapsed else { return .seconds(2) }
+        return max(.seconds(2), .seconds(8) - elapsed)
+    }
+}
+
 extension DockModel {
+    var syncPolicy: GatewaySyncPolicy { .current(local: sharesMacWorkspace) }
+
     func startDelegationMonitoring() {
         delegationMonitoringTask?.cancel()
         guard sessionID != nil else { return }
         delegationMonitoringTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let interval = self?.currentDelegationPollInterval else { return }
-                try? await Task.sleep(for: interval)
+                try? await Task.sleep(for: interval, tolerance: .milliseconds(500))
                 guard !Task.isCancelled, let self, self.sessionID != nil else { return }
-                self.refreshDelegationStatus()
+                self.pollDelegationIfNeeded()
             }
         }
+    }
+
+    func pollDelegationIfNeeded(now: Date = Date()) {
+        // A lifecycle event can already be fetching this snapshot. Never queue a timer
+        // follow-up behind it, but keep event-driven follow-ups during a slow read.
+        guard !isRefreshingDelegationStatus, delegationRefreshTask == nil,
+            now.timeIntervalSince(lastDelegationRefreshAt) >= 2
+        else { return }
+        refreshDelegationStatus()
     }
 
     var hasLiveDelegationWorkers: Bool {
@@ -26,11 +61,16 @@ extension DockModel {
     private var currentDelegationPollInterval: Duration {
         Self.delegationPollInterval(
             hasLiveWorkers: hasLiveDelegationWorkers, working: status == .working,
-            visible: presentationDemand.hasVisibleHost)
+            visible: presentationDemand.hasVisibleHost, reduced: syncPolicy.reduced)
     }
 
-    static func delegationPollInterval(hasLiveWorkers: Bool, working: Bool, visible: Bool) -> Duration {
-        if hasLiveWorkers { return .seconds(3) }
+    static func delegationPollInterval(hasLiveWorkers: Bool, working: Bool, visible: Bool, reduced: Bool = false)
+        -> Duration
+    {
+        if hasLiveWorkers {
+            guard visible else { return .seconds(30) }
+            return .seconds(reduced ? 10 : 3)
+        }
         if working { return .seconds(visible ? 15 : 60) }
         return .seconds(visible ? 60 : 300)
     }
