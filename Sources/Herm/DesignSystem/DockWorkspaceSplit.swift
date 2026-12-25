@@ -46,7 +46,8 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
             let start = min(max(preferred, limits.lowerBound), limits.upperBound)
             let dragFloor = onCollapseLeading == nil ? limits.lowerBound : 0
             let dragged = min(max(start + dragOffset, dragFloor), limits.upperBound)
-            // Past its minimum the leading pane keeps its layout width, clipped, and fades out.
+            // Past its minimum the leading pane shrinks with the pointer and fades out. Its AppKit
+            // content ignores SwiftUI clipping, so it must not keep a wider layout width.
             let overshoot = !isLeadingCollapsed && dragged < limits.lowerBound
             let visibleLeadingWidth = hidesTrailing ? available : dragged
             let leadingExtent = isLeadingCollapsed ? 0 : visibleLeadingWidth
@@ -57,11 +58,8 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
                 leading: leadingExtent, divider: hasDivider ? dividerWidth : 0,
                 trailing: trailingExtent, height: geometry.size.height
             ) {
-                pane(
-                    leading, hiddenWidth: isLeadingCollapsed ? start : nil,
-                    retainedWidth: overshoot ? limits.lowerBound : nil, resizePace: leadingResizePace
-                )
-                .opacity(overshoot && limits.lowerBound > 0 ? Double(dragged / limits.lowerBound) : 1)
+                pane(leading, hiddenWidth: isLeadingCollapsed ? start : nil, resizePace: leadingResizePace)
+                    .opacity(overshoot && limits.lowerBound > 0 ? Double(dragged / limits.lowerBound) : 1)
                 if hasDivider {
                     divider(position: start, limits: limits, floor: dragFloor)
                 }
@@ -78,11 +76,10 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     }
 
     private func pane<Content: View>(
-        _ content: Content, hiddenWidth: CGFloat?, retainedWidth: CGFloat? = nil,
-        resizePace: DockPaneResizePace = .richContent
+        _ content: Content, hiddenWidth: CGFloat?, resizePace: DockPaneResizePace = .richContent
     ) -> some View {
         let collapsed = hiddenWidth != nil
-        return DockPaneViewport(retainedWidth: hiddenWidth ?? retainedWidth, resizePace: resizePace) {
+        return DockPaneViewport(retainedWidth: hiddenWidth, resizePace: resizePace) {
             content
                 .environment(\.dockHostVisible, hostVisible && !collapsed)
         }
