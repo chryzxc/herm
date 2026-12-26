@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Herm
@@ -122,6 +123,44 @@ struct SessionPaneStoreTests {
         let room = QuickDestination(sessionID: QuickDestination.groupRoomPrefix + "r1", title: "Team")
         #expect(room.groupRoomID == "r1")
         #expect(QuickDestination(sessionID: "s1").groupRoomID == nil)
+    }
+
+    @MainActor @Test(arguments: [false, true], [false, true])
+    func droppingGroupOnStandaloneRoomUsesVisibleZones(split: Bool, existingLayout: Bool) async throws {
+        let runtime = DockModel(initialSessionID: "base-chat", loadArchives: false, rpcClient: SplitPaneDraftClient())
+        let store = SessionPaneStore()
+        store.runtime = runtime
+        defer {
+            store.closeAll()
+            runtime.shutdown()
+        }
+        let room = GroupRoom(id: "first", name: "First", members: [], updatedAt: .now)
+        let other = GroupRoom(id: "second", name: "Second", members: [], updatedAt: .now)
+        if existingLayout {
+            store.open(SessionPaneDrag(room: room).destination, target: .newPanel(1))
+        }
+        let provider = NSItemProvider()
+        provider.register(BotRoomFolderDrag(room: other, gatewayID: nil))
+        let source = try #require(SessionPaneDropDelegate.sessionProvider(in: [provider]))
+        var adopted = false
+        let delegate = SessionPaneDropDelegate(
+            store: store, width: 1000, fractions: [], reduceMotion: true, target: .constant(nil),
+            standalone: .init(room: room, onAdopted: { adopted = true }))
+        let target = delegate.dropTarget(at: split ? 600 : 400)
+        #expect(target == (split ? .newPanel(1) : .tab(0)))
+        SessionPaneDropDelegate.openSession(from: source, in: store, target: target, standalone: delegate.standalone)
+        for _ in 0..<200 where !adopted {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(adopted)
+        let originalCount = existingLayout ? 2 : 1
+        #expect(store.panels.count == originalCount + (split ? 1 : 0))
+        if existingLayout {
+            #expect(store.panels.first?.selected?.sessionID == "base-chat")
+        }
+        #expect(store.activePanel?.selected?.groupRoomID == (split ? room.id : other.id))
+        #expect(store.panels.last?.selected?.groupRoomID == other.id)
+        #expect(store.panels.flatMap { $0.tabs.compactMap(\.groupRoomID) } == [room.id, other.id])
     }
 
     @MainActor @Test func pickingAnExistingSessionSplitsBesideTheStandaloneRoom() async throws {

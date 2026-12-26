@@ -1220,7 +1220,9 @@ extension DockPopover {
 
     private func refreshScopedBots() {
         let bots = scopedBotMode
-        Task { await bots.refreshNow(force: bots.bots.isEmpty, probeCapability: true, minimumInterval: 5) }
+        Task {
+            await bots.refreshNow(force: bots.bots.isEmpty, probeCapability: true, minimumInterval: 5, routine: false)
+        }
     }
 
     private func openScopedBotChat(_ bot: BotSummary) {
@@ -1836,7 +1838,7 @@ extension DockPopover {
                 if showsInspector && !inspectorHasOwnToggle && (scopedChat != nil || gatewayChatWorkspace == nil) {
                     if inspectorPanelIsVisible && !isNarrowLayout {
                         DockIconButton(
-                            icon: .arrowsOut, label: "Maximize workspace", help: "Fill the window with the workspace",
+                            icon: .arrowsOut, label: "Maximize workspace", help: "Cover the chat with the workspace",
                             hasBackground: false, style: style, action: toggleInspectorMaximized)
                     }
                     DockSidebarToggle(
@@ -1904,8 +1906,8 @@ extension DockPopover {
             onToggle: onToggle,
             isMaximized: isInspectorMaximizedForLayout,
             onMaximize: talkPanel ? nil : { toggleInspectorMaximized() },
-            titleRowLeading: !talkPanel && usesWindowChrome && isInspectorMaximizedForLayout
-                ? AnyView(DockTitleLeadingControls(showsHistory: false) { EmptyView() }) : nil,
+            titleRowLeading: !talkPanel && hidesChatList && isInspectorMaximizedForLayout
+                ? AnyView(toolbarLeadingControls) : nil,
             headerHeight: usesWindowChrome ? DockWindowChrome.titleRowHeight : conversationMetrics.headerHeight,
             usesWindowChrome: usesWindowChrome,
             tabRequest: $sessionInspectorTabRequest,

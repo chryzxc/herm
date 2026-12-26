@@ -27,7 +27,7 @@ struct SessionInspector: View {
     /// The inspector fills the workspace; the restore control returns to the chat beside it.
     var isMaximized = false
     var onMaximize: (() -> Void)?
-    /// Set when the inspector is the leftmost title row: the traffic-light gutter and build badge slot.
+    /// Set when the inspector is the leftmost title row: the build badge slot, sidebar toggle and history.
     var titleRowLeading: AnyView?
     /// Matches the chat header beside it so both rows share one baseline and separator.
     var headerHeight: CGFloat = 44
@@ -1042,7 +1042,7 @@ struct SessionInspector: View {
                     icon: isMaximized ? .arrowsIn : .arrowsOut,
                     label: isMaximized ? "Restore chat" : "Maximize workspace",
                     help: isMaximized
-                        ? "Return to the chat beside the workspace" : "Fill the window with the workspace",
+                        ? "Return to the chat beside the workspace" : "Cover the chat with the workspace",
                     hasBackground: false, size: 28, action: onMaximize
                 )
                 .dockPadding(.leading, 4)
@@ -1054,7 +1054,9 @@ struct SessionInspector: View {
                 Spacer().frame(width: 8)
             }
         }
-        .dockPadding(.leading, titleRowLeading == nil ? 0 : DockWindowChrome.sidebarToggleLeading)
+        .dockPadding(
+            .leading, titleRowLeading == nil ? 0 : usesWindowChrome ? DockWindowChrome.sidebarToggleLeading : 12
+        )
         .frame(height: headerHeight)
         // In the unified window title row, match the conversation header's toolbar color.
         .dockShellChrome(usesWindowChrome)
@@ -1275,7 +1277,8 @@ struct SessionInspector: View {
             } else {
                 SessionFilesView(
                     projectPath: sessionRepositoryPath,
-                    onRefresh: { await workflow.refresh(preferences: preferences, control: control) }
+                    onRefresh: { await workflow.refresh(preferences: preferences, control: control) },
+                    previewWorkspace: WorkspaceIdentity.session(model)
                 )
                 .id(sessionRepositoryPath)
             }

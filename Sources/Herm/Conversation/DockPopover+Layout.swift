@@ -262,7 +262,7 @@ extension DockPopover {
             }
         }
         .animation(.dockEase(duration: 0.2), value: isVoiceImmersive)
-        .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.45), value: showsStartupScreen)
+        .animation(DockMotion.animation(reduceMotion: reduceMotion), value: showsStartupScreen)
         .frame(
             width: isFullscreen ? nil : min(popupWidth, panelPresentation.compactWidth),
             height: isFullscreen ? nil : panelPresentation.compactHeight
@@ -492,7 +492,6 @@ extension DockPopover {
                         },
                         leadingResizePace: .sidebar,
                         isLeadingCollapsed: isNarrowLayout || !showsChatsPanel || hidesChatList
-                            || isInspectorMaximizedForLayout
                     )
                     workspaceStatusFooter
                 }
@@ -847,10 +846,13 @@ extension DockPopover {
                 )
                 .id(room.id)
                 .sessionPaneRoomDrop(
-                    store: scopedBotPanes, room: room,
+                    store: scopedBotPanes, room: room, allowsSplit: !isNarrowLayout,
                     headerHeight: usesWindowChrome ? DockWindowChrome.titleRowHeight : conversationMetrics.headerHeight,
                     isEnabled: remote == nil
-                ) { openGroupRoomID = "" }
+                ) {
+                    selectSessionMode(.chat)
+                    openGroupRoomID = ""
+                }
             } else {
                 // Chat, Talk, PRs and Issues render per column; explorer and source control
                 // (and immersive Talk) still take the whole workspace.

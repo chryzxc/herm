@@ -546,25 +546,28 @@ private struct SessionPaneTab: View {
 struct SessionPaneRoomDrop: ViewModifier {
     let store: SessionPaneStore
     let room: GroupRoom
+    let allowsSplit: Bool
     let headerHeight: CGFloat
     /// The room now lives in the columns; the caller stops showing it on its own.
-    let onAdopted: () -> Void
+    let onAdopted: @MainActor () -> Void
     @State private var target: SessionPaneTarget?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         GeometryReader { geometry in
-            let zone = SessionPaneStore.newColumnZone(columnCount: 1)
+            let zone = allowsSplit ? SessionPaneStore.newColumnZone(columnCount: 1) : 0
             content
                 .overlay {
                     if let target {
                         HStack(spacing: 0) {
                             SessionPaneDropHint(title: "Add as tab", icon: .plus, isActive: target == .tab(0))
                                 .frame(width: geometry.size.width * (1 - zone))
-                            SessionPaneDropHint(
-                                title: "New column", icon: .columnsPlusRight, isActive: target != .tab(0)
-                            )
-                            .frame(width: geometry.size.width * zone)
+                            if allowsSplit {
+                                SessionPaneDropHint(
+                                    title: "New column", icon: .columnsPlusRight, isActive: target != .tab(0)
+                                )
+                                .frame(width: geometry.size.width * zone)
+                            }
                         }
                         .padding(.top, headerHeight)
                     }
@@ -572,12 +575,9 @@ struct SessionPaneRoomDrop: ViewModifier {
                 .onDrop(
                     of: [SessionPaneDrag.contentType],
                     delegate: SessionPaneDropDelegate(
-                        store: store, width: geometry.size.width, fractions: [], reduceMotion: reduceMotion,
-                        target: $target,
-                        prepare: {
-                            store.open(SessionPaneDrag(room: room).destination, target: .tab(0))
-                            onAdopted()
-                        }))
+                        store: store, width: geometry.size.width, fractions: [],
+                        fixedTarget: allowsSplit ? nil : .tab(0), reduceMotion: reduceMotion, target: $target,
+                        standalone: .init(room: room, onAdopted: onAdopted)))
         }
     }
 }
@@ -585,11 +585,15 @@ struct SessionPaneRoomDrop: ViewModifier {
 extension View {
     @ViewBuilder
     func sessionPaneRoomDrop(
-        store: SessionPaneStore, room: GroupRoom, headerHeight: CGFloat, isEnabled: Bool = true,
-        onAdopted: @escaping () -> Void
+        store: SessionPaneStore, room: GroupRoom, allowsSplit: Bool, headerHeight: CGFloat, isEnabled: Bool = true,
+        onAdopted: @escaping @MainActor () -> Void
     ) -> some View {
         if isEnabled {
-            modifier(SessionPaneRoomDrop(store: store, room: room, headerHeight: headerHeight, onAdopted: onAdopted))
+            modifier(
+                SessionPaneRoomDrop(
+                    store: store, room: room,
+                    allowsSplit: allowsSplit && store.panels.count < SessionPaneStore.maxColumns,
+                    headerHeight: headerHeight, onAdopted: onAdopted))
         } else {
             self
         }

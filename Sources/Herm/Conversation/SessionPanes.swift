@@ -689,8 +689,11 @@ struct SessionPaneDropDelegate: DropDelegate {
     var fixedTarget: SessionPaneTarget?
     let reduceMotion: Bool
     @Binding var target: SessionPaneTarget?
-    /// Runs just before the dropped session opens, e.g. to seat a view that has no column yet.
-    var prepare: (@MainActor () -> Void)?
+    struct StandaloneRoom {
+        let room: GroupRoom
+        let onAdopted: @MainActor () -> Void
+    }
+    var standalone: StandaloneRoom?
 
     private var animation: Animation? { DockMotion.animation(reduceMotion: reduceMotion, duration: 0.28) }
 
@@ -706,11 +709,12 @@ struct SessionPaneDropDelegate: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [SessionPaneDrag.contentType]) }
 
-    private func dropTarget(at x: CGFloat) -> SessionPaneTarget {
+    func dropTarget(at x: CGFloat) -> SessionPaneTarget {
         fixedTarget
             ?? SessionPaneStore.dropTarget(
                 x: x > inspectorStart ? max(inspectorStart, x - inspectorWidth) : x,
-                width: width - inspectorWidth, columnCount: store.panels.count, fractions: fractions,
+                width: width - inspectorWidth, columnCount: standalone == nil ? store.panels.count : 1,
+                fractions: fractions,
                 dividerWidth: dividerWidth)
     }
 
@@ -745,22 +749,27 @@ struct SessionPaneDropDelegate: DropDelegate {
         else { return false }
         let dropped = dropTarget(at: info.location.x)
         store.dropPerformed = true
-        Self.openSession(from: provider, in: store, target: dropped, animation: animation, prepare: prepare)
+        Self.openSession(from: provider, in: store, target: dropped, animation: animation, standalone: standalone)
         withAnimation(animation) { target = nil }
         return true
     }
 
     static func openSession(
         from provider: NSItemProvider, in store: SessionPaneStore, target: SessionPaneTarget,
-        animation: Animation? = nil, prepare: (@MainActor () -> Void)? = nil
+        animation: Animation? = nil, standalone: StandaloneRoom? = nil
     ) {
         _ = provider.loadTransferable(type: SessionPaneDrag.self) { result in
             guard case .success(let payload) = result else { return }
             Task { @MainActor in
                 withAnimation(animation) {
-                    guard store.owner(of: payload.destination) != nil else { return }
-                    prepare?()
-                    store.open(payload.destination, target: target)
+                    if let standalone {
+                        let split = target != .tab(0)
+                        if store.open(payload, beside: standalone.room, inSplitView: split) {
+                            standalone.onAdopted()
+                        }
+                    } else {
+                        store.open(payload.destination, target: target)
+                    }
                 }
             }
         }
