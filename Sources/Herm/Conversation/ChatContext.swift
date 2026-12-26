@@ -432,9 +432,7 @@ struct ChatDestination {
 /// "Attach to chat" submenu: pick a bot, then which of its chats.
 /// Hidden when no router is installed (previews, detached windows).
 struct AttachToChatMenu: View {
-    /// Header pill matching `GitHubLinkButton`; off for context menus.
-    var pill = false
-    /// Icon-only button for rows of `DockIconButton` actions; wins over `pill`.
+    /// Icon-only in toolbars, labeled in context menus.
     var icon = false
     let context: () -> ChatContext
     @Environment(\.chatContextRouter) private var router
@@ -451,17 +449,6 @@ struct AttachToChatMenu: View {
                 .fixedSize()
                 .help("Attach to chat")
                 .accessibilityLabel("Attach to chat")
-            } else if pill {
-                DockMenu(outlined: true) {
-                    items(router)
-                } label: {
-                    HStack(spacing: 5) {
-                        DockIcon(.chatCircleText, size: 12, color: Color.dockSecondaryText)
-                        Text("Attach to chat")
-                        DockIcon(.caretDown, size: 10, color: Color.dockMetadataText)
-                    }
-                }
-                .fixedSize()
             } else {
                 DockMenu("Attach to chat", icon: .chatCircleText) { items(router) }
             }

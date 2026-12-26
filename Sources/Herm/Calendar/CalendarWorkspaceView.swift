@@ -785,7 +785,7 @@ struct CalendarWorkspaceView: View, Equatable {
 
     @ViewBuilder
     private func actions(_ item: CalendarItem) -> some View {
-        AttachToChatMenu(pill: true) { item.chatContext }
+        AttachToChatMenu(icon: true) { item.chatContext }
         switch item.kind {
         case .event, .reminder:
             createTaskButton(item)

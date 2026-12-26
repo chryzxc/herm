@@ -10,6 +10,10 @@ struct DockButtonSizingTests {
         for scale: CGFloat in [0.96, 1, 1.1, 1.25] {
             for size in DockButtonSize.allCases {
                 let side = DockWorkspaceScale.points(size.height, scale: scale)
+                let copy = DockCopyButton("fixture", accessibilityLabel: "Copy message", presentation: .toolbarIcon)
+                    .buttonStyle(.dockHover)
+                    .dockButtonSize(size)
+                #expect(fittingSize(copy, scale: scale) == CGSize(width: side, height: side))
                 for busy in [false, true] {
                     let icon = DockIconButton(icon: .arrowsClockwise, label: "Refresh", isBusy: busy) {}
                         .dockButtonSize(size)

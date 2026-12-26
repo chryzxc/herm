@@ -1232,7 +1232,10 @@ struct SessionTraceCanvas: View {
                     Text(title).dockFont(.metadata, weight: .semibold)
                     Spacer(minLength: 0)
                     if sample.endIndex != value.endIndex {
-                        DockCopyButton(value, accessibilityLabel: "Copy full \(title.lowercased())")
+                        DockCopyButton(
+                            value, accessibilityLabel: "Copy full \(title.lowercased())", presentation: .toolbarIcon
+                        )
+                        .buttonStyle(.dockHover)
                     }
                 }
                 Text(sample.endIndex == value.endIndex ? String(sample) : String(sample) + "…")

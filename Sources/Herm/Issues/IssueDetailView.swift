@@ -115,33 +115,37 @@ struct IssueDetailView: View {
                 Spacer(minLength: 12)
                     .frame(maxHeight: .infinity)
                     .background { if titleRow != nil { TitlebarDoubleClickArea() } }
-                if let url = displayedIssue.webURL {
-                    GitHubLinkButton(
-                        destination: url,
-                        accessibilityLabel: "Open issue on GitHub"
-                    )
+                DockToolGroup {
+                    if let url = displayedIssue.webURL {
+                        GitHubLinkButton(
+                            destination: url,
+                            accessibilityLabel: "Open issue on GitHub"
+                        )
+                    }
+                    DockIconButton(
+                        icon: .arrowsClockwise, label: "Refresh issue details",
+                        isBusy: center.loadingDetailID == issue.id,
+                        hasBackground: false,
+                        style: DockThemePalette(theme: DockThemeRuntime.current)
+                    ) { Task { await center.refreshSelectedDetail() } }
+                    GitHubAuthoringMenu(
+                        reference: displayedIssue.reference, client: center.api.client,
+                        onIssueStateChanged: { center.applyIssueState($0) }
+                    ) { Task { await center.refreshSelectedDetail() } }.id(displayedIssue.id)
+                    DockMenu {
+                        Button(
+                            PullRequestChatLinkStore().sessionID(for: displayedIssue.id) == nil
+                                ? "Start chat" : "Open chat", icon: .chatCircleText
+                        ) { onOpenChat(displayedIssue) }
+                    } label: {
+                        DockIconButtonLabel(icon: .chats)
+                    }
+                    .buttonStyle(.dockHover)
+                    .fixedSize()
+                    .help("Start or open issue chat")
+                    .accessibilityLabel("Start or open issue chat")
+                    AttachToChatMenu(icon: true) { ChatContext(issue: displayedIssue) }
                 }
-                DockIconButton(
-                    icon: .arrowsClockwise, label: "Refresh issue details", isBusy: center.loadingDetailID == issue.id,
-                    hasBackground: false,
-                    style: DockThemePalette(theme: DockThemeRuntime.current)
-                ) { Task { await center.refreshSelectedDetail() } }
-                GitHubAuthoringMenu(
-                    reference: displayedIssue.reference, client: center.api.client,
-                    onIssueStateChanged: { center.applyIssueState($0) }
-                ) { Task { await center.refreshSelectedDetail() } }.id(displayedIssue.id)
-                DockMenu {
-                    Button(
-                        PullRequestChatLinkStore().sessionID(for: displayedIssue.id) == nil
-                            ? "Start chat" : "Open chat", icon: .chatCircleText
-                    ) { onOpenChat(displayedIssue) }
-                } label: {
-                    DockIcon(.chatCircleText, size: 14, color: Color.dockSecondaryText).frame(width: 28, height: 28)
-                        .background(
-                            DockThemeShape.action(theme: DockThemeRuntime.current).dockSurfaceFill(
-                                Color.dockControlSurface.opacity(0.6)))
-                }
-                AttachToChatMenu(pill: true) { ChatContext(issue: displayedIssue) }
             }
             .dockPadding(.horizontal, isInspector ? DockSpacing.inspectorInset : 24)
             .frame(height: 52)

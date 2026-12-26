@@ -426,22 +426,19 @@ struct RepositoryChangesBrowser: View {
             if references.count > 3 {
                 DockChipFlow { ForEach(references) { RepositoryCommitReferencePill(reference: $0, accent: accent) } }
             }
-            DockChipFlow(spacing: 8) {
-                HStack(spacing: 8) {
-                    DockCommitIdentifier(revision: commit.id, length: 10)
-                        .foregroundStyle(Color.dockSecondaryText)
-                        .textSelection(.enabled)
-                        .help(commit.id)
-                    DockCopyButton(commit.id, label: "Copy hash", accessibilityLabel: "Copy commit hash")
-                        .buttonStyle(.dockCompact)
-                }
-                if let repository = workflow.githubRepository {
-                    Button {
-                        NSWorkspace.shared.open(repository.webURL.appendingPathComponent("commit/\(commit.id)"))
-                    } label: {
-                        DockIconLabel("Open on GitHub", icon: .arrowSquareOut)
+            HStack(spacing: 6) {
+                DockCommitIdentifier(revision: commit.id, length: 10)
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .textSelection(.enabled)
+                    .help(commit.id)
+                DockToolGroup {
+                    DockCopyButton(commit.id, accessibilityLabel: "Copy commit hash", presentation: .toolbarIcon)
+                        .buttonStyle(.dockHover)
+                    if let repository = workflow.githubRepository {
+                        GitHubLinkButton(
+                            destination: repository.webURL.appendingPathComponent("commit/\(commit.id)"),
+                            accessibilityLabel: "Open commit on GitHub")
                     }
-                    .buttonStyle(.dockCompact)
                 }
             }
             Divider().overlay(Color.dockBorderLight)

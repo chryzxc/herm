@@ -782,24 +782,15 @@ private struct AutomationRunDetailPanel: View {
                     .dockFont(.metadata, weight: .medium)
                 }
                 Spacer(minLength: 8)
-                if let output = report?.markdown ?? run.outputPreview {
-                    DockCopyButton(
-                        output, label: "Copy", accessibilityLabel: "Copy run output", iconSize: 13
-                    )
-                    .buttonStyle(.dockCompact)
-                }
-                if let onClose {
-                    Button(action: onClose) {
-                        DockIcon(.x).dockFont(.metadata, weight: .semibold).frame(
-                            width: 28, height: 28
-                        )
-                        .contentShape(Rectangle())
+                DockToolGroup {
+                    if let output = report?.markdown ?? run.outputPreview {
+                        DockCopyButton(output, accessibilityLabel: "Copy run output", presentation: .toolbarIcon)
+                            .buttonStyle(.dockHover)
                     }
-                    .buttonStyle(.dockHover)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .keyboardShortcut(.cancelAction)
-                    .help("Close run output")
-                    .accessibilityLabel("Close run output")
+                    if let onClose {
+                        DockIconButton(icon: .x, label: "Close run output", action: onClose)
+                            .keyboardShortcut(.cancelAction)
+                    }
                 }
             }
             .dockPadding(.horizontal, 16)

@@ -506,6 +506,7 @@ struct DockIconButtonLabel: View {
 struct DockCopyButton: View {
     enum Presentation {
         case icon
+        case toolbarIcon
         case text
         case iconAndText
     }
@@ -518,7 +519,9 @@ struct DockCopyButton: View {
     var confirmationColor: Color = .dockSuccess
     let action: () -> Void
 
+    @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dockActionSize) private var actionSize
     @State private var didCopy = false
     @State private var resetTask: Task<Void, Never>?
 
@@ -586,6 +589,10 @@ struct DockCopyButton: View {
         let foreground = isConfirmation ? confirmationColor : color
 
         switch presentation {
+        case .toolbarIcon:
+            let size = DockWorkspaceScale.points(actionSize.height, scale: workspaceScale)
+            confirmationAwareIcon(icon, isConfirmation: isConfirmation, color: foreground)
+                .frame(width: size, height: size)
         case .icon:
             confirmationAwareIcon(icon, isConfirmation: isConfirmation, color: foreground)
         case .text:

@@ -408,7 +408,7 @@ struct ChatMediaAttachmentCard: View {
             }
             HStack(spacing: 8) {
                 if isLocal {
-                    cardButton("Download", icon: .downloadSimple) {
+                    DockIconButton(icon: .downloadSimple, label: "Download \(name)") {
                         do {
                             let saved = try ArtifactOpener.download(path)
                             status = "Saved to Downloads"
@@ -419,12 +419,14 @@ struct ChatMediaAttachmentCard: View {
                     }
                     .disabled(!exists)
                 }
-                cardButton("Open", icon: nil, action: openDelivery)
+                Button("Open", action: openDelivery)
+                    .buttonStyle(.dockSecondary)
                     .disabled(!exists)
                 if let changes {
-                    cardButton("Open diff", icon: .gitBranch) {
+                    Button("Open diff", icon: .gitBranch) {
                         FilePreviewCenter.shared.openDiff(changes)
                     }
+                    .buttonStyle(.dockSecondary)
                 }
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -454,16 +456,6 @@ struct ChatMediaAttachmentCard: View {
         .accessibilityLabel("Attachment \(name)")
     }
 
-    private func cardButton(_ title: String, icon: Ph?, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let icon { DockIcon(icon, size: 11, color: Color.dockSecondaryText) }
-                Text(title).dockFont(.body, weight: .medium)
-            }
-            .foregroundStyle(Color.dockSecondaryText)
-        }
-        .buttonStyle(.dockCompact)
-    }
 }
 
 /// "Open with" rows for a local file: its default app, the other apps macOS
