@@ -143,7 +143,7 @@ extension DockPopover {
             let statusPreferences = StatusBarPreferences.shared
             let footerNeedsDetails =
                 statusPreferences.isVisible(inFloatingPanel: !usesWindowChrome)
-                && (statusPreferences.isOn(.verification) || statusPreferences.isOn(.unpushed))
+                && statusPreferences.needsRepositoryDetails
             let needsDetails =
                 inspectorPanelIsVisible || sessionWorkspaceMode == .sourceControl
                 || isSessionRailVisible || footerNeedsDetails

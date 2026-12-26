@@ -58,5 +58,9 @@ final class StatusBarPreferences: ObservableObject {
         }
     }
 
+    var needsRepositoryDetails: Bool {
+        StatusBarItem.allCases.contains { $0.resource == .repositoryFiles && isOn($0) }
+    }
+
     var enabledItems: Set<StatusBarItem> { Set(StatusBarItem.allCases.filter(isOn)) }
 }

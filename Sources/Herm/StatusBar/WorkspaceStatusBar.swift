@@ -10,6 +10,7 @@ struct WorkspaceStatusBar: View {
     let edgeState: EdgeNotchState
     @ObservedObject var interruptions: HermInterruptionCoordinator
     @ObservedObject private var preferences = StatusBarPreferences.shared
+    @State private var showsOverflow = false
     @State private var hoveredPreview: UUID?
     @State private var pinnedItem: PreviewItem?
     @State private var resourceMonitor = GatewayResourceMonitor()
@@ -58,7 +59,7 @@ struct WorkspaceStatusBar: View {
 
     var body: some View {
         let detailPath =
-            isVisible && hostIsVisible && (preferences.isOn(.verification) || preferences.isOn(.unpushed))
+            isVisible && hostIsVisible && preferences.needsRepositoryDetails
             ? repositoryDetailPath : nil
         Group {
             if isVisible {
@@ -79,6 +80,7 @@ struct WorkspaceStatusBar: View {
                     .contextMenu { menu }
                     .onChange(of: status.isTrayPresented) { _, presented in
                         if presented {
+                            showsOverflow = false
                             hoveredPreview = nil
                             pinnedItem = nil
                         }
@@ -98,12 +100,17 @@ struct WorkspaceStatusBar: View {
                     }
             }
         }
+        .onChange(of: isVisible && hostIsVisible, initial: true) { _, visible in
+            status.setSimulatorVisible(visible)
+        }
+        .onDisappear { status.setSimulatorVisible(false) }
         .task(id: detailPath) {
             guard detailPath != nil else { return }
             await requestRepositoryDetails?()
         }
         .onChange(of: isVisible) { _, visible in
             guard !visible else { return }
+            showsOverflow = false
             hoveredPreview = nil
             pinnedItem = nil
             status.isTrayPresented = false
@@ -164,8 +171,7 @@ struct WorkspaceStatusBar: View {
                 ) {
                     fold in
                     row(
-                        layout.chips.prefix(fold.chips), trailing: trailing.prefix(fold.trailing),
-                        resources: fold.hasResources ? resources : [])
+                        fold, chips: layout.chips, trailing: trailing, resources: resources)
                 }
             }
         }
@@ -176,6 +182,10 @@ struct WorkspaceStatusBar: View {
         let chips: Int
         let trailing: Int
         var hasResources = false
+
+        func overflow(chips allChips: [StatusBarEntry], trailing allTrailing: [StatusBarEntry]) -> [StatusBarEntry] {
+            Array(allChips.dropFirst(chips)) + Array(allTrailing.dropFirst(trailing))
+        }
     }
 
     static func folds(chips: Int, trailing: Int, hasResources: Bool = false) -> [Fold] {
@@ -185,19 +195,64 @@ struct WorkspaceStatusBar: View {
     }
 
     private func row(
-        _ chips: ArraySlice<StatusBarEntry>, trailing: ArraySlice<StatusBarEntry>,
+        _ fold: Fold, chips: [StatusBarEntry], trailing: [StatusBarEntry],
         resources: [GatewayResourceMonitor.Reading]
     ) -> some View {
-        HStack(spacing: 4) {
+        let hidden = fold.overflow(chips: chips, trailing: trailing)
+        let extraResources = fold.hasResources ? [] : resources
+        return HStack(spacing: 4) {
             if let summary = status.returnSummary {
                 returnChip(summary)
             }
-            ForEach(chips) { chip($0) }
+            ForEach(chips.prefix(fold.chips)) { chip($0) }
+            if let tasks = trailing.prefix(fold.trailing).first(where: { $0.item == .taskSummary }) {
+                if fold.chips > 0 { separator }
+                segment(tasks)
+            }
             Spacer(minLength: 8)
-            gatewayResourcePill(resources)
-            ForEach(trailing) { segment($0) }
-            if !trailing.isEmpty { separator }
+            if fold.hasResources { gatewayResourcePill(resources) }
+            ForEach(trailing.prefix(fold.trailing)) { entry in
+                if entry.item != .taskSummary { segment(entry) }
+            }
+            if !hidden.isEmpty || !extraResources.isEmpty {
+                overflow(hidden, resources: extraResources)
+            }
+            if !trailing.isEmpty || !resources.isEmpty { separator }
             trayButton
+        }
+    }
+
+    private func overflow(_ entries: [StatusBarEntry], resources: [GatewayResourceMonitor.Reading]) -> some View {
+        let count = entries.count + (resources.isEmpty ? 0 : 1)
+        return Button {
+            hoveredPreview = nil
+            pinnedItem = nil
+            status.isTrayPresented = false
+            showsOverflow.toggle()
+        } label: {
+            pillLabel {
+                HStack(spacing: DockSpacing.micro) {
+                    Text("+\(count)").monospacedDigit()
+                    DockIcon(.caretUp, size: 9, color: .dockSecondaryText)
+                }
+            }
+        }
+        .accessibilityLabel("Show \(count) more status items")
+        .help("More status items")
+        .dockPopover(isPresented: $showsOverflow, arrowEdge: .bottom) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: DockSpacing.control) {
+                    gatewayResourcePill(resources)
+                    ForEach(entries) { entry in
+                        if entry.tone == .decision { chip(entry) } else { segment(entry) }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .dockPadding(DockSpacing.group)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: 288, height: min(360, CGFloat(count) * 34 + 24))
+            .dockMenuSurface()
         }
     }
 
@@ -439,9 +494,10 @@ struct WorkspaceStatusBar: View {
 
     @ViewBuilder private func gatewayResourcePill(_ readings: [GatewayResourceMonitor.Reading]) -> some View {
         if !readings.isEmpty {
-            let peak = GatewayResourceMonitor.Reading.peak(in: readings)
+            let summary = GatewayResourcePreview.peakSummary(in: readings)
+            let peak = summary?.metric
             let level = peak?.level ?? .normal
-            let label = peak.map { "Gateway \($0.percentLabel)" } ?? "Gateway · Stale"
+            let label = summary?.title ?? "Gateway · Stale"
             let tint = level == .normal ? nil : level.tint
             let item = PreviewItem.gatewayResources
             Button {
@@ -458,7 +514,7 @@ struct WorkspaceStatusBar: View {
                 }
             }
             .accessibilityLabel("Gateway resources")
-            .accessibilityValue(peak.map { "\($0.percentLabel) peak usage, \(level.title)" } ?? "Not current")
+            .accessibilityValue(summary.map { "\($0.title), \(level.title)" } ?? "Not current")
             .accessibilityHint(pinnedItem == item ? "Closes details" : "Opens details")
             .modifier(
                 StatusBarHoverPreview(
@@ -545,6 +601,7 @@ struct WorkspaceStatusBar: View {
     private func perform(_ action: StatusBarEntry.Action) {
         hoveredPreview = nil
         pinnedItem = nil
+        showsOverflow = false
         performAction(action)
     }
 

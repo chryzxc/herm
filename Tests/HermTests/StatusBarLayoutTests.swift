@@ -300,6 +300,65 @@ struct StatusBarLayoutTests {
         #expect(!StatusBarLayout.make(input).trailing.contains { $0.item == .unpushed })
     }
 
+    @Test func eachSourceControlPreferenceRequestsRepositoryDetailsIndependently() throws {
+        let domain = "StatusBarRepositoryTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let preferences = StatusBarPreferences(defaults: defaults)
+        for item in StatusBarItem.allCases where item.group == .sourceControl {
+            #expect(!preferences.needsRepositoryDetails)
+            preferences.set(item, on: true)
+            #expect(StatusBarPreferences(defaults: defaults).needsRepositoryDetails)
+            preferences.set(item, on: false)
+        }
+    }
+
+    @Test func sourceControlItemsUseCurrentLocalDataAndOpenChanges() throws {
+        var input = StatusBarInput()
+        input.repository = RepositorySnapshot(
+            path: "/work", branch: "topic", changedFiles: 4, latestCommit: "", isGitRepository: true,
+            stagedFiles: 2, unstagedFiles: 1, untrackedFiles: 1, behindCount: 3)
+        #expect(StatusBarLayout.make(input).trailing.isEmpty)
+        input.enabled = [.branch, .workingTree, .behind]
+        let entries = StatusBarLayout.make(input).trailing
+        #expect(entries.map(\.text) == ["3 behind", "4 changed files", "topic"])
+        #expect(entries.allSatisfy { $0.action == .tab(.changes) })
+        let changes = try #require(entries.first { $0.item == .workingTree })
+        #expect(changes.help.contains("2 staged · 1 unstaged · 1 untracked"))
+        input.repository?.conflictedFiles = 1
+        input.repository?.behindCount = nil
+        let conflict = try #require(StatusBarLayout.make(input).trailing.first)
+        #expect(conflict.text == "1 conflict")
+        #expect(conflict.tone == .problem)
+        input.repository?.isStale = true
+        #expect(StatusBarLayout.make(input).trailing.isEmpty)
+        input.repository?.isStale = false
+        input.repository?.statusError = "Unavailable"
+        #expect(StatusBarLayout.make(input).trailing.isEmpty)
+        input.repository?.statusError = nil
+        input.mode = .ssh
+        #expect(StatusBarLayout.make(input).trailing.isEmpty)
+        input.mode = .local
+        input.repository?.changedFiles = 0
+        input.repository?.conflictedFiles = 0
+        input.repository?.behindCount = 0
+        #expect(StatusBarLayout.make(input).trailing.map(\.item) == [.branch])
+    }
+
+    @Test func eachFoldKeepsEveryHiddenItemInOverflowOnce() {
+        var input = StatusBarInput()
+        input.tasks = [task("pending", .attention)]
+        input.enabled = [.queued, .taskSummary]
+        input.queuedCount = 2
+        input.taskSummary = .init(needsYou: 1)
+        let layout = StatusBarLayout.make(input)
+        for fold in WorkspaceStatusBar.folds(chips: 1, trailing: 2, hasResources: true) {
+            let visible = Array(layout.chips.prefix(fold.chips)) + Array(layout.trailing.prefix(fold.trailing))
+            let hidden = fold.overflow(chips: layout.chips, trailing: layout.trailing)
+            #expect((visible + hidden).map(\.item) == [.needsYou, .taskSummary, .queued])
+        }
+    }
+
     @Test func trailingDropsBeforeChipsFold() {
         let folds = WorkspaceStatusBar.folds(chips: 2, trailing: 2)
         #expect(folds.map(\.trailing) == [2, 1, 0, 0, 0])

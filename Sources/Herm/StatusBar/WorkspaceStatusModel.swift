@@ -44,6 +44,9 @@ final class WorkspaceStatusModel: ObservableObject {
     private var awaySince: Date?
     private var subscriptions = Set<AnyCancellable>()
     private var simulatorTask: Task<Void, Never>?
+    private var simulatorVisible = false
+    private var simulatorNextRead: ContinuousClock.Instant?
+    var readSimulator: () async -> String? = { await HermesLocalSimulator.bootedName() }
     private var taskSummaryRefresh: Task<Void, Never>?
     private var taskSummaryEnabled = false
     private var localTaskSummary = TaskStatusCounts()
@@ -458,18 +461,33 @@ final class WorkspaceStatusModel: ObservableObject {
         service.load(DateInterval(start: Calendar.current.startOfDay(for: .now), duration: 2 * 86_400))
     }
 
+    func setSimulatorVisible(_ visible: Bool) {
+        simulatorVisible = visible
+        refreshSimulator()
+    }
+
     private func refreshSimulator() {
         guard preferences.isEnabled, preferences.isOn(.simulator), BackendReach.access(.simulator) == .direct else {
             simulatorTask?.cancel()
             simulatorTask = nil
+            simulatorNextRead = nil
             if input.bootedSimulator != nil { update(\.bootedSimulator, nil) }
             return
         }
+        guard simulatorVisible else {
+            simulatorTask?.cancel()
+            simulatorTask = nil
+            return
+        }
         guard simulatorTask == nil else { return }
-        simulatorTask = Task { [weak self] in
+        // A brief hide and reveal should not launch the same helpers twice.
+        simulatorTask = Task { [weak self, readSimulator, simulatorNextRead] in
+            if let simulatorNextRead { try? await Task.sleep(until: simulatorNextRead, clock: .continuous) }
             while !Task.isCancelled {
-                let name = await HermesLocalSimulator.bootedName()
+                HermPerformanceRecorder.mark("simulator.poll")
+                let name = await readSimulator()
                 guard !Task.isCancelled, self != nil else { return }
+                self?.simulatorNextRead = .now + .seconds(120)
                 self?.update(\.bootedSimulator, name)
                 try? await Task.sleep(for: .seconds(120))
             }

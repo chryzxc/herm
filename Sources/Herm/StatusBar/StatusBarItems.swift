@@ -7,16 +7,45 @@ enum StatusBarItem: String, CaseIterable, Identifiable {
     case needsYou, stalled, readyToReview, unpushed, reviewRequested
     case nextMeeting, verification, planProgress, queued, taskSummary, gatewayResources
 
+    case branch, workingTree, behind
+
     enum Group: String, CaseIterable {
         case liveWork = "Live work"
         case decisions = "Attention and review"
+        case sourceControl = "Source control"
         case context = "Context"
     }
 
     var id: String { rawValue }
 
+    var icon: Ph {
+        switch self {
+        case .branch: .gitBranch
+        case .workingTree: .files
+        case .behind: .arrowDown
+        case .agentActivity: .pulse
+        case .processes: .globe
+        case .nextSchedule: .clock
+        case .simulator: .deviceMobile
+        case .needsYou: .warning
+        case .stalled: .hourglass
+        case .readyToReview: .checkCircle
+        case .unpushed: .arrowUp
+        case .reviewRequested: .gitPullRequest
+        case .nextMeeting: .calendarBlank
+        case .verification: .xCircle
+        case .planProgress: .listChecks
+        case .queued: .stack
+        case .taskSummary: .tray
+        case .gatewayResources: .gauge
+        }
+    }
+
     var title: String {
         switch self {
+        case .branch: "Git branch"
+        case .workingTree: "Changed files"
+        case .behind: "Behind upstream"
         case .agentActivity: "Running work"
         case .processes: "Local dev server"
         case .nextSchedule: "Next schedule"
@@ -37,6 +66,9 @@ enum StatusBarItem: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
+        case .branch: "Current branch in Source Control"
+        case .workingTree: "Changed files and unresolved conflicts"
+        case .behind: "Commits behind the last known upstream revision"
         case .agentActivity: "A count of running sessions, routines, and tasks"
         case .processes: "A reachable server started from this workspace’s terminals"
         case .nextSchedule: "The nearest routine in the next 30 minutes"
@@ -58,8 +90,9 @@ enum StatusBarItem: String, CaseIterable, Identifiable {
     var group: Group {
         switch self {
         case .agentActivity, .processes, .nextSchedule, .simulator: .liveWork
-        case .needsYou, .stalled, .readyToReview, .unpushed, .reviewRequested: .decisions
-        case .nextMeeting, .verification, .planProgress, .queued, .taskSummary, .gatewayResources: .context
+        case .needsYou, .stalled, .readyToReview, .reviewRequested: .decisions
+        case .branch, .workingTree, .behind, .unpushed, .verification: .sourceControl
+        case .nextMeeting, .planProgress, .queued, .taskSummary, .gatewayResources: .context
         }
     }
 
@@ -73,7 +106,7 @@ enum StatusBarItem: String, CaseIterable, Identifiable {
     /// Where the item's data comes from, so the gateway decides whether it can show.
     var resource: BackendReach.Resource {
         switch self {
-        case .unpushed, .verification: .repositoryFiles
+        case .branch, .workingTree, .behind, .unpushed, .verification: .repositoryFiles
         case .processes: .localPreviews
         case .reviewRequested: .pullRequests
         case .nextMeeting: .macCalendar

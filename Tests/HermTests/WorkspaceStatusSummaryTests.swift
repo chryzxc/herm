@@ -5,6 +5,34 @@ import Testing
 
 @MainActor
 struct WorkspaceStatusSummaryTests {
+    @Test func simulatorReadRequiresAVisibleOptedInBarAndReusesRecentResults() async throws {
+        guard BackendReach.access(.simulator) == .direct else { return }
+        let suite = "test-status-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = StatusBarPreferences(defaults: defaults)
+        let model = WorkspaceStatusModel(preferences: preferences)
+        var reads = 0
+        model.readSimulator = {
+            reads += 1
+            return "Fixture"
+        }
+        model.setSimulatorVisible(true)
+        preferences.isEnabled = true
+        preferences.set(.simulator, on: true)
+        model.setSimulatorVisible(false)
+        await Task.yield()
+        #expect(reads == 0)
+        model.setSimulatorVisible(true)
+        for _ in 0..<50 where reads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(reads == 1)
+        model.setSimulatorVisible(false)
+        model.setSimulatorVisible(true)
+        try await Task.sleep(for: .milliseconds(25))
+        #expect(reads == 1)
+        model.setSimulatorVisible(false)
+    }
+
     private func task(
         _ id: String, _ phase: EdgeNotchTask.Phase, live: Bool = true, failure: Bool = false
     ) -> EdgeNotchTask {

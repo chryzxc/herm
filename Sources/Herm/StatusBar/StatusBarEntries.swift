@@ -286,13 +286,8 @@ struct StatusBarLayout: Equatable {
                     item: .verification, icon: .xCircle, text: "Tests failed", tone: .problem,
                     action: failedTest, help: "Open the test result in Terminal"))
         }
-        if on(.unpushed), let repo = input.repository, repo.isGitRepository, !repo.isStale,
-            repo.statusError == nil, let ahead = repo.aheadCount, ahead > 0
-        {
-            context.append(
-                StatusBarEntry(
-                    item: .unpushed, icon: .arrowUp, text: "\(ahead) unpushed commit\(ahead == 1 ? "" : "s")",
-                    tone: .outcome, action: .tab(.changes), help: "Open Source Control for \(repo.branch)"))
+        if let repo = input.repository, repo.isGitRepository, !repo.isStale, repo.statusError == nil {
+            context += repositoryEntries(repo, on: on)
         }
         if on(.processes), let server = input.localServer {
             context.append(
@@ -363,6 +358,37 @@ struct StatusBarLayout: Equatable {
         }
         layout.trailing = context
         return layout
+    }
+
+    private static func repositoryEntries(_ repo: RepositorySnapshot, on: (StatusBarItem) -> Bool)
+        -> [StatusBarEntry]
+    {
+        var entries: [StatusBarEntry] = []
+        func add(_ item: StatusBarItem, _ text: String, _ detail: String, tone: StatusBarEntry.Tone = .context) {
+            entries.append(
+                StatusBarEntry(
+                    item: item, icon: item.icon, text: text, tone: tone, action: .tab(.changes), help: detail))
+        }
+        let source = "Open Source Control for \(repo.branch)"
+        if on(.unpushed), let ahead = repo.aheadCount, ahead > 0 {
+            add(.unpushed, "\(ahead) unpushed commit\(ahead == 1 ? "" : "s")", source, tone: .outcome)
+        }
+        if on(.behind), let behind = repo.behindCount, behind > 0 {
+            add(.behind, "\(behind) behind", "\(repo.branch) is behind its last known upstream revision.")
+        }
+        if on(.workingTree), repo.changedFiles > 0 {
+            let conflicts = repo.conflictedFiles
+            let label = conflicts > 0 ? "\(conflicts) conflict\(conflicts == 1 ? "" : "s")" : repo.workingTreeSummary
+            let counts =
+                "\(repo.stagedFiles) staged · \(repo.unstagedFiles) unstaged · \(repo.untrackedFiles) untracked"
+            add(
+                .workingTree, label, "\(repo.workingTreeSummary) on \(repo.branch)\n\(counts)",
+                tone: conflicts > 0 ? .problem : .context)
+        }
+        if on(.branch), !repo.branch.isEmpty {
+            add(.branch, repo.branch, repo.workingTreeSummary)
+        }
+        return entries
     }
 
     /// Open pull requests you wrote whose checks fail.
