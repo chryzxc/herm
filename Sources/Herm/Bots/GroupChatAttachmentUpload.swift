@@ -6,11 +6,12 @@ enum GroupChatAttachmentUpload {
     enum Source {
         case file(URL)
         case clipboardPNG(Data)
+        case clipboardBitmap(CGImage)
 
         var name: String {
             switch self {
             case .file(let url): url.lastPathComponent
-            case .clipboardPNG: "Pasted Image.png"
+            case .clipboardPNG, .clipboardBitmap: "Pasted Image.png"
             }
         }
     }
@@ -43,34 +44,37 @@ enum GroupChatAttachmentUpload {
             report("Could not paste image: the clipboard image could not be read.")
             return true
         }
-        guard
-            let png = (type == .png ? data : nil)
-                ?? image.cgImage(forProposedRect: nil, context: nil, hints: nil).flatMap({
-                    NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
-                })
-        else {
+        if type == .png {
+            upload(.clipboardPNG(data))
+        } else if let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            upload(.clipboardBitmap(bitmap))
+        } else {
             report("Could not paste image: the image could not be encoded.")
-            return true
         }
-        upload(.clipboardPNG(png))
         return true
     }
 
     static func request(
-        data: Data, name: String, mime: String, roomID: String, client: HermesRPCClientProtocol
+        data: Data, name: String, mime: String, roomID: String, client: HermesRPCClientProtocol,
+        isCurrent: () -> Bool
     ) async throws -> GroupRoomAttachment {
         guard data.count <= GroupChatStore.maxAttachmentBytes else {
             throw NSError(
                 domain: "Herm.GroupChat", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "\(name) is larger than 15 MB."])
         }
+        let encoded = await Task.detached(priority: .userInitiated) { data.base64EncodedString() }.value
+        try Task.checkCancellation()
+        guard isCurrent() else { throw CancellationError() }
         let result = try await client.request(
             HermesFeatureIDs.ID.groupsAttachmentUpload.rawValue,
             params: [
                 "room_id": roomID, "upload_id": UUID().uuidString.lowercased(),
                 "kind": GroupRoomAttachment.kind(forMIME: mime), "name": name, "mime": mime,
-                "data_base64": data.base64EncodedString(),
+                "data_base64": encoded,
             ])
+        try Task.checkCancellation()
+        guard isCurrent() else { throw CancellationError() }
         guard let attachment = GroupRoomAttachment(result) else { throw CocoaError(.fileReadCorruptFile) }
         return attachment
     }

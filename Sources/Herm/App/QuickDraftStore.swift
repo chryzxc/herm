@@ -281,14 +281,22 @@ final class QuickDraftStore: ObservableObject {
         }
         let folder = directory.appendingPathComponent("images", isDirectory: true)
         let url = folder.appendingPathComponent(UUID().uuidString + ".png")
-        try await Task.detached(priority: .userInitiated) {
-            try FileManager.default.createDirectory(
-                at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-            try data.write(to: url, options: [.atomic])
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        }.value
-        return try await QuickDraftFile.capture(url, owned: true)
+        do {
+            try Task.checkCancellation()
+            try await Task.detached(priority: .userInitiated) {
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+                try data.write(to: url, options: [.atomic])
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }.value
+            let file = try await QuickDraftFile.capture(url, owned: true)
+            try Task.checkCancellation()
+            return file
+        } catch {
+            removeOwned(url)
+            throw error
+        }
     }
 
     func flush() {

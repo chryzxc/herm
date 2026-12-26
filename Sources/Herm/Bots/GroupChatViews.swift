@@ -1671,8 +1671,9 @@ struct GroupChatView: View {
     }
 
     private var canSend: Bool {
-        store.isAvailable && uploadingCount == 0
-            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+        store.isAvailable
+            && (uploadingCount > 0 || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !attachments.isEmpty)
     }
 
     private var followUpRequest: ComposerFollowUp.Request? {
@@ -1841,26 +1842,7 @@ struct GroupChatView: View {
 
     private func upload(_ sources: [GroupChatAttachmentUpload.Source]) {
         isEditorFocused = true
-        for source in sources {
-            store.composerDrafts[roomID, default: GroupComposerDraft()].uploadingCount += 1
-            let generation = store.bindingGeneration
-            Task {
-                defer {
-                    if generation == store.bindingGeneration {
-                        store.composerDrafts[roomID, default: GroupComposerDraft()].uploadingCount -= 1
-                    }
-                }
-                do {
-                    let attachment = try await store.uploadAttachment(source, to: roomID)
-                    guard generation == store.bindingGeneration else { return }
-                    attachments.append(attachment)
-                } catch {
-                    guard generation == store.bindingGeneration else { return }
-                    store.errorMessage =
-                        "Couldn't attach \(source.name): \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
-                }
-            }
-        }
+        store.stageUploads(sources, in: roomID)
     }
 
     private var composerControls: some View {

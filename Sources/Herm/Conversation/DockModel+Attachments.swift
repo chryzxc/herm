@@ -129,29 +129,34 @@ extension DockModel {
 
     @discardableResult
     func stageImage(_ nsImage: NSImage, pngData: Data? = nil) -> Bool {
-        guard
-            let png = pngData
-                ?? nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil).flatMap({
-                    NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
-                })
-        else {
+        let bitmap = pngData == nil ? nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) : nil
+        guard pngData != nil || bitmap != nil else {
             pendingAttachmentError = "Could not paste image: the image could not be encoded."
-            DebugLog.write("model: failed to encode pasted image as PNG")
             return false
         }
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("hermes-paste-\(UUID().uuidString).png")
-        do {
-            try png.write(to: tempURL, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
-        } catch {
-            pendingAttachmentError = "Could not paste image: the image could not be saved."
-            DebugLog.write(
-                "model: failed to write image temp file: \(Self.safeUserDiagnostic(error.localizedDescription))")
-            return false
+        let task = Task.detached(priority: .userInitiated) {
+            do {
+                try Task.checkCancellation()
+                let png = try AttachmentPayload.png(original: pngData, bitmap: bitmap)
+                try Task.checkCancellation()
+                try png.write(to: tempURL, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
+                try Task.checkCancellation()
+            } catch {
+                try? FileManager.default.removeItem(at: tempURL)
+                throw error
+            }
         }
-        pendingImages.append(ImageAttachment(image: nsImage, fileURL: tempURL, ownsTemporaryFile: true))
-        DebugLog.write("model: staged pasted image at \(tempURL.lastPathComponent)")
+        let image = ImageAttachment(image: nsImage, fileURL: tempURL, ownsTemporaryFile: true, staging: task)
+        pendingImages.append(image)
+        Task { [weak self] in
+            do { try await task.value } catch {
+                guard let self, pendingImages.contains(where: { $0.id == image.id }) else { return }
+                pendingAttachmentError = "Could not paste image: \(Self.safeUserDiagnostic(error.localizedDescription))"
+            }
+        }
         return true
     }
 
@@ -179,6 +184,7 @@ extension DockModel {
 
     nonisolated static func removeOwnedImageFile(_ attachment: ImageAttachment) {
         guard attachment.ownsTemporaryFile else { return }
+        attachment.staging?.cancel()
         try? FileManager.default.removeItem(at: attachment.fileURL)
     }
 }

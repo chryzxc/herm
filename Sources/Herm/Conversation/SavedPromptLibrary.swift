@@ -16,7 +16,7 @@ struct SavedPromptLibrary: View {
         DockModal(title: "Saved prompts", width: nil) {
             HStack {
                 TextField("Name for current draft", text: $name).textFieldStyle(.dockGlass)
-                Button(saving ? "Saving…" : "Save current draft") { save() }.buttonStyle(.dockPrimary)
+                Button("Save current draft") { save() }.buttonStyle(.dockPrimary)
                     .disabled(
                         saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || (model.draft.isEmpty && model.pendingImages.isEmpty && model.pendingPDFURLs.isEmpty
@@ -67,53 +67,76 @@ struct SavedPromptLibrary: View {
         saving = true
         Task { @MainActor in
             defer { saving = false }
+            var record = QuickDraftRecord(destination: QuickDestination(profileID: profile), text: text)
             do {
-                var record = QuickDraftRecord(destination: QuickDestination(profileID: profile), text: text)
                 record.savedName = savedName
                 for image in images {
-                    guard let data = image.image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data),
-                        let png = bitmap.representation(using: .png, properties: [:])
-                    else { throw QuickDraftError.message("An image could not be saved.") }
+                    try await image.waitForStaging()
+                    let png = try await AttachmentPayload.savedPNG(at: image.fileURL)
                     record.files.append(try await store.pasteImage(png))
                 }
                 for pdf in pdfs { record.files.append(try await QuickDraftFile.capture(pdf)) }
                 for context in contexts {
                     if let url = context.attachmentURL { record.files.append(try await QuickDraftFile.capture(url)) }
                 }
+                try Task.checkCancellation()
+                guard model.profileScopeID == profile else { throw CancellationError() }
                 record.contexts = contexts
                 store.save(record)
                 store.flush()
-                if let error = store.error { throw QuickDraftError.message(error) }
+                if let error = store.error {
+                    throw QuickDraftError.message(error)
+                }
                 name = ""
                 error = nil
-            } catch { self.error = error.localizedDescription }
+            } catch {
+                store.remove(record)
+                self.error = DockModel.safeUserDiagnostic(error.localizedDescription)
+            }
         }
     }
     private func restore(_ record: QuickDraftRecord) {
-        do {
-            try model.restoreSavedPrompt(record)
-            dismiss()
-        } catch { self.error = error.localizedDescription }
+        saving = true
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                try await model.restoreSavedPrompt(record)
+                dismiss()
+            } catch { self.error = DockModel.safeUserDiagnostic(error.localizedDescription) }
+        }
     }
 }
 
 extension DockModel {
-    func restoreSavedPrompt(_ record: QuickDraftRecord) throws {
-        let urls = try record.files.map { try $0.url() }
-        let images = try zip(record.files, urls).filter { $0.0.kind == .image }.map { _, url in
-            guard let image = NSImage(contentsOf: url) else {
-                throw QuickDraftError.message("A saved image is unavailable. Select it again.")
-            }
-            return image
-        }
-        var imageIndex = 0
-        for (file, url) in zip(record.files, urls) {
+    func restoreSavedPrompt(_ record: QuickDraftRecord, isCurrent: () -> Bool = { true }) async throws {
+        let owner = composerDraftKey
+        let generation = sessionResumeGeneration
+        let originalText = draft
+        guard record.destination.profileID == profileScopeID else { throw CancellationError() }
+        var images: [(NSImage, Data)] = []
+        var pdfs: [URL] = []
+        for file in record.files {
+            try Task.checkCancellation()
+            let url = try await Task.detached(priority: .userInitiated) { try file.url() }.value
             if file.kind == .image {
-                _ = stageImage(images[imageIndex])
-                imageIndex += 1
+                let png = try await AttachmentPayload.savedPNG(at: url)
+                guard let image = NSImage(data: png) else {
+                    throw QuickDraftError.message("A saved image is unavailable. Select it again.")
+                }
+                images.append((image, png))
             } else if file.kind == .pdf {
-                stagePDFFile(at: url)
+                pdfs.append(url)
             }
+        }
+        try Task.checkCancellation()
+        guard isCurrent(), owner == composerDraftKey, generation == sessionResumeGeneration,
+            record.destination.profileID == profileScopeID, originalText == draft
+        else { throw CancellationError() }
+        for (image, png) in images { stageImage(image, pngData: png) }
+        for pdf in pdfs {
+            let access = pdf.startAccessingSecurityScopedResource()
+            defer { if access { pdf.stopAccessingSecurityScopedResource() } }
+            stagePDFFile(at: pdf)
         }
         restoreCapturedText(
             record.text,

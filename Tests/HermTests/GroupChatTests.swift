@@ -73,6 +73,30 @@ struct GroupChatTests {
         #expect(!store.pendingRooms.contains("r"))
     }
 
+    @Test func removingOneOfTwoPendingAttachmentsCancelsQueuedSend() async throws {
+        let client = RoomClient()
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        store.setDraftText("Keep draft", in: "r")
+        let file = GroupRoomAttachment(id: "b", kind: "file", name: "second.txt", mime: "text/plain", size: 5)
+        store.composerDrafts["r"]?.uploadingCount = 2
+        store.composerDrafts["r"]?.uploadID = UUID()
+        store.composerDrafts["r"]?.upload = Task {
+            // The first upload was removed from the tray while the second was in flight.
+            store.composerDrafts["r"]?.attachments = [file]
+            store.composerDrafts["r"]?.uploadingCount = 0
+            store.composerDrafts["r"]?.upload = nil
+            return true
+        }
+        let send = try #require(store.submitDraft(in: "r", thread: GroupChatStore.mainThreadID))
+        await send.value
+        #expect(client.sendCount == 0)
+        #expect(store.composerDrafts["r"]?.text == "Keep draft")
+        #expect(store.composerDrafts["r"]?.attachments == [file])
+        #expect(store.composerDrafts["r"]?.submitting == false)
+    }
+
     @Test func unconfirmedAttachmentSendKeepsTheDraft() async throws {
         let client = RoomClient()
         client.receiptVariant = "thread"
@@ -616,11 +640,6 @@ struct GroupChatTests {
         await Task.yield()
         #expect(client.sendCount == 0)
         release.yield(())
-        for _ in 0..<200 where store.composerDrafts["r"]?.attachments.first == nil {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let attachment = try #require(store.composerDrafts["r"]?.attachments.first)
-        #expect(editor.string == "Keep draft")
         let name = try #require(client.uploaded?["name"] as? String)
         if clipboard.hasPrefix("clipboard") {
             #expect(name.hasSuffix(".png"))
@@ -637,15 +656,13 @@ struct GroupChatTests {
         } else {
             #expect(uploadedData == (isImage ? png : Data("pasted".utf8)))
         }
-        #expect(store.composerDrafts["r"]?.attachments.count == 1)
         #expect(client.uploaded?["room_id"] as? String == "r")
-        submitFromOther()
         for _ in 0..<200 where client.sent == nil { try await Task.sleep(for: .milliseconds(10)) }
         let payload = try #require(client.sent?["payload"] as? [String: Any])
         #expect(client.sendCount == 1)
         #expect(payload["text"] as? String == "Keep draft")
         let manifest = try #require((payload["attachments"] as? [[String: Any]])?.first)
-        #expect(manifest["attachment_id"] as? String == attachment.id)
+        #expect(manifest["attachment_id"] as? String == "att-1")
         #expect(manifest["name"] as? String == name)
     }
 

@@ -44,11 +44,20 @@ extension DockPopover {
             if let id = item.promptID {
                 guard let record = actionPrompts.savedPrompts(for: model.profileScopeID).first(where: { $0.id == id })
                 else { return }
-                do { try model.restoreSavedPrompt(record) } catch {
-                    model.reportAttachmentError(error.localizedDescription)
-                    return
+                let target = model
+                Task { @MainActor in
+                    do {
+                        try await target.restoreSavedPrompt(record) {
+                            canShowWorkspaceActions && model === target
+                        }
+                        target.requestComposerFocus()
+                        recordAction(item, "Drafted")
+                    } catch {
+                        guard canShowWorkspaceActions, model === target else { return }
+                        target.reportAttachmentError(DockModel.safeUserDiagnostic(error.localizedDescription))
+                    }
                 }
-                model.requestComposerFocus()
+                return
             } else {
                 model.stageDraft(item.value)
             }

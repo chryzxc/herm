@@ -248,6 +248,10 @@ extension DockModel {
                 }
             }
             do {
+                if record == nil {
+                    for image in attachedImages { try await image.waitForStaging() }
+                    guard canSubmit(to: sessionBeforeSend) else { return }
+                }
                 try await sessionRPCClient.connect()
                 guard canSubmit(to: sessionBeforeSend) else { return }
                 var targetSessionID = sessionBeforeSend

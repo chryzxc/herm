@@ -1,6 +1,38 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 enum AttachmentPayload {
+    static func png(original: Data?, bitmap: CGImage?) throws -> Data {
+        if let original {
+            guard original.count <= imageLimit else { throw QuickDraftError.message("Images are limited to 25 MB.") }
+            return original
+        }
+        let output = NSMutableData()
+        guard let bitmap,
+            let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil)
+        else { throw QuickDraftError.message("The image could not be encoded.") }
+        CGImageDestinationAddImage(destination, bitmap, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            throw QuickDraftError.message("The image could not be encoded.")
+        }
+        guard output.length <= imageLimit else { throw QuickDraftError.message("Images are limited to 25 MB.") }
+        return output as Data
+    }
+
+    static func savedPNG(at url: URL) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            let data = try read(url, maximumBytes: imageLimit)
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+                throw QuickDraftError.message("An image could not be saved.")
+            }
+            if CGImageSourceGetType(source) == UTType.png.identifier as CFString { return data }
+            return try png(original: nil, bitmap: CGImageSourceCreateImageAtIndex(source, 0, nil))
+        }.value
+    }
+
     static let imageLimit = 25 * 1024 * 1024
     static let pdfLimit = 25 * 1024 * 1024
     static let contextLimit = 8 * 1024 * 1024

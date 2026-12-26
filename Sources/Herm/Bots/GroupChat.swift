@@ -467,6 +467,8 @@ struct GroupComposerDraft {
     var quote: ReplyQuote?
     var attachments: [GroupRoomAttachment] = []
     var uploadingCount = 0
+    var upload: Task<Bool, Never>?
+    var uploadID: UUID?
     var submitting = false
 }
 
@@ -604,26 +606,75 @@ final class GroupChatStore: ObservableObject {
         composerDrafts[roomID] = draft
     }
 
+    /// Chain batches per room. A send captures the exact tail that was pending
+    /// at the click, so neither another viewer nor a later paste can reorder it.
+    func stageUploads(_ sources: [GroupChatAttachmentUpload.Source], in roomID: String) {
+        guard !sources.isEmpty else { return }
+        var draft = composerDrafts[roomID] ?? GroupComposerDraft()
+        let generation = bindingGeneration
+        let previous = draft.upload
+        let id = UUID()
+        draft.uploadingCount += sources.count
+        draft.uploadID = id
+        draft.upload = Task {
+            var success = await previous?.value ?? true
+            for source in sources {
+                guard generation == bindingGeneration, !Task.isCancelled else { return false }
+                do {
+                    let attachment = try await uploadAttachment(source, to: roomID)
+                    guard generation == bindingGeneration else { return false }
+                    composerDrafts[roomID]?.attachments.append(attachment)
+                } catch {
+                    guard generation == bindingGeneration else { return false }
+                    success = false
+                    errorMessage =
+                        "Couldn't attach \(source.name): \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
+                }
+                composerDrafts[roomID]?.uploadingCount -= 1
+            }
+            if composerDrafts[roomID]?.uploadID == id {
+                composerDrafts[roomID]?.upload = nil
+            }
+            return success
+        }
+        composerDrafts[roomID] = draft
+    }
+
     @discardableResult
     func submitDraft(in roomID: String, thread: String) -> Task<Void, Never>? {
-        guard var draft = composerDrafts[roomID], !draft.submitting, draft.uploadingCount == 0,
+        guard var draft = composerDrafts[roomID], !draft.submitting,
             !pendingRooms.contains(roomID)
         else { return nil }
         let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let upload = draft.upload
+        let uploadID = draft.uploadID
+        let expectedCount = draft.attachments.count + draft.uploadingCount
         let files = draft.attachments
-        guard !trimmed.isEmpty || !files.isEmpty else { return nil }
+        guard !trimmed.isEmpty || !files.isEmpty || upload != nil else { return nil }
         let quote = draft.quote
         let text = quote?.composing(trimmed) ?? draft.text
         let revision = draft.textRevision
         let generation = bindingGeneration
         draft.submitting = true
-        if files.isEmpty {
+        if files.isEmpty && upload == nil {
             draft.text = ""
             draft.quote = nil
         }
         composerDrafts[roomID] = draft
         return Task {
+            let ready = await upload?.value ?? true
             guard generation == bindingGeneration else { return }
+            defer { if generation == bindingGeneration { composerDrafts[roomID]?.submitting = false } }
+            guard ready, !Task.isCancelled else { return }
+            var outgoing = files
+            if upload != nil {
+                guard let current = composerDrafts[roomID], current.uploadID == uploadID,
+                    current.textRevision == revision, current.quote == quote,
+                    current.attachments.starts(with: files), current.attachments.count == expectedCount
+                else { return }
+                outgoing = current.attachments
+            }
+            let files = outgoing
             await send(text, attachments: files, to: roomID, thread: thread) {
                 guard !files.isEmpty, var current = self.composerDrafts[roomID] else { return }
                 if current.textRevision == revision { current.text = "" }
@@ -631,9 +682,6 @@ final class GroupChatStore: ObservableObject {
                 current.attachments.removeAll { files.contains($0) }
                 self.composerDrafts[roomID] = current
             }
-            guard generation == bindingGeneration, var current = composerDrafts[roomID] else { return }
-            current.submitting = false
-            composerDrafts[roomID] = current
         }
     }
     @Published private(set) var driverInfo: [String: GroupRoomDriverInfo] = [:]
@@ -760,6 +808,7 @@ final class GroupChatStore: ObservableObject {
         events = [:]
         transcripts.removeAll()
         roomPreviews = GroupRoomPreviews()
+        for draft in composerDrafts.values { draft.upload?.cancel() }
         composerDrafts = [:]
         followUpHistory = .init()
         attachmentImages = [:]
@@ -1172,12 +1221,18 @@ final class GroupChatStore: ObservableObject {
     func uploadAttachment(_ url: URL, to roomID: String) async throws -> GroupRoomAttachment {
         guard let client else { throw CocoaError(.featureUnsupported) }
         let generation = bindingGeneration
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
+        let limit = Self.maxAttachmentBytes
+        let data = try await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return try AttachmentPayload.read(url, maximumBytes: limit)
+        }.value
+        try Task.checkCancellation()
+        guard generation == bindingGeneration else { throw CancellationError() }
         let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         let attachment = try await GroupChatAttachmentUpload.request(
-            data: data, name: url.lastPathComponent, mime: mime, roomID: roomID, client: client)
+            data: data, name: url.lastPathComponent, mime: mime, roomID: roomID, client: client,
+            isCurrent: { generation == self.bindingGeneration })
         if generation == bindingGeneration { localAttachmentURLs[roomID + ":" + attachment.id] = url }
         return attachment
     }
@@ -1188,10 +1243,19 @@ final class GroupChatStore: ObservableObject {
         switch source {
         case .file(let url):
             return try await uploadAttachment(url, to: roomID)
+        case .clipboardBitmap(let bitmap):
+            let generation = bindingGeneration
+            let data = try await Task.detached(priority: .userInitiated) {
+                try AttachmentPayload.png(original: nil, bitmap: bitmap)
+            }.value
+            guard generation == bindingGeneration else { throw CancellationError() }
+            return try await uploadAttachment(.clipboardPNG(data), to: roomID)
         case .clipboardPNG(let data):
             guard let client else { throw CocoaError(.featureUnsupported) }
+            let generation = bindingGeneration
             return try await GroupChatAttachmentUpload.request(
-                data: data, name: source.name, mime: "image/png", roomID: roomID, client: client)
+                data: data, name: source.name, mime: "image/png", roomID: roomID, client: client,
+                isCurrent: { generation == self.bindingGeneration })
         }
     }
 

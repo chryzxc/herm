@@ -610,6 +610,9 @@ extension DockModel {
     /// detached again so it doesn't also ride along with the next prompt.
     func clarificationAnswer(_ text: String, images: [ImageAttachment], sessionID: String) async throws -> String {
         var lines = text.isEmpty ? [] : [text]
+        let generation = sessionResumeGeneration
+        for image in images { try await image.waitForStaging() }
+        guard generation == sessionResumeGeneration else { throw CancellationError() }
         let limits = try await AttachmentPayload.preflight(images.map { ($0.fileURL, AttachmentPayload.imageLimit) })
         for image in images {
             let base64 = try await AttachmentPayload.encoded(
