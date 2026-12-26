@@ -241,6 +241,7 @@ final class ControlCenterModel: ObservableObject {
     var queuedVisibleKanbanFilter: KanbanListFilter?
     var hasKanbanReadInFlight: Bool { !kanbanRefreshInFlight.isEmpty }
     var kanbanRefreshInFlight: Set<KanbanRefreshScope> = []
+    var quotaPollSchedule = QuotaPollSchedule()
     var providerQuotaReadsInFlight = 0
     var sessionKanbanRefreshGeneration = UUID()
     var sessionKanbanTask: Task<Void, Never>?

@@ -131,6 +131,7 @@ extension ControlCenterModel {
     }
 
     struct QuotaReadResult: @unchecked Sendable {
+        var absent = false
         let value: [String: Any]?
         let error: String?
     }

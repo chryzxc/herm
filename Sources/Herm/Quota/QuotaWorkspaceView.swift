@@ -58,11 +58,11 @@ struct QuotaWorkspaceView: View {
         combined ? combinedRefreshStates.contains(where: \.isRefreshing) : refreshState?.isRefreshing == true
     }
 
-    private func refreshQuotas() {
+    private func refreshQuotas(scheduled: Bool = false) {
         if combined {
-            for source in combinedSources { source.control.refreshProviderQuota() }
+            for source in combinedSources { source.control.refreshProviderQuota(quiet: scheduled) }
         } else {
-            control.refreshProviderQuota()
+            control.refreshProviderQuota(quiet: scheduled)
         }
     }
     @AppStorage("dock.quota.autoRefreshMinutes") private var autoRefreshMinutes = 0
@@ -482,7 +482,7 @@ struct QuotaWorkspaceView: View {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(autoRefreshMinutes * 60))
             guard !Task.isCancelled else { return }
-            if !isRefreshing { refreshQuotas() }
+            if !isRefreshing { refreshQuotas(scheduled: true) }
         }
     }
 

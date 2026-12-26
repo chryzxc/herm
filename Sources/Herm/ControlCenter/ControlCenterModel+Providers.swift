@@ -45,16 +45,22 @@ extension ControlCenterModel {
                 hermesActiveCredentialKeys.formIntersection(pooledKeys)
             }
         }
+        let scheduled = quiet
         let quotaState = projectionRefreshStates["provider.quota"]
         let quiet = quiet && quotaState?.lastSuccess != nil && quotaState?.error == nil && quotaState?.isStale == false
-        if quiet, isLocalBackend, providerQuotaReadsInFlight > 0 { return }
         let generation = UUID()
         let bindingGeneration = clientBindingGeneration
         let clientIdentity = dockModel.map { ObjectIdentifier($0.controlRPCClient) }
         let profile = dockModel?.profileScopeID
         let remoteClient = dockModel?.quickWorkflowClient
+        let scope = QuotaPollSchedule.Scope(
+            binding: bindingGeneration, client: clientIdentity, profile: profile, local: isLocalBackend)
+        let request = QuotaPollSchedule.Request(scope: scope, readers: readerIDs, scheduled: scheduled)
+        guard quotaPollSchedule.begin(request, current: providerQuotaGeneration, generation: generation) else { return }
+        let deferred = quotaPollSchedule.deferredReaders()
         providerQuotaGeneration = generation
         guard isCurrentClient(clientIdentity, bindingGeneration: bindingGeneration) else {
+            quotaPollSchedule.finish(generation)
             providerQuotas = []
             reportedProviderQuotas = []
             providerQuotaFreshness.checkedAt = [:]
@@ -64,23 +70,29 @@ extension ControlCenterModel {
         // Balance cards derive spend and runway from usage analytics.
         if !quiet, tokenUsage == nil { refreshTokenUsage(days: UsageWorkspaceView.reportDays) }
         let selectedReaderIDs = Self.quotaReaderIDs(isLocalBackend: isLocalBackend, only: readerIDs)
-        let readers = Self.quotaReaders.filter { selectedReaderIDs.contains($0.id) }
+        let readers = Self.quotaReaders.filter { selectedReaderIDs.contains($0.id) && !deferred.contains($0.id) }
         providerQuotaReadsInFlight += 1
         Task { @MainActor in
-            defer { providerQuotaReadsInFlight -= 1 }
+            defer {
+                quotaPollSchedule.finish(generation)
+                providerQuotaReadsInFlight -= 1
+            }
             var changed = false
-            var diagnostics = readerIDs == nil ? [:] : providerQuotaDiagnostics
+            var diagnostics =
+                readerIDs == nil
+                ? providerQuotaDiagnostics.filter { deferred.contains($0.key) } : providerQuotaDiagnostics
             var seen = Set<String>()
-            var errors: [String] = []
+            var errors = Array(diagnostics.filter { deferred.contains($0.key) }.values)
             await withTaskGroup(of: (String, QuotaReadResult).self) { group in
                 for reader in readers {
                     group.addTask { await (reader.id, Self.readQuota(reader.read)) }
                 }
                 for await (readerID, result) in group {
-                    guard generation == providerQuotaGeneration,
+                    guard generation == providerQuotaGeneration, dockModel?.profileScopeID == profile,
                         self.isCurrentClient(clientIdentity, bindingGeneration: bindingGeneration)
                     else { continue }
                     let previous = reportedProviderQuotas.filter { providerQuotaReaderIDs[$0.provider] == readerID }
+                    quotaPollSchedule.record(readerID, absent: result.absent && previous.isEmpty)
                     diagnostics[readerID] = nil
                     if let error = result.error {
                         // A failed read keeps the last reading rather than
@@ -238,7 +250,9 @@ extension ControlCenterModel {
                 }
             }
             guard generation == providerQuotaGeneration else { return }
-            guard self.isCurrentClient(clientIdentity, bindingGeneration: bindingGeneration) else {
+            guard self.isCurrentClient(clientIdentity, bindingGeneration: bindingGeneration),
+                dockModel?.profileScopeID == profile
+            else {
                 // Rebound mid-read: clear the spinner or every later poll,
                 // which skips while a read is in flight, would stall.
                 recordProjectionFailure("provider.quota", error: "Quota read was interrupted.")
@@ -909,8 +923,18 @@ extension ControlCenterModel {
     }
 
     nonisolated static func readQuota(_ read: @Sendable () async throws -> [String: Any]) async -> QuotaReadResult {
-        do { return QuotaReadResult(value: try await read(), error: nil) } catch {
-            return QuotaReadResult(value: nil, error: Self.safeUserDiagnostic(error.localizedDescription))
+        do {
+            let value = try await read()
+            let absent = value.isEmpty || (value["_accounts"] as? [[String: Any]])?.isEmpty == true
+            return QuotaReadResult(absent: absent, value: value, error: nil)
+        } catch {
+            let absent: Bool
+            switch error {
+            case ClaudeQuotaError.absent, AntigravityQuotaError.absent: absent = true
+            default: absent = false
+            }
+            return QuotaReadResult(
+                absent: absent, value: nil, error: Self.safeUserDiagnostic(error.localizedDescription))
         }
     }
 }

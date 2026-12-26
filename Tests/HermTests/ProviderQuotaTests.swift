@@ -543,3 +543,33 @@ struct ProviderQuotaTests {
         #expect(removed.forget == ["openai-codex"])
     }
 }
+
+struct QuotaPollScheduleTests {
+    @Test func absentReadersRetryAndExplicitRefreshBypassesBackoff() {
+        var schedule = QuotaPollSchedule()
+        let scope = QuotaPollSchedule.Scope(binding: 1, client: nil, profile: "first", local: true)
+        let request = QuotaPollSchedule.Request(scope: scope, readers: nil, scheduled: true)
+        let generation = UUID()
+        let started = schedule.begin(request, current: UUID(), generation: generation)
+        #expect(started)
+        let duplicate = schedule.begin(request, current: generation, generation: UUID())
+        #expect(!duplicate)
+        let now = ContinuousClock.now
+        schedule.record("absent", absent: true, now: now)
+        schedule.record("present", absent: false, now: now)
+        #expect(schedule.deferredReaders(now: now + .seconds(30)) == ["absent"])
+        #expect(schedule.deferredReaders(now: now + .seconds(60)).isEmpty)
+        for _ in 0..<10 { schedule.record("absent", absent: true, now: now) }
+        #expect(schedule.deferredReaders(now: now + .seconds(299)) == ["absent"])
+        #expect(schedule.deferredReaders(now: now + .seconds(300)).isEmpty)
+        let explicit = QuotaPollSchedule.Request(scope: scope, readers: nil, scheduled: false)
+        let forced = schedule.begin(explicit, current: generation, generation: UUID())
+        #expect(forced)
+        #expect(schedule.deferredReaders(now: now).isEmpty)
+        let other = QuotaPollSchedule.Scope(binding: 1, client: nil, profile: "second", local: true)
+        let switched = schedule.begin(
+            .init(scope: other, readers: nil, scheduled: true), current: UUID(), generation: UUID())
+        #expect(switched)
+        #expect(schedule.deferredReaders(now: now).isEmpty)
+    }
+}

@@ -30,7 +30,7 @@ enum ClaudeQuotaService {
 
     static func read() async throws -> [String: Any] {
         guard let token = await loadAccessToken() else {
-            throw ClaudeQuotaError.unavailable("No Claude Code OAuth login was found.")
+            throw ClaudeQuotaError.absent
         }
         let object: [String: Any]
         switch await QuotaHTTP.getJSON(
@@ -149,11 +149,13 @@ enum ClaudeQuotaService {
 }
 
 enum ClaudeQuotaError: LocalizedError {
+    case absent
     case unavailable(String)
     case invalidResponse
     var errorDescription: String? {
         switch self {
         case .unavailable(let message): message
+        case .absent: "No Claude Code OAuth login was found."
         case .invalidResponse: "Claude returned an invalid quota snapshot."
         }
     }

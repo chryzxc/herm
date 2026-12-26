@@ -50,16 +50,18 @@ enum AntigravityQuotaService {
     }
 
     static func read() async throws -> [String: Any] {
+        // Both probes inspect the same transient process list. Never retain it in the poll schedule.
+        guard let processes = await processOutput(executable: "/bin/ps", arguments: ["-ax", "-o", "pid=,command="])
+        else { throw AntigravityQuotaError.unavailable("Could not check whether Antigravity is running.") }
         var sawLanguageServer = false
         for probe in [LanguageServerProbe.antigravityApp, .agyCLI] {
-            guard let server = await discoverLanguageServer(probe) else { continue }
+            guard let server = await discoverLanguageServer(probe, psOutput: processes) else { continue }
             sawLanguageServer = true
             if let result = await readQuota(from: server) { return result }
         }
+        guard sawLanguageServer else { throw AntigravityQuotaError.absent }
         throw AntigravityQuotaError.unavailable(
-            sawLanguageServer
-                ? "Antigravity is running, but its local quota service could not be reached. Use Antigravity once, then refresh."
-                : "Antigravity is not running. Open Antigravity or start agy, then refresh."
+            "Antigravity is running, but its local quota service could not be reached. Use Antigravity once, then refresh."
         )
     }
 
@@ -148,9 +150,8 @@ enum AntigravityQuotaService {
 
     // MARK: - Language server discovery
 
-    private static func discoverLanguageServer(_ probe: LanguageServerProbe) async -> LanguageServer? {
-        guard let psOutput = await processOutput(executable: "/bin/ps", arguments: ["-ax", "-o", "pid=,command="])
-        else { return nil }
+    private static func discoverLanguageServer(_ probe: LanguageServerProbe, psOutput: String) async -> LanguageServer?
+    {
         let candidates = languageServerCandidates(
             psOutput: psOutput, processName: probe.processName, markers: probe.markers)
         guard !candidates.isEmpty else { return nil }
@@ -495,9 +496,10 @@ private final class LoopbackTrustDelegate: NSObject, URLSessionDelegate {
 }
 
 enum AntigravityQuotaError: LocalizedError {
+    case absent
     case unavailable(String)
     var errorDescription: String? {
         if case .unavailable(let message) = self { return message }
-        return "Antigravity quota is unavailable."
+        return "Antigravity is not running. Open Antigravity or start agy, then refresh."
     }
 }
