@@ -17,6 +17,8 @@ struct EdgeNotchPerformanceTests {
         let view = try #require(text.components(separatedBy: "struct EdgeNotchView: View {").last)
         #expect(!view.contains("@ObservedObject var controlCenter"))
         #expect(view.contains("controlCenter.notchPresentationChanges"))
+        #expect(view.contains("DockHostPresentationObserver(presentation: hostPresentation)"))
+        #expect(view.contains(".environment(\\.dockHostVisible, hostPresentation.isVisible)"))
         #expect(!text.contains("BotService(client: model.controlRPCClient)"))
         #expect(text.contains("EdgeNotchPolling.kanbanInterval"))
         #expect(text.contains("EdgeNotchPolling.deliveryQuestionRecoveryInterval"))

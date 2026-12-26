@@ -153,6 +153,10 @@ final class EdgeDockController: NSObject {
                 onResultPeek: { [weak self] task in self?.peekResult(task) },
                 onMarkFinishedRead: { [weak self] targets in self?.markFinishedRead(targets) },
                 onResultReply: { [weak self] target in self?.beginQuickReply(target.task, target: target.session) },
+                digestSessions: { [weak self] gatewayID in
+                    if let gatewayID { return GatewayWorkspaces.shared.workspace(gatewayID)?.sessions ?? [] }
+                    return self?.latestSessions ?? []
+                },
                 onOpenDigest: { [weak self] notice in self?.openDigestSource(notice) },
                 onAnswer: { [weak self] task, choice in self?.answer(task, choice: choice) },
                 onCollapseCompleted: { [weak self] in self?.decisionCollapseCompleted() },
@@ -1205,7 +1209,8 @@ final class EdgeDockController: NSObject {
     /// final usage joins the completion preview.
     private func pollQuota(afterWork: Bool = false, force: Bool = false) {
         // Keeps reading while the workspace is open: the chat header shows it too.
-        guard runtimeStarted, controlCenter.refreshState(for: "provider.quota")?.isRefreshing != true else { return }
+        guard runtimeStarted, afterWork || controlCenter.refreshState(for: "provider.quota")?.isRefreshing != true
+        else { return }
         let now = Date()
         let interval = EdgeNotchPolling.quotaInterval(
             workspaceVisible: model.presentationDemand.hasVisibleHost, previewExpanded: state.expanded)
@@ -2723,6 +2728,8 @@ final class EdgeNotchState: ObservableObject {
 }
 
 struct EdgeNotchView: View {
+    @State private var recordingHost = DockMotionRecordingHost("notch.tick")
+    @StateObject private var hostPresentation = DockHostPresentation()
     @ObservedObject var state: EdgeNotchState
     let controlCenter: ControlCenterModel
     #if DEBUG
@@ -2743,6 +2750,7 @@ struct EdgeNotchView: View {
     var onResultPeek: (EdgeNotchTask) -> Void = { _ in }
     var onMarkFinishedRead: (EdgeFinishedReadTargets) -> Void = { _ in }
     var onResultReply: (EdgeResultTarget) -> Void = { _ in }
+    var digestSessions: (String?) -> [HermesSession] = { _ in [] }
     var onOpenDigest: (HermNotice) -> Void = { _ in }
     var onAnswer: (EdgeNotchTask, String) -> Void = { _, _ in }
     var onCollapseCompleted: () -> Void = {}
@@ -2854,6 +2862,9 @@ struct EdgeNotchView: View {
         )
         .offset(y: state.side == .top ? 0 : state.windowTop - (open ? state.openTop : state.collapsedTop))
         .clipped()
+        .environment(\.motionRecordingHost, recordingHost)
+        .environment(\.dockHostVisible, hostPresentation.isVisible)
+        .background { DockHostPresentationObserver(presentation: hostPresentation).frame(width: 0, height: 0) }
         .environment(\.botActivity, state.botActivity)
         .onReceive(controlCenter.notchPresentationChanges) { _ in controlPresentationRevision &+= 1 }
         // Rail growth (more stacked marks) uses the same spring as the open/close morph.
@@ -3034,7 +3045,7 @@ struct EdgeNotchView: View {
             } else if state.showingDigest {
                 EdgeDigestView(
                     coordinator: state.interruptions, back: { state.showingDigest = false },
-                    open: onOpenDigest, openActivity: openDock)
+                    open: onOpenDigest, openActivity: openDock, sessions: digestSessions)
             } else if let target = state.resultTarget, let quickMessageModel {
                 if let runtime = notchRuntime(target.task.gatewayID, primary: quickMessageModel) {
                     resultPreview(target, model: runtime)

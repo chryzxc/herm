@@ -132,14 +132,51 @@ struct HermInterruptionTests {
         #expect(policy.blockingFailure?.profileID == "research")
     }
 
+    @Test func digestUsesOnlyTheOwningGatewayAndProfile() {
+        var entry = notice()
+        entry.gatewayID = "remote"
+        let session = HermesSession(
+            id: entry.sourceID, profileID: entry.profileID, title: "Review release notes",
+            preview: "", startedAt: nil, messageCount: 1, source: HermesFeatureIDs.sessionSource)
+        let item = EdgeDigestItem(entry) { $0 == "remote" ? [session] : [] }
+        #expect(item.title == session.title)
+        #expect(item.detail == "research · Work completed")
+        #expect(EdgeDigestItem(notice(profile: "other")) { _ in [session] }.title != session.title)
+    }
+
+    @Test func digestKeepsRestoredChatReferencesCompactAndActionable() {
+        var entry = HermNotice(
+            kind: .completion, source: .session, profileID: nil, sourceID: "local-1234567890abcdef", eventID: "run")
+        entry.unavailable = true
+        let item = EdgeDigestItem(entry) { _ in [] }
+        #expect(item.title == "Chat …90abcdef")
+        #expect(item.summary.contains(entry.sourceID))
+        #expect(item.enabled)
+        entry = notice(.information)
+        entry.unavailable = true
+        #expect(!EdgeDigestItem(entry) { _ in [] }.enabled)
+    }
+
     @Test func renderDigest() async throws {
         guard let output = ProcessInfo.processInfo.environment["NOTCH_SNAPSHOT_DIR"] else { return }
         let policy = HermInterruptionCoordinator()
         policy.start()
         _ = policy.admit(notice(), channel: .record)
-        _ = policy.admit(notice(.quota, event: "quota-1"), channel: .record)
-        let view = EdgeDigestView(coordinator: policy, back: {}, open: { _ in }, openActivity: {})
-            .frame(width: 352, height: 272).background(Color.dockCanvas)
+        _ = policy.admit(
+            HermNotice(kind: .quota, source: .quota, profileID: nil, sourceID: "Provider", eventID: "quota-1"),
+            channel: .record)
+        _ = policy.admit(
+            HermNotice(
+                kind: .completion, source: .session, profileID: nil, sourceID: "local-1234567890abcdef", eventID: "run"),
+            channel: .record)
+        let view = EdgeDigestView(coordinator: policy, back: {}, open: { _ in }, openActivity: {}) { _ in
+            [
+                HermesSession(
+                    id: "session-1", profileID: "research", title: "Review release notes",
+                    preview: "", startedAt: nil, messageCount: 1, source: HermesFeatureIDs.sessionSource)
+            ]
+        }
+        .frame(width: 352, height: 272).background(Color.dockCanvas)
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 352, height: 272)
         let window = NSWindow(

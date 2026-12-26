@@ -61,53 +61,42 @@ struct EdgeDigestView: View {
     let back: () -> Void
     let open: (HermNotice) -> Void
     let openActivity: () -> Void
+    var sessions: (String?) -> [HermesSession] = { _ in [] }
     @State private var confirmsClear = false
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 8) {
+                DockIconButton(icon: .caretLeft, label: "Back", action: back)
                 Text("While quiet").dockFont(.body, weight: .semibold)
+                Text("(\(coordinator.entries.count))").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 Spacer()
-                Button("Back", action: back).buttonStyle(.dockCompact)
-            }.dockPadding(10).frame(height: 40)
+            }.dockPadding(.horizontal, 10).frame(height: 40)
             Divider().overlay(Color.dockBorderLight)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
-                    if coordinator.entries.isEmpty {
-                        Text("No activity waiting").dockFont(.body, weight: .semibold)
-                        Text("Completions and ordinary quota changes will appear here.").dockFont(.body)
-                            .foregroundStyle(Color.dockSecondaryText)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if coordinator.entries.isEmpty && coordinator.overflow == 0 {
+                        DockEmptyState(
+                            title: "No activity waiting", detail: "Completions and quota changes will appear here.",
+                            icon: .tray)
                     }
                     ForEach(coordinator.entries.reversed()) { entry in
-                        Button {
-                            open(entry)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(entry.kind.title).dockFont(.body, weight: .semibold)
-                                Text(
-                                    entry.unavailable
-                                        ? (entry.canCheckCompletedSession
-                                            ? "Check saved reply in its original profile."
-                                            : "Source unavailable. Reconnect or open Herm.")
-                                        : "\(entry.profileID ?? "Launch profile") · \(entry.source == .repository ? URL(fileURLWithPath: entry.sourceID).lastPathComponent : entry.sourceID)"
-                                )
-                                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
-                            }.frame(maxWidth: .infinity, alignment: .leading).dockPadding(8)
-                        }.buttonStyle(.dockHover).disabled(entry.unavailable && !entry.canCheckCompletedSession)
-                            .accessibilityLabel(
-                                "\(entry.kind.title). \(entry.unavailable && !entry.canCheckCompletedSession ? "Source unavailable" : "Open source")"
-                            )
+                        if entry.id != coordinator.entries.last?.id {
+                            Divider().overlay(Color.dockBorderLight).dockPadding(.leading, 28)
+                        }
+                        row(entry)
                     }
                     if coordinator.overflow > 0 {
                         Text("\(coordinator.overflow) earlier updates. Open activity to review their sources.")
                             .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     }
-                }.dockPadding(10)
+                }.dockPadding(.horizontal, 10)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider().overlay(Color.dockBorderLight)
             HStack {
-                Button("Clear…") { confirmsClear = true }.buttonStyle(.dockCompact)
+                Button("Clear…") { confirmsClear = true }.buttonStyle(.dockSecondary)
+                    .disabled(coordinator.entries.isEmpty && coordinator.overflow == 0)
                 Spacer()
-                Button("Open Herm", action: openActivity).buttonStyle(.dockCompact)
+                Button("Open Herm", action: openActivity).buttonStyle(.dockPrimary)
             }.dockFont(.body, weight: .medium).dockPadding(10)
         }
         .foregroundStyle(Color.dockPrimaryText)
@@ -119,5 +108,76 @@ struct EdgeDigestView: View {
                 "This removes Herm's saved activity references. The sessions, reports and outputs remain in Hermes."
             )
         }
+    }
+
+    private func row(_ entry: HermNotice) -> some View {
+        let item = EdgeDigestItem(entry, sessions: sessions)
+        return Button {
+            open(entry)
+        } label: {
+            HStack(spacing: 8) {
+                if !item.enabled {
+                    DockStatusIcon(state: .blocked)
+                } else if entry.kind == .completion {
+                    DockStatusIcon(state: .complete)
+                } else {
+                    DockIcon(entry.kind == .quota ? .gauge : .info, size: 14, color: .dockSecondaryText)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).dockFont(.body, weight: .semibold)
+                    Text(item.detail).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(entry.createdAt, style: Calendar.current.isDateInToday(entry.createdAt) ? .time : .date)
+                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).fixedSize()
+                if item.enabled {
+                    DockIcon(.caretRight, size: 12, color: .dockSecondaryText)
+                }
+            }
+            .dockPadding(.horizontal, 6).dockPadding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.dockHover)
+        .disabled(!item.enabled)
+        .help(item.summary)
+        .accessibilityLabel(item.summary)
+    }
+}
+
+struct EdgeDigestItem {
+    let title: String
+    let detail: String
+    let enabled: Bool
+    let summary: String
+
+    init(_ entry: HermNotice, sessions: (String?) -> [HermesSession]) {
+        enabled = !entry.unavailable || entry.canCheckCompletedSession
+        let profile = entry.profileID ?? "Launch profile"
+        let source =
+            entry.source == .repository ? URL(fileURLWithPath: entry.sourceID).lastPathComponent : entry.sourceID
+        let name: String?
+        if entry.source == .session {
+            name = sessions(entry.gatewayID).first {
+                $0.id == entry.sourceID && $0.profileID == entry.profileID
+            }.flatMap { EdgeNotchTask.sessionTitle($0.title, sessionID: entry.sourceID) }
+        } else {
+            name = nil
+        }
+        let chat = source.count > 8 ? "Chat …\(source.suffix(8))" : "Chat \(source)"
+        title = entry.source == .session ? (name ?? chat) : entry.kind.title
+        if !enabled {
+            detail = "Source unavailable. Reconnect or open Herm."
+        } else if entry.unavailable {
+            detail = "\(profile) · Check saved reply"
+        } else if entry.source == .session {
+            detail = "\(profile) · \(entry.kind.title)"
+        } else {
+            detail = "\(profile) · \(source)"
+        }
+        summary = [
+            name, entry.kind.title, profile, source, entry.createdAt.formatted(), entry.unavailable ? detail : nil,
+        ]
+        .compactMap { $0 }.joined(separator: ". ")
     }
 }
