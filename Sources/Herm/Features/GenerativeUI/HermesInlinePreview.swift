@@ -13,15 +13,20 @@ enum HermesInlinePreview {
         guard file.hasPrefix("/") || file.hasPrefix("~/") || file.hasPrefix("file://"),
             let url = ArtifactOpener.url(file), url.isFileURL,
             url.host?.isEmpty != false,
-            ["html", "htm", "xhtml"].contains(url.pathExtension.lowercased())
+            FilePreviewKind(url: url) == .html
         else { return nil }
         return url
     }
 
     nonisolated static func load(_ url: URL) -> String? {
-        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-            values.isRegularFile == true, let size = values.fileSize, size <= maxFileBytes,
-            let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty
+        // A reused URL can cache the previous size across an atomic replacement.
+        guard let revision = PlanFileRevision(url), revision.bytes <= maxFileBytes,
+            let handle = try? FileHandle(forReadingFrom: url)
+        else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: maxFileBytes + 1),
+            data.count == revision.bytes, !data.contains(0),
+            let text = String(data: data, encoding: .utf8), !text.isEmpty
         else { return nil }
         return text
     }

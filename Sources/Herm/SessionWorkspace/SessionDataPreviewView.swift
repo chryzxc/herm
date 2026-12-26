@@ -65,14 +65,11 @@ struct SessionDataPreviewView: View {
                     chat: chat, control: control, fallbackBots: botMode, workspace: previewWorkspace,
                     isSameGateway: chat.destination.gatewayID == model.secondaryGatewaySettings?.id)
             } else if case .file(let url) = content {
-                if url.isFileURL && !model.sharesMacWorkspace {
-                    GatewayFilePreviewView(
-                        client: model.controlRPCClient, path: url.path, profileID: model.sessionProfileID
-                    )
-                    .id(previewWorkspace + url.path)
-                } else {
-                    FilePreviewPane(url: url, model: model)
-                }
+                InspectorFilePreview(url: url, model: model)
+                    .id(previewWorkspace)
+            } else if case .output(let record) = content, let url = record.inspectorFileURL {
+                InspectorFilePreview(url: url, model: model, artifact: record)
+                    .id(previewWorkspace)
             } else if case .botSettings(let captured) = content {
                 BotProfileEditorSheet(
                     model: botMode, bot: botMode.botsByID[captured.id] ?? captured,

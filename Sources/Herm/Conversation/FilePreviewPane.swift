@@ -2,43 +2,6 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// File types Herm previews in-app. Anything not mapped here opens in its
-/// default app; add a case (and its pane branch) to support a new type.
-enum FilePreviewKind {
-    case markdown, text, image
-
-    private static let markdownExtensions: Set<String> = ["md", "markdown"]
-    private static let textExtensions: Set<String> = [
-        "txt", "log", "json", "yaml", "yml", "toml", "csv", "xml", "html", "css", "js", "ts", "tsx", "jsx",
-        "swift", "py", "rb", "go", "rs", "java", "kt", "c", "h", "cpp", "sh", "zsh", "sql", "ini", "env",
-    ]
-
-    init?(url: URL) {
-        if !url.isFileURL {
-            if url.absoluteString.hasPrefix("data:image/") {
-                guard url.absoluteString.count <= RichDocument.maximumBytes else { return nil }
-                self = .image
-                return
-            }
-            guard RichResourcePolicy.url(url.absoluteString, image: true) == url,
-                ArtifactService.kind(for: url.path) == .image
-            else { return nil }
-            self = .image
-            return
-        }
-        let ext = url.pathExtension.lowercased()
-        if Self.markdownExtensions.contains(ext) {
-            self = .markdown
-        } else if Self.textExtensions.contains(ext) {
-            self = .text
-        } else if ArtifactService.kind(for: url.path) == .image {
-            self = .image
-        } else {
-            return nil
-        }
-    }
-}
-
 struct FilePreviewZoom {
     static let minimum = 0.25
     static let maximum = 4.0
@@ -244,6 +207,7 @@ struct FilePreviewPane: View {
     @State private var isLinked = false
     @State private var focus: SpecMapFocus?
     @State private var showsFullScreen = false
+    @State private var showsSource = false
     @State private var zoom = FilePreviewZoom()
     @State private var mapSelection: String?
     /// Titles Hermes changed since they were last seen; cleared per node on selection.
@@ -388,6 +352,8 @@ struct FilePreviewPane: View {
     private var bodyContent: some View {
         if kind == .image {
             FilePreviewImage(url: url, scale: zoom.scale)
+        } else if kind == .quickLook || kind == .pdf {
+            FileQuickLook(url: url)
         } else {
             switch content {
             case .text(let text, let truncated):
@@ -402,26 +368,16 @@ struct FilePreviewPane: View {
                         mapOverlay = overlay(inputs)
                     }
                 } else {
-                    TextAnnotator(
-                        source: .file(url), text: text, isMarkdown: kind == .markdown,
-                        notice: truncated ? "Preview truncated — open the file to see the rest." : nil,
-                        isAnnotating: $isAnnotating, model: model, focus: $focus, sync: sync,
-                        accessory: usefulMap == nil ? nil : AnyView(viewControls),
-                        controls: AnyView(documentControls(expanded: false))
-                    )
-                    .id(path)
-                    .dockSheet(isPresented: $showsFullScreen) {
-                        DockExpandedPage(
-                            title: url.lastPathComponent, subtitle: "Document", close: { showsFullScreen = false }
-                        ) {
-                            TextAnnotator(
-                                source: .file(url), text: text, isMarkdown: kind == .markdown,
-                                isAnnotating: $isAnnotating, model: model,
-                                controls: AnyView(documentControls(expanded: true)))
+                    document(text, truncated: truncated, expanded: false)
+                        .dockSheet(isPresented: $showsFullScreen) {
+                            DockExpandedPage(
+                                title: url.lastPathComponent, subtitle: "Document", close: { showsFullScreen = false }
+                            ) {
+                                document(text, truncated: truncated, expanded: true)
+                            }
+                            .frame(minWidth: 900, minHeight: 640)
+                            .modifier(ReviewSheetContext())
                         }
-                        .frame(minWidth: 900, minHeight: 640)
-                        .modifier(ReviewSheetContext())
-                    }
                 }
             case .missing:
                 SessionSurfacePreviewPlaceholder(icon: .warning, title: "File not found", detail: path)
@@ -431,6 +387,25 @@ struct FilePreviewPane: View {
             case nil:
                 DockLoadingIndicator().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+    }
+
+    private func document(_ text: String, truncated: Bool, expanded: Bool) -> some View {
+        // Markdown already has a document/plan viewer and annotation mode.
+        let preview = kind == .html && !truncated && !isAnnotating
+        let controls = AnyView(documentControls(expanded: expanded))
+        return FileDocumentPreview(
+            kind: kind, text: text, showsSource: $showsSource, sourceOnly: !preview, tools: preview ? controls : nil
+        ) {
+            TextAnnotator(
+                source: .file(url), text: text, isMarkdown: kind == .markdown,
+                notice: truncated ? "Preview truncated — open the file to see the rest." : nil,
+                isAnnotating: $isAnnotating, model: model, focus: expanded ? .constant(nil) : $focus,
+                sync: expanded ? nil : sync,
+                accessory: expanded || usefulMap == nil ? nil : AnyView(viewControls),
+                controls: preview ? nil : controls
+            )
+            .id(path)
         }
     }
 
@@ -527,13 +502,13 @@ struct FilePreviewPane: View {
             detectedImageURL = image == nil ? nil : url
             if image != nil { return }
         }
-        guard kind != .image else { return }
+        guard kind?.usesNativeViewer != true else { return }
         let url = url
-        let isMarkdown = kind == .markdown
+        let format = kind
         while !Task.isCancelled {
             let previous = fileRevision
             let worker = Task.detached(priority: .utility) {
-                PlanFileCache.shared.preview(at: url, markdown: isMarkdown, after: previous)
+                PlanFileCache.shared.preview(at: url, kind: format, after: previous)
             }
             let update = await withTaskCancellationHandler {
                 await worker.value

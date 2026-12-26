@@ -111,8 +111,66 @@ final class PlanFileCache: Sendable {
         }
     }
 
+    /// One stream and one serialized walk per root, even with several visible rails.
     private final class Inventory: Sendable {
-        let snapshot = OSAllocatedUnfairLock(initialState: Optional<(expiresAt: TimeInterval, files: [URL])>.none)
+        struct Root: Equatable {
+            let device: Int32
+            let inode: UInt64
+            let seconds: Int
+            let nanos: Int
+
+            init?(_ url: URL) {
+                var info = stat()
+                guard stat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+                device = info.st_dev
+                inode = info.st_ino
+                seconds = info.st_mtimespec.tv_sec
+                nanos = info.st_mtimespec.tv_nsec
+            }
+        }
+
+        struct Snapshot {
+            var root: Root?
+            var expiresAt: TimeInterval = 0
+            var files: [URL] = []
+            var watcher: RepositoryWatchService?
+        }
+
+        private let snapshot = OSAllocatedUnfairLock(uncheckedState: Snapshot())
+        private let dirty = OSAllocatedUnfairLock(initialState: false)
+
+        func candidates(_ service: PlanArtifactService, maxAge: TimeInterval) -> [URL] {
+            snapshot.withLockUnchecked { snapshot in
+                // A cheap root check also catches creation, removal and replacement
+                // while there is no stream or a notification is still in transit.
+                let root = Root(service.plansRoot)
+                if root == nil {
+                    snapshot = Snapshot()
+                    return []
+                }
+                let changed = dirty.withLock { flag in
+                    defer { flag = false }
+                    return flag
+                }
+                let now = ProcessInfo.processInfo.systemUptime
+                if !changed, snapshot.root == root, snapshot.expiresAt > now { return snapshot.files }
+                if snapshot.root?.inode != root?.inode || snapshot.root?.device != root?.device {
+                    let watcher = RepositoryWatchService()
+                    watcher.onEvent = { [dirty] _, _ in dirty.withLock { $0 = true } }
+                    watcher.synchronize(["plans": service.plansRoot.resolvingSymlinksInPath().path])
+                    snapshot.watcher = watcher
+                }
+                let files = service.planFileCandidates()
+                guard !Task.isCancelled else {
+                    dirty.withLock { $0 = true }
+                    return []
+                }
+                snapshot.root = root
+                snapshot.files = files
+                snapshot.expiresAt = now + maxAge
+                return files
+            }
+        }
     }
 
     private let files = OSAllocatedUnfairLock(
@@ -138,13 +196,7 @@ final class PlanFileCache: Sendable {
             entries.setObject(entry, forKey: key)
             return entry
         }
-        return inventory.snapshot.withLockUnchecked { snapshot in
-            let now = ProcessInfo.processInfo.systemUptime
-            if let snapshot, snapshot.expiresAt > now { return snapshot.files }
-            let files = service.planFileCandidates()
-            snapshot = (ProcessInfo.processInfo.systemUptime + maxAge, files)
-            return files
-        }
+        return inventory.candidates(service, maxAge: maxAge)
     }
 
     func plan(at file: URL, maxBytes: Int, linked: Bool, title: (String) -> String) -> (PlanFileRevision, SpecMap)? {
@@ -155,6 +207,16 @@ final class PlanFileCache: Sendable {
             guard contents.data.count <= maxBytes, let text = contents.fullText else { return nil }
             return (revision, contents.map(text: text, use: linked ? .linked : .rail) { title(text) })
         }
+    }
+
+    func preview(at file: URL, kind: FilePreviewKind?, after previous: PlanFileRevision?) -> Preview? {
+        guard kind == .html else { return preview(at: file, markdown: kind == .markdown, after: previous) }
+        guard let revision = PlanFileRevision(file) else { return Preview(revision: nil, content: .missing, map: nil) }
+        guard revision != previous else { return nil }
+        if let html = HermesInlinePreview.load(file) {
+            return Preview(revision: revision, content: .text(html, truncated: false), map: nil)
+        }
+        return Preview(revision: revision, content: ArtifactTextPreview.Content.load(file), map: nil)
     }
 
     func preview(at file: URL, markdown: Bool, after previous: PlanFileRevision?) -> Preview? {

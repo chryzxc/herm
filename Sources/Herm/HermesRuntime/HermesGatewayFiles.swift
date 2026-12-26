@@ -46,12 +46,23 @@ enum HermesGatewayFileRoutes {
     }
 
     static func textPreview(_ payload: [String: Any]) throws -> String {
+        try text(from: previewData(payload))
+    }
+
+    static func text(from data: Data) throws -> String {
+        guard !data.contains(0), let text = String(data: data, encoding: .utf8)
+        else { throw GatewayConnectionError.unavailable("A text preview is unavailable for this file.") }
+        return text
+    }
+
+    static func previewData(_ payload: [String: Any]) throws -> Data {
         guard let size = payload["size"] as? Int, size >= 0, size <= previewLimit,
             let value = payload["data_url"] as? String, let comma = value.firstIndex(of: ","),
             value[..<comma].hasSuffix(";base64"), value.utf8.count <= previewLimit * 2,
-            let data = Data(base64Encoded: String(value[value.index(after: comma)...])), data.count == size,
-            !data.contains(0), let text = String(data: data, encoding: .utf8)
-        else { throw GatewayConnectionError.unavailable("A text preview is unavailable for this file.") }
-        return text
+            let data = Data(base64Encoded: String(value[value.index(after: comma)...])), data.count == size
+        else {
+            throw GatewayConnectionError.unavailable("The file exceeds 256 KB or the gateway returned incomplete data.")
+        }
+        return data
     }
 }

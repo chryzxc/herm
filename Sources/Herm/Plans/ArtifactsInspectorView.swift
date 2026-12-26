@@ -547,14 +547,18 @@ struct ArtifactsInspectorView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .dockPadding(DockSpacing.section)
-                ScrollView {
-                    detailPreview(record)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .dockPadding([.horizontal, .bottom], DockSpacing.section)
+                if let url = documentURL(record) {
+                    InspectorFilePreview(url: url, model: model, artifact: record)
+                } else {
+                    ScrollView {
+                        detailPreview(record)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .dockPadding([.horizontal, .bottom], DockSpacing.section)
+                    }
                 }
             }
             .background(Color.dockCanvas)
-            .task(id: record.id) { await loadTextPreview(for: record) }
+            .task(id: record.id) { if documentURL(record) == nil { await loadTextPreview(for: record) } }
         } else {
             pageState(
                 title: "Select an artifact", detail: "Choose an output to preview its contents and actions.",
@@ -704,8 +708,15 @@ struct ArtifactsInspectorView: View {
         }
     }
 
+    private func documentURL(_ record: ArtifactRecord) -> URL? {
+        guard let url = record.inspectorFileURL else { return nil }
+        let kind = FilePreviewKind(url: url)
+        return kind == .html || kind == .pdf || kind == .quickLook || (kind == .image && !model.sharesMacWorkspace)
+            ? url : nil
+    }
+
     private func isMarkdown(_ record: ArtifactRecord) -> Bool {
-        ["md", "markdown"].contains(URL(fileURLWithPath: record.label).pathExtension.lowercased())
+        FilePreviewKind(path: record.label) == .markdown
     }
 
     private func previewPlaceholder(icon: Ph, title: String, detail: String?) -> some View {

@@ -419,8 +419,12 @@ final class HermesControlRPC {
     }
 
     func gatewayTextFile(path: String, profileID: String?) async throws -> String {
+        try HermesGatewayFileRoutes.text(from: await gatewayFileData(path: path, profileID: profileID))
+    }
+
+    func gatewayFileData(path: String, profileID: String?) async throws -> Data {
         let route = try HermesGatewayFileRoutes.filePath("/api/files/read", path: path, profileID: profileID)
-        return try HermesGatewayFileRoutes.textPreview(await client.fetchHTTP(route))
+        return try HermesGatewayFileRoutes.previewData(await client.fetchHTTP(route))
     }
 
     /// Unlike the session list, this can resolve a chat that was just created or promoted.
@@ -612,12 +616,13 @@ final class HermesControlRPC {
         }
 
         private var pending: [SidebarReadKey: Flight] = [:]
-        private var recent: [SidebarReadKey: (at: ContinuousClock.Instant, value: Value)] = [:]
+        private var recent: [SidebarReadKey: Value] = [:]
+
+        func expire() { recent.removeAll(keepingCapacity: true) }
 
         func load(_ key: SidebarReadKey, work: @escaping @MainActor () async throws -> Value) async throws -> Value {
             try Task.checkCancellation()
-            recent = recent.filter { $0.value.at.duration(to: .now) < .seconds(2) }
-            if let recent = recent[key] { return recent.value }
+            if let value = recent[key] { return value }
             let reader = UUID()
             let task: Task<Value, Error>
             if let current = pending[key] {
@@ -631,7 +636,7 @@ final class HermesControlRPC {
             return try await withTaskCancellationHandler {
                 let value = try await task.value
                 try Task.checkCancellation()
-                if recent.count < 64 { recent[key] = (.now, value) }
+                if recent.count < 64 { recent[key] = value }
                 return value
             } onCancel: {
                 Task { @MainActor [weak self] in self?.release(reader, key: key) }
@@ -644,6 +649,9 @@ final class HermesControlRPC {
         }
     }
 
+    // A targeted prompt refresh must not push the next check for silent
+    // profiles back another ten seconds. All viewers share this deadline.
+    private(set) var sidebarRecheck = ContinuousClock.now
     private let sidebarProfiles = SidebarReads<[SessionSummary]>()
     private let sidebarApprovals = SidebarReads<Bool>()
     private var sidebarActiveReads = 0
@@ -678,16 +686,22 @@ final class HermesControlRPC {
     /// A profile read is shared across overlapping sidebar selections. Approval
     /// lookups are shared separately so Running never waits for them.
     func sharedSidebarLiveStatus(
-        for sections: Set<SessionRailSection>, profiles: [String], connectionEpoch: Int, promptRevision: UInt64 = 0
+        for sections: Set<SessionRailSection>, profiles: [String], connectionEpoch: Int, promptRevision: UInt64 = 0,
+        profileRevisions: [String: UInt64] = [:]
     ) async -> [SessionRailSection: SessionSidebarLiveStatus] {
         guard !Task.isCancelled, !sections.isEmpty else { return [:] }
+        if ContinuousClock.now >= sidebarRecheck {
+            sidebarProfiles.expire()
+            sidebarApprovals.expire()
+            sidebarRecheck = .now + .seconds(10)
+        }
         var statuses = Dictionary(uniqueKeysWithValues: sections.map { ($0, SessionSidebarLiveStatus()) })
         let sources = await withTaskGroup(of: (String, [SessionSummary]?).self) { group in
             for profile in Set(profiles) {
                 group.addTask {
                     let key = SidebarReadKey(
                         scope: .init(profileID: profile, resourceID: ""), connectionEpoch: connectionEpoch,
-                        promptRevision: promptRevision)
+                        promptRevision: profileRevisions[profile] ?? promptRevision)
                     let rows = try? await self.sidebarProfiles.load(key) {
                         try await self.performSidebarRead {
                             let result = try await self.activeSessions(profileID: profile)
@@ -730,7 +744,7 @@ final class HermesControlRPC {
                 group.addTask {
                     let key = SidebarReadKey(
                         scope: .init(profileID: profile, resourceID: item.runtime), connectionEpoch: connectionEpoch,
-                        promptRevision: promptRevision)
+                        promptRevision: profileRevisions[profile] ?? promptRevision)
                     let approval = try? await self.sidebarApprovals.load(key) {
                         try await self.performSidebarRead {
                             try await self.hasPendingSidebarApproval(runtimeID: item.runtime, profileID: profile)

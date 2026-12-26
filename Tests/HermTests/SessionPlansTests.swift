@@ -152,6 +152,27 @@ struct SessionPlansTests {
         #expect(index.update(filenames: filenames, newTexts: []) == [])
     }
 
+    @Test func watchedInventoryHandlesMissingRootsAndNestedRenames() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = PlanFileCache()
+        let service = PlanArtifactService(projectRoot: root)
+        func names() -> [String] { cache.candidates(in: service, maxAge: 60).map(\.lastPathComponent) }
+        #expect(names().isEmpty)
+        let nested = service.plansRoot.appendingPathComponent("nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let file = nested.appendingPathComponent("first.md")
+        let renamed = nested.appendingPathComponent("second.md")
+        try Data("# First".utf8).write(to: file, options: .atomic)
+        #expect(names() == ["first.md"])
+        try FileManager.default.moveItem(at: file, to: renamed)
+        for _ in 0..<50 where names() != ["second.md"] { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(names() == ["second.md"])
+        try FileManager.default.removeItem(at: renamed)
+        for _ in 0..<50 where !names().isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(names().isEmpty)
+    }
+
     @Test func repeatedPollsFindNewFilesAndRefreshEditedOrRemovedPlans() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let directory = root.appendingPathComponent(".hermes/plans")

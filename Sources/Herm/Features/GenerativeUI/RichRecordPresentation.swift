@@ -57,7 +57,7 @@ extension RichHostActionRouter.ResolvedRecord {
     }
 
     init(subagent agent: HermesSubagent, open: @escaping @MainActor () -> Void) {
-        let status = agent.status.lowercased()
+        let status = DockModel.canonicalAgentStatus(agent.status) ?? "unknown"
         let state: DockStatusIconState =
             switch status {
             case "failed", "error": .failed

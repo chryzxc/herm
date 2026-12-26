@@ -1,4 +1,3 @@
-import QuickLookUI
 import SwiftUI
 
 struct KanbanAttachmentPreview: View {
@@ -28,7 +27,7 @@ struct KanbanAttachmentPreview: View {
                     }
                 case .binary:
                     if model.sharesMacWorkspace, let path = attachment.storedPath {
-                        KanbanQuickLook(url: URL(fileURLWithPath: path))
+                        FileQuickLook(url: URL(fileURLWithPath: path))
                     } else {
                         unavailable("This file type can’t be previewed from this gateway.")
                     }
@@ -57,19 +56,5 @@ struct KanbanAttachmentPreview: View {
             .foregroundStyle(Color.dockSecondaryText)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .dockPadding(20)
-    }
-}
-
-private struct KanbanQuickLook: NSViewRepresentable {
-    let url: URL
-
-    func makeNSView(context: Context) -> QLPreviewView {
-        let view = QLPreviewView(frame: .zero, style: .normal)!
-        view.previewItem = url as NSURL
-        return view
-    }
-
-    func updateNSView(_ view: QLPreviewView, context: Context) {
-        view.previewItem = url as NSURL
     }
 }

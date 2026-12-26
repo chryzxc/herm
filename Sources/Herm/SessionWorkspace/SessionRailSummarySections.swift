@@ -542,7 +542,6 @@ private struct SessionRailOutputRow: View {
 struct SessionOutputPreview: View {
     let record: ArtifactRecord
     let model: DockModel
-    @State private var preview: ArtifactTextPreview.Content?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -570,16 +569,6 @@ struct SessionOutputPreview: View {
             }
             content
         }
-        .task(id: record.id) {
-            guard record.kind == .file else { return }
-            guard let url = ArtifactOpener.url(record.value), url.isFileURL else {
-                preview = .binary
-                return
-            }
-            let result = await Task.detached { ArtifactTextPreview.Content.load(url) }.value
-            guard !Task.isCancelled else { return }
-            preview = result
-        }
     }
 
     @ViewBuilder private var content: some View {
@@ -591,24 +580,6 @@ struct SessionOutputPreview: View {
             ArtifactImagePreview(url: url, maximumPixelSize: 1600) {
                 Text("Image preview unavailable").foregroundStyle(Color.dockMetadataText)
             }.scaledToFit().frame(maxWidth: .infinity)
-        } else if let preview {
-            switch preview {
-            case .text(let text, let truncated):
-                if ["md", "markdown"].contains(URL(fileURLWithPath: record.label).pathExtension.lowercased()) {
-                    MarkdownMessageView(markdown: text, cacheKey: "artifact:\(record.id)")
-                } else {
-                    Text(text).dockFont(.metadata, design: .monospaced).textSelection(.enabled)
-                }
-                if truncated {
-                    Text("Preview truncated — open the file to see the rest.").foregroundStyle(Color.dockMetadataText)
-                }
-            case .missing:
-                Text("File no longer available").foregroundStyle(Color.dockWarning)
-            case .binary:
-                Text("No text preview available").foregroundStyle(Color.dockMetadataText)
-            }
-        } else if record.kind == .file {
-            Text("Loading preview…").foregroundStyle(Color.dockMetadataText)
         } else {
             Text(record.value).textSelection(.enabled)
         }

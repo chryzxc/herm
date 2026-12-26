@@ -213,11 +213,13 @@ struct GeneratedHTMLWebView: NSViewRepresentable {
     var bridge: (any GeneratedHTMLBridge)? = nil
     /// The frame already fits its content, so wheel events scroll the transcript.
     var passesScroll = false
+    var usesDocumentStyles = false
     func makeCoordinator() -> Coordinator {
         if let identity {
             return GeneratedHTMLCoordinator.shared.coordinator(html: html, identity: identity, state: state)
         }
         let coordinator = Coordinator(html: html, state: state)
+        coordinator.usesDocumentStyles = usesDocumentStyles
         coordinator.bridge = bridge
         return coordinator
     }
@@ -301,18 +303,20 @@ struct GeneratedHTMLWebView: NSViewRepresentable {
         }
         private var textScale: CGFloat = 1
         func setTextScale(_ scale: CGFloat) {
-            guard textScale != scale else { return }
+            guard !usesDocumentStyles, textScale != scale else { return }
             textScale = scale
             applyTextSize()
         }
 
         private func applyTextSize() {
+            guard !usesDocumentStyles else { return }
             let size = DockTypography.size(.body, scale: textScale)
             web?.evaluateJavaScript(
                 "document.querySelector('iframe')?.contentWindow?.postMessage({hermTextSize: \(size)}, '*')",
                 completionHandler: nil)
         }
 
+        var usesDocumentStyles = false
         var cancelled = false
         var timeout: Task<Void, Never>?
         var bridge: (any GeneratedHTMLBridge)?
@@ -400,7 +404,7 @@ struct GeneratedHTMLWebView: NSViewRepresentable {
                 for: DockThemeRuntime.current,
                 systemDark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
                 textScale: textScale)
-            let data = Data(GeneratedHTMLPolicy.wrapper(html, theme: theme + defaults).utf8)
+            let data = Data(GeneratedHTMLPolicy.wrapper(html, theme: usesDocumentStyles ? "" : theme + defaults).utf8)
             urlSchemeTask.didReceive(
                 URLResponse(
                     url: initialURL, mimeType: "text/html", expectedContentLength: data.count,

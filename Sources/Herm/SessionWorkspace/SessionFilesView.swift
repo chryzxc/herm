@@ -11,6 +11,7 @@ struct SessionFilesView: View {
     var isCompact = false
     var onOpenFile: ((SessionRepositoryScope, RepositoryFileDocument) -> Void)? = nil
     var gateway: GatewaySource? = nil
+    var previewWorkspace: String? = nil
 
     struct GatewaySource {
         let client: HermesRPCClientProtocol
@@ -534,6 +535,16 @@ struct SessionFilesView: View {
         }
         let requestID = UUID()
         openRequestID = requestID
+        if let previewWorkspace,
+            let url = RepositoryService.documentURL(repositoryPath: projectPath, filePath: entry.path),
+            FilePreviewKind(url: url)?.usesNativeViewer == true
+        {
+            selectedPath = entry.path
+            isOpeningFile = false
+            error = nil
+            SessionMessageTabs.shared.open(.file(url), in: previewWorkspace)
+            return
+        }
         let requestedScope = scope
         Task {
             isOpeningFile = true
@@ -543,6 +554,12 @@ struct SessionFilesView: View {
             guard openRequestID == requestID else { return }
             isOpeningFile = false
             guard let loaded else {
+                if let previewWorkspace, FilePreviewKind(path: entry.path) == .html,
+                    let url = RepositoryService.documentURL(repositoryPath: projectPath, filePath: entry.path)
+                {
+                    SessionMessageTabs.shared.open(.file(url), in: previewWorkspace)
+                    return
+                }
                 error = "\(entryName(entry)) can't be shown. Only UTF-8 text files up to 256 KB open inline."
                 return
             }

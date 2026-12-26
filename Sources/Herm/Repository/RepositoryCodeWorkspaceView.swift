@@ -53,6 +53,9 @@ struct RepositoryCodeWorkspaceView: View {
     @State private var blameState: BlameState = .loading
     @State private var hover: CodeEditorBlameHover?
     @State private var cursor = CodeEditorCursor()
+    @State private var showsSource = false
+    private var previewKind: FilePreviewKind? { FilePreviewKind(path: document.path) }
+    private var isPreviewing: Bool { previewKind?.hasSourceToggle == true && !showsSource }
     @State private var findRequest = 0
     @State private var githubRemote: GitHubRepositoryReference?
     @State private var isSaving = false
@@ -93,7 +96,11 @@ struct RepositoryCodeWorkspaceView: View {
         VStack(spacing: 0) {
             header
             Color.dockBorderLight.frame(height: DockLayout.hairline)
-            editor
+            FileDocumentPreview(
+                kind: previewKind, text: draft.text, showsSource: $showsSource
+            ) {
+                editor
+            }.id(document.path)
             if let saveError {
                 DockIconLabel(saveError, icon: .warning)
                     .dockFont(.metadata)
@@ -104,7 +111,7 @@ struct RepositoryCodeWorkspaceView: View {
                     .background(Color.dockWarning.opacity(0.08))
             }
             Color.dockBorderLight.frame(height: DockLayout.hairline)
-            statusBar
+            if !isPreviewing { statusBar }
         }
         .background(Color.dockCanvas)
         .clipShape(RoundedRectangle(cornerRadius: isStandalonePane ? 0 : DockLayout.paneRadius + 4, style: .continuous))
@@ -158,18 +165,21 @@ struct RepositoryCodeWorkspaceView: View {
                     .accessibilityLabel("Unsaved changes")
             }
             Spacer(minLength: 8)
-            toolbarButton(
-                .gitCommit, help: showsBlame ? "Hide git blame" : "Show git blame (who last changed each line)",
-                isOn: showsBlame
-            ) {
-                showsBlame.toggle()
+            if !isPreviewing {
+                toolbarButton(
+                    .gitCommit, help: showsBlame ? "Hide git blame" : "Show git blame (who last changed each line)",
+                    isOn: showsBlame
+                ) {
+                    showsBlame.toggle()
+                }
+                .accessibilityValue(showsBlame ? "On" : "Off")
+                toolbarButton(
+                    .textAlignLeft, help: wrapsLines ? "Turn off word wrap" : "Wrap long lines", isOn: wrapsLines
+                ) {
+                    wrapsLines.toggle()
+                }
+                toolbarButton(.magnifyingGlass, help: "Find in file (⌘F)") { findRequest += 1 }
             }
-            .accessibilityValue(showsBlame ? "On" : "Off")
-            toolbarButton(.textAlignLeft, help: wrapsLines ? "Turn off word wrap" : "Wrap long lines", isOn: wrapsLines)
-            {
-                wrapsLines.toggle()
-            }
-            toolbarButton(.magnifyingGlass, help: "Find in file (⌘F)") { findRequest += 1 }
             moreMenu
             toolbarButton(
                 isSaving ? .dotsThree : .floppyDisk, help: isSaving ? "Saving…" : "Save (⌘S)",

@@ -455,7 +455,7 @@ struct SessionPullRequestRail: View {
                 let worker = Task.detached(priority: .utility) { [loader] in
                     var updated = loader
                     let found = updated.load(
-                        workspace: workspace, newTexts: texts, linked: linked, tasks: tasks, discoveryMaxAge: 2)
+                        workspace: workspace, newTexts: texts, linked: linked, tasks: tasks, discoveryMaxAge: 60)
                     return (updated, found)
                 }
                 let (updated, found) = await withTaskCancellationHandler {
@@ -467,7 +467,7 @@ struct SessionPullRequestRail: View {
                 loader = updated
                 lastRevision = revision
                 if plans?.sessionID != id || plans?.plans != found { plans = (id, found) }
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .seconds(2), tolerance: .milliseconds(250))
             }
         }
         .task(id: hostVisible ? workflow.changes : nil) {
