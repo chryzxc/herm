@@ -21,9 +21,14 @@ struct DockFloatingToolbar<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+        // Large panel radii can make a short continuous outline double back
+        // at the sides. Keep the corners clear of the outer buttons' hover fill.
+        let shape = DockThemeShape(cornerRadius: min(DockControlMetrics.paneRadius + 2, 12), role: .pane)
         DockToolGroup(content: content)
             .dockPadding(DockSpacing.micro)
-            .dockHUDPanel()
+            .clipShape(shape)
+            .dockRaisedPanel(shape)
+            .transition(.opacity)
             .dockSurfaceReveal()
     }
 }

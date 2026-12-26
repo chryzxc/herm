@@ -160,7 +160,9 @@ struct WorkspaceActivitySidebar: View {
     @State var isShowingTaskComposer = false
     /// The bot whose chat is open over the Office; the Office never navigates away for it.
     @State var showsAllOffices = false
-    @State var officeChatBot: BotSummary?
+    @State var officeChat: OfficeChatTarget?
+    @State var officeChatQuery = ""
+    @State var officeExpandedBots: Set<String> = []
     @State var kanbanInspectorTab: KanbanInspectorTab = .overview
     @State var kanbanTimelineExpanded = false
     @State var kanbanRunsExpanded = false

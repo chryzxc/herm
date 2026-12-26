@@ -171,24 +171,44 @@ extension OfficeOverviewTests {
                 agents: combined ? groups.flatMap(\.agents) : agents, bots: combined ? [] : bots, avatarImages: [:],
                 events: [], lanes: [], isKanbanCurrent: true, isOnline: true,
                 actions: combined ? OfficeWorkActions() : OfficeWorkActions(openBotChat: { _ in }),
-                gatewayGroups: combined ? groups : [], onFocus: { _ in }
+                chats: combined ? nil : AnyView(EmptyView()), gatewayGroups: combined ? groups : [], onFocus: { _ in }
             )
             .frame(width: width, height: 640)
             .background(Color.dockCanvas)
             .background(Color(nsColor: .windowBackgroundColor))
             .dockThemedRoot()
             .environment(\.colorScheme, combined ? .light : .dark)
-            let host = NSHostingView(rootView: view)
-            host.frame = NSRect(x: 0, y: 0, width: width, height: 640)
-            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.appearance = NSAppearance(named: combined ? .aqua : .darkAqua)
-            window.contentView = host
-            host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(150))
-            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            let png = try #require(bitmap.representation(using: .png, properties: [:]))
-            try png.write(to: URL(fileURLWithPath: path).appendingPathComponent(combined ? "gateways.png" : "work.png"))
+            try await capture(
+                view, width: width, height: 640, light: combined,
+                path: path, name: combined ? "gateways" : "work")
         }
+        let tools = VStack(alignment: .leading, spacing: 0) {
+            ForEach([1, 2], id: \.self) { count in
+                OfficeWorkNavigator(
+                    groups: OfficeDeskWorkGroups(
+                        agents: Array(agents.filter { $0.liveWork != nil }.prefix(count)), kanbanCurrent: true),
+                    focused: nil, locate: { _ in }
+                ).dockPadding(12)
+            }
+        }
+        .background(Color.dockCanvas)
+        .dockThemedRoot()
+        try await capture(tools, width: 420, height: 340, light: false, path: path, name: "tools")
+    }
+
+    @MainActor private func capture(
+        _ view: some View, width: CGFloat, height: CGFloat, light: Bool, path: String, name: String
+    ) async throws {
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
     }
 }

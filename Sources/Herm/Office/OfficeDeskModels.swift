@@ -39,10 +39,31 @@ struct OfficeSessionActivity {
     }
 }
 
+/// Only these values affect the wall's generated text meshes and lane hit targets.
+struct OfficeBoardCount: Equatable {
+    let lane: OfficePreviewLane
+    let count: Int
+
+    init(_ row: OfficePreviewBoardLane) {
+        lane = row.lane
+        count = row.tasks.count
+    }
+}
+
 struct OfficeDeskWorkGroups {
     var attention: [OfficePreviewAgentPresentation] = []
     var working: [OfficePreviewAgentPresentation] = []
     var board: [OfficePreviewAgentPresentation] = []
+    var active: [OfficePreviewAgentPresentation] { attention + working }
+
+    func adjacent(to id: String?, forward: Bool) -> OfficePreviewAgentPresentation? {
+        let rows = active
+        guard let index = rows.firstIndex(where: { $0.id == id }) else {
+            return forward ? rows.first : rows.last
+        }
+        return rows[(index + (forward ? 1 : rows.count - 1)) % rows.count]
+    }
+
     var isEmpty: Bool { attention.isEmpty && working.isEmpty && board.isEmpty }
 
     init(agents: [OfficePreviewAgentPresentation], kanbanCurrent: Bool) {

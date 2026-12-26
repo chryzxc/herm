@@ -33,7 +33,12 @@ final class OfficeMusicService: ObservableObject {
     /// Polls while the office is on screen; SwiftUI's `.task` cancels it.
     func poll() async {
         while !Task.isCancelled {
-            if !isBusy { await run([]) }
+            // A previous read can still be finishing when the scene reappears.
+            if isBusy {
+                try? await Task.sleep(for: .milliseconds(250))
+                continue
+            }
+            await run([])
             // Back off while Spotify is idle or closed; hover refreshes.
             try? await Task.sleep(for: .seconds(state.track == nil ? 30 : 5))
         }
@@ -50,7 +55,9 @@ final class OfficeMusicService: ObservableObject {
         defer { isBusy = false }
         // Optimistic, so the speakers react on click instead of after the round trip.
         if actions == ["play"] || actions == ["pause"] { state.isPlaying = actions == ["play"] }
+        HermPerformanceRecorder.mark("office.musicRead")
         let output = await Task.detached { Self.invoke(actions) }.value
+        guard !Task.isCancelled else { return }
         let next = OfficeMusicState.parse(output)
         if next != state { state = next }
     }

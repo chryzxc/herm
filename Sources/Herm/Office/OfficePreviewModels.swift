@@ -460,18 +460,32 @@ enum OfficePreviewResolver {
     static func agents(bots: [BotSummary], tasks: [KanbanTaskSummary], includeDefault: Bool = false)
         -> [OfficePreviewAgentPresentation]
     {
-        let byAssignee = Dictionary(grouping: tasks.map(OfficePreviewTaskData.init), by: { $0.assignee ?? "" })
+        agents(
+            bots: bots, assignments: assignments(tasks.map(OfficePreviewTaskData.init)), includeDefault: includeDefault)
+    }
+
+    static func assignments(_ tasks: [OfficePreviewTaskData]) -> [String: [OfficePreviewTaskData]] {
+        Dictionary(grouping: tasks, by: { $0.assignee ?? "" }).mapValues(ordered)
+    }
+
+    static func agents(bots: [BotSummary], assignments: [String: [OfficePreviewTaskData]], includeDefault: Bool)
+        -> [OfficePreviewAgentPresentation]
+    {
         var seen = Set<String>()
         // The office is a roster view: hidden profiles remain intentionally
         // absent from selectors but keep their physical desk here.
         return bots.filter { (includeDefault || !$0.isDefault) && seen.insert($0.id).inserted }.sorted { $0.id < $1.id }
             .map {
-                OfficePreviewAgentPresentation(id: $0.id, name: $0.name, tasks: ordered(byAssignee[$0.id] ?? []))
+                OfficePreviewAgentPresentation(id: $0.id, name: $0.name, tasks: assignments[$0.id] ?? [])
             }
     }
 
     static func board(tasks: [KanbanTaskSummary]) -> [OfficePreviewBoardLane] {
-        let grouped = Dictionary(grouping: tasks.map(OfficePreviewTaskData.init), by: \.lane)
+        board(rows: tasks.map(OfficePreviewTaskData.init))
+    }
+
+    static func board(rows: [OfficePreviewTaskData]) -> [OfficePreviewBoardLane] {
+        let grouped = Dictionary(grouping: rows, by: \.lane)
         return OfficePreviewLane.allCases.filter { $0 != .unknown || grouped[$0] != nil }.map {
             OfficePreviewBoardLane(lane: $0, tasks: ordered(grouped[$0] ?? []))
         }
@@ -490,6 +504,9 @@ final class OfficePreviewSimulation: ObservableObject {
     @Published private(set) var agents: [OfficePreviewAgentPresentation] = []
     @Published private(set) var board: [OfficePreviewBoardLane] = []
     private var stabilizer = OfficeWorkStabilizer()
+    // Keep the last immutable input snapshot so streaming activity can reuse both sorted indexes.
+    private var lastTasks: [KanbanTaskSummary]?
+    private var assignments: [String: [OfficePreviewTaskData]] = [:]
 
     init(
         bots: [BotSummary] = [], tasks: [KanbanTaskSummary] = [], sessions: [OfficeMainSession] = [],
@@ -505,8 +522,15 @@ final class OfficePreviewSimulation: ObservableObject {
         liveWork: [BotLiveWork] = [], botActivity: BotActivityBoard = BotActivityBoard(), kanbanCurrent: Bool = true,
         now: Date = Date()
     ) {
+        if lastTasks != tasks {
+            lastTasks = tasks
+            let rows = tasks.map(OfficePreviewTaskData.init)
+            assignments = OfficePreviewResolver.assignments(rows)
+            let lanes = OfficePreviewResolver.board(rows: rows)
+            if lanes != board { board = lanes }
+        }
         var next = Self.presentations(
-            bots: bots, tasks: tasks, sessions: sessions, liveWork: liveWork,
+            bots: bots, assignments: assignments, sessions: sessions, liveWork: liveWork,
             botActivity: botActivity, kanbanCurrent: kanbanCurrent)
         var keys = Set<String>()
         for index in next.indices {
@@ -517,12 +541,19 @@ final class OfficePreviewSimulation: ObservableObject {
         }
         stabilizer.retain(keys: keys)
         if next != agents { agents = next }
-        let lanes = OfficePreviewResolver.board(tasks: tasks)
-        if lanes != board { board = lanes }
     }
 
     static func presentations(
         bots: [BotSummary], tasks: [KanbanTaskSummary], sessions: [OfficeMainSession] = [],
+        liveWork: [BotLiveWork], botActivity: BotActivityBoard, kanbanCurrent: Bool
+    ) -> [OfficePreviewAgentPresentation] {
+        presentations(
+            bots: bots, assignments: OfficePreviewResolver.assignments(tasks.map(OfficePreviewTaskData.init)),
+            sessions: sessions, liveWork: liveWork, botActivity: botActivity, kanbanCurrent: kanbanCurrent)
+    }
+
+    private static func presentations(
+        bots: [BotSummary], assignments: [String: [OfficePreviewTaskData]], sessions: [OfficeMainSession],
         liveWork: [BotLiveWork], botActivity: BotActivityBoard, kanbanCurrent: Bool
     ) -> [OfficePreviewAgentPresentation] {
         var seen = Set<String>()
@@ -548,7 +579,8 @@ final class OfficePreviewSimulation: ObservableObject {
                         mainSession: session, liveWork: exact, avatarID: defaultProfileID))
             }
         }
-        let roster = OfficePreviewResolver.agents(bots: bots, tasks: tasks, includeDefault: true).map { agent in
+        let roster = OfficePreviewResolver.agents(bots: bots, assignments: assignments, includeDefault: true).map {
+            agent in
             var agent = agent
             agent.kanbanCurrent = kanbanCurrent
             agent.ownsMainOffice = agent.id == defaultBot?.id

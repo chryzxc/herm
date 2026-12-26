@@ -4,6 +4,15 @@ private enum OfficePreviewSelection: Equatable {
     case agent(String)
 }
 
+private struct OfficeProjectionInput: Equatable {
+    let tasks: [KanbanTaskSummary]
+    let bots: [BotSummary]
+    let sessions: [OfficeMainSession]
+    let liveWork: [BotLiveWork]
+    let activity: BotActivityBoard
+    let current: Bool
+}
+
 struct OfficePreviewView: View {
     let kanbanTasks: [KanbanTaskSummary]
     let bots: [BotSummary]
@@ -31,7 +40,9 @@ struct OfficePreviewView: View {
     let gatewayPicker: GatewayPagePicker?
     let workActions: OfficeWorkActions
     /// A bot's chat shown in place of the desk, so chatting never covers the scene.
+    let chats: AnyView?
     let chatPanel: AnyView?
+    let closeChat: () -> Void
     @StateObject private var simulation: OfficePreviewSimulation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -65,7 +76,8 @@ struct OfficePreviewView: View {
         canAssignTasks: Bool = false, isDataCurrent: Bool = true,
         subtitle: String = "Live bot assignments in a simulated 3D office", onRefresh: @escaping () -> Void = {},
         isRefreshing: Bool = false, gatewayPicker: GatewayPagePicker? = nil, gatewayGroups: [OfficeGatewayGroup] = [],
-        workActions: OfficeWorkActions = OfficeWorkActions(), chatPanel: AnyView? = nil,
+        workActions: OfficeWorkActions = OfficeWorkActions(), chats: AnyView? = nil, chatPanel: AnyView? = nil,
+        closeChat: @escaping () -> Void = {},
         onAssignTask: ((KanbanTaskSummary, String) -> Void)? = nil
     ) {
         self.kanbanTasks = kanbanTasks
@@ -89,6 +101,8 @@ struct OfficePreviewView: View {
         self.gatewayPicker = gatewayPicker
         self.gatewayGroups = gatewayGroups
         self.workActions = workActions
+        self.chats = chats
+        self.closeChat = closeChat
         self.chatPanel = chatPanel
         self.onAssignTask = onAssignTask
         _simulation = StateObject(
@@ -97,7 +111,25 @@ struct OfficePreviewView: View {
                 kanbanCurrent: isDataCurrent))
     }
 
+    static func sceneVisible(host: Bool, compact: Bool, desk: Bool) -> Bool {
+        host && !(compact && desk)
+    }
+
     var body: some View {
+        let projection = OfficeProjectionInput(
+            tasks: kanbanTasks, bots: bots, sessions: mainSessions, liveWork: liveWork,
+            activity: botActivity, current: isDataCurrent)
+        let snapshot = agents
+        let statuses = Dictionary(
+            snapshot.map { ($0.id, OfficeAgentStatus(agent: $0, isDataCurrent: isDataCurrent)) },
+            uniquingKeysWith: { first, _ in first })
+        let roster = snapshot.sorted {
+            let left = statuses[$0.id] ?? .idle
+            let right = statuses[$1.id] ?? .idle
+            return left == right
+                ? $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+                : left.rawValue < right.rawValue
+        }
         VStack(alignment: .leading, spacing: 0) {
             DockPageHeader(
                 title: "Office", subtitle: subtitle,
@@ -118,22 +150,24 @@ struct OfficePreviewView: View {
             Divider()
             GeometryReader { geometry in
                 let compact = geometry.size.width < 760
+                let sceneVisible = Self.sceneVisible(host: hostVisible, compact: compact, desk: showsDesk)
                 HStack(spacing: 0) {
                     if !compact && showsDesk {
                         Group {
                             let maxWidth = max(300, geometry.size.width * 0.7)
-                            desk(compact: false).frame(width: min(max(deskWidth, 300), maxWidth))
+                            desk(compact: false, roster: roster).frame(width: min(max(deskWidth, 300), maxWidth))
                             deskResizeHandle(maxWidth: maxWidth)
                         }
                         .transition(DockMotion.reveal(from: .leading, reduceMotion: reduceMotion))
                     }
                     ZStack {
-                        scene
-                            .environment(\.dockHostVisible, hostVisible && (!compact || !showsDesk))
+                        scene(agents: snapshot, roster: roster)
+                            .environment(\.dockHostVisible, sceneVisible)
+                            .task(id: sceneVisible) { if sceneVisible { await music.poll() } }
                             .opacity(compact && showsDesk ? 0 : 1)
                             .allowsHitTesting(!compact || !showsDesk)
                             .accessibilityHidden(compact && showsDesk)
-                        if compact && showsDesk { desk(compact: true) }
+                        if compact && showsDesk { desk(compact: true, roster: roster) }
                     }
                     .clipped()
                 }
@@ -141,31 +175,22 @@ struct OfficePreviewView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task { await music.poll() }
-        .onChange(of: kanbanTasks) { _, _ in updateProjection() }
-        .onChange(of: bots) { _, _ in updateProjection() }
-        .onChange(of: mainSessions) { _, _ in updateProjection() }
-        .onChange(of: liveWork) { _, _ in updateProjection() }
-        .onChange(of: botActivity) { _, _ in updateProjection() }
-        .onChange(of: isDataCurrent) { _, _ in updateProjection() }
-        .onChange(of: agents.map(\.id)) { _, ids in
-            if case .agent(let id) = selection, !ids.contains(id) { selection = nil }
+        .onChange(of: projection) { _, input in
+            simulation.update(
+                bots: input.bots, tasks: input.tasks, sessions: input.sessions, liveWork: input.liveWork,
+                botActivity: input.activity, kanbanCurrent: input.current)
         }
         .onChange(of: statuses) { old, new in
+            if case .agent(let id) = selection, new[id] == nil { selection = nil }
             guard let id = OfficeBotReaction.newlyBlocked(from: old, to: new).first else { return }
             withAnimation(reduceMotion ? nil : .default) { blockedAlert = id }
         }
     }
 
-    private var statuses: [String: OfficeAgentStatus] {
-        Dictionary(
-            agents.map { ($0.id, OfficeAgentStatus(agent: $0, isDataCurrent: isDataCurrent)) },
-            uniquingKeysWith: { first, _ in first })
-    }
-
     private var canDropTasks: Bool { canAssignTasks && isDataCurrent && onAssignTask != nil }
 
-    private var scene: some View {
+    private func scene(agents: [OfficePreviewAgentPresentation], roster: [OfficePreviewAgentPresentation]) -> some View
+    {
         OfficePreviewSceneView(
             agents: agents, avatarImages: avatarImages, reduceMotion: reduceMotion,
             resetToken: cameraResetToken, wholeOffice: wholeOffice, focusAgentID: cameraFocusID,
@@ -184,6 +209,14 @@ struct OfficePreviewView: View {
         }
         .overlay(alignment: .topTrailing) {
             OfficeMinimap(control: control).dockPadding(12)
+        }
+        .overlay(alignment: .topLeading) {
+            if blockedAlert == nil && isOnline && showsAgents {
+                OfficeWorkNavigator(
+                    groups: OfficeDeskWorkGroups(agents: roster, kanbanCurrent: isDataCurrent),
+                    focused: cameraFocusID, locate: fly
+                ).dockPadding(12)
+            }
         }
         .overlay(alignment: .top) { blockedToast }
     }
@@ -247,7 +280,7 @@ struct OfficePreviewView: View {
             }
     }
 
-    private func desk(compact: Bool) -> some View {
+    private func desk(compact: Bool, roster: [OfficePreviewAgentPresentation]) -> some View {
         VStack(spacing: 0) {
             if let chatPanel {
                 chatPanel
@@ -256,10 +289,11 @@ struct OfficePreviewView: View {
             } else {
                 OfficeDeskView(
                     tab: $deskTab, crewQuery: $crewQuery, eventFilter: $eventFilter,
-                    agents: rosterAgents, bots: bots, avatarImages: avatarImages, events: recentEvents,
+                    agents: roster, bots: bots, avatarImages: avatarImages, events: recentEvents,
                     lanes: simulation.board, isKanbanCurrent: isDataCurrent, isOnline: isOnline,
-                    actions: workActions, gatewayGroups: gatewayGroups, onGateway: { gatewayPicker?.selection = $0 },
-                    draggableTaskIDs: canDropTasks ? Set(assignableTasks.map(\.id)) : [],
+                    actions: workActions, chats: chats, onLane: openBoard, gatewayGroups: gatewayGroups,
+                    onGateway: { gatewayPicker?.selection = $0 },
+                    draggableTaskIDs: deskTab == .kanban && canDropTasks ? Set(assignableTasks.map(\.id)) : [],
                     focusLane: boardLane, focusToken: boardLaneToken, onFocus: focus,
                     onLocate: { id in
                         fly(id)
@@ -298,14 +332,6 @@ struct OfficePreviewView: View {
         return nil
     }
 
-    private var rosterAgents: [OfficePreviewAgentPresentation] {
-        agents.sorted {
-            let left = OfficeAgentStatus(agent: $0, isDataCurrent: isDataCurrent).rawValue
-            let right = OfficeAgentStatus(agent: $1, isDataCurrent: isDataCurrent).rawValue
-            return left == right ? $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending : left < right
-        }
-    }
-
     private var assignableTasks: [KanbanTaskSummary] {
         kanbanTasks.filter {
             ($0.assignee?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
@@ -313,13 +339,8 @@ struct OfficePreviewView: View {
         }
     }
 
-    private func updateProjection() {
-        simulation.update(
-            bots: bots, tasks: kanbanTasks, sessions: mainSessions, liveWork: liveWork, botActivity: botActivity,
-            kanbanCurrent: isDataCurrent)
-    }
-
     private func select(_ id: String) {
+        closeChat()
         selection = .agent(id)
         showsDesk = true
     }
@@ -351,6 +372,7 @@ struct OfficePreviewView: View {
 
     private func openBoard(lane: OfficePreviewLane? = nil) {
         guard gatewayGroups.isEmpty else { return }
+        closeChat()
         boardLane = lane
         boardLaneToken += 1
         deskTab = .kanban
@@ -895,17 +917,16 @@ struct OfficeBoardInspector: View {
                     .dockFont(.compactStatus, weight: .medium)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .officeRowInset()
             }
             .buttonStyle(.dockHover)
             .accessibilityHint(expanded ? "Hides task details" : "Shows task details and actions")
             .officeTaskDrag(draggableTaskIDs.contains(task.id) ? task : nil)
             if expanded {
-                OfficeTaskFields(task: task)
-                OfficeTaskActionRow(taskID: task.id, actions: actions)
+                OfficeTaskFields(task: task).dockPadding(.horizontal, DockSpacing.control)
+                OfficeTaskActionRow(taskID: task.id, actions: actions).dockPadding(.horizontal, DockSpacing.control)
             }
         }
-        .dockPadding(6)
         .dockListRow(isHighlighted: expanded)
     }
 

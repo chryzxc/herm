@@ -365,7 +365,9 @@ extension WorkspaceActivitySidebar {
             selection: Binding(
                 get: { showsAllOffices ? nil : model.gatewaySettings.id },
                 set: { id in
-                    officeChatBot = nil
+                    officeChat = nil
+                    officeChatQuery = ""
+                    officeExpandedBots.removeAll()
                     showsAllOffices = id == nil
                     if let id { gatewayPicker.selection = id == rosterSources.first?.id ? nil : id }
                 }))
@@ -438,12 +440,17 @@ extension WorkspaceActivitySidebar {
             },
             isRefreshing: control.isKanbanRefreshPending, gatewayPicker: officePicker,
             workActions: officeWorkActions,
-            chatPanel: officeChatBot.map { bot in
+            chats: AnyView(
+                OfficeChatsView(
+                    runtime: model, bots: botMode, groups: botMode.groupChats,
+                    query: $officeChatQuery, expanded: $officeExpandedBots
+                ) { officeChat = $0 }.id(model.gatewaySettings.id)),
+            chatPanel: officeChat.map { target in
                 AnyView(
-                    OfficeBotChatPanel(bot: bot, runtime: model, control: control, bots: botMode) {
-                        officeChatBot = nil
-                    }.id(bot.id))
-            }
+                    OfficeBotChatPanel(target: target, runtime: model, control: control, bots: botMode) {
+                        officeChat = nil
+                    }.id(target.id))
+            }, closeChat: { officeChat = nil }
         ) { task, botID in
             guard control.capabilityAvailable("kanban.assign") else { return }
             kanbanMutationRequest = KanbanMutationRequest(
@@ -468,7 +475,7 @@ extension WorkspaceActivitySidebar {
         return OfficeWorkActions(
             taskCommands: { id in officeTaskCommands(id) },
             newTask: control.canCreateTasks(projectID: nil, assigned: false) ? { isShowingTaskComposer = true } : nil,
-            openBotChat: { officeChatBot = $0 },
+            openBotChat: { officeChat = .main($0) },
             sendToBot: isOnline
                 ? { text, bot, done in
                     model.sendQuickMessage(text, profileID: bot.id) { error in

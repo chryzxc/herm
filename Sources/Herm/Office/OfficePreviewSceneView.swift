@@ -170,6 +170,13 @@ final class OfficePreviewTaskBubble: NSView {
         shimmer.startPoint = CGPoint(x: 0, y: 0.5)
         shimmer.endPoint = CGPoint(x: 1, y: 0.5)
         shimmerTrack.addSublayer(shimmer)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: -6, y: -Self.tailHeight - 1))
+        path.addLine(to: .zero)
+        path.addLine(to: CGPoint(x: 6, y: -Self.tailHeight - 1))
+        path.closeSubpath()
+        tail.path = path
+        tail.actions = ["position": NSNull()]
         layer?.addSublayer(tail)
         layer?.addSublayer(card)
         card.addSublayer(dot)
@@ -444,8 +451,17 @@ final class OfficePreviewTaskBubble: NSView {
         }
     }
 
+    // Camera motion changes the pointer, not the text layout. The shape lives
+    // in local coordinates so tracking a moving bot only translates one layer.
     var anchorX: CGFloat? {
-        didSet { if anchorX != oldValue { needsLayout = true } }
+        didSet { if anchorX != oldValue { positionTail() } }
+    }
+
+    private func positionTail() {
+        guard tier != .dot else { return }
+        let tip = min(bounds.width - 12, max(12, anchorX ?? bounds.midX))
+        let position = CGPoint(x: tip, y: bounds.maxY)
+        if tail.position != position { tail.position = position }
     }
 
     override func layout() {
@@ -463,13 +479,7 @@ final class OfficePreviewTaskBubble: NSView {
         let body = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height - Self.tailHeight)
         card.frame = body
         card.cornerRadius = tier == .compact ? body.height / 2 : 10
-        let path = CGMutablePath()
-        let tip = min(bounds.width - 12, max(12, anchorX ?? bounds.midX))
-        path.move(to: CGPoint(x: tip - 6, y: body.maxY - 1))
-        path.addLine(to: CGPoint(x: tip, y: bounds.maxY))
-        path.addLine(to: CGPoint(x: tip + 6, y: body.maxY - 1))
-        path.closeSubpath()
-        tail.path = path
+        positionTail()
         dot.cornerRadius = 3.5
         let inset = gatewayInset
         let centerY: CGFloat = tier == .compact ? body.midY : tier == .overview ? 13.5 : 15.5
@@ -817,7 +827,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         private var roomGeometry: Entity?
         private var desiredAgents: [String: OfficePreviewAgentPresentation] = [:]
         private var currentNodes: [String: OfficePreviewLayout.Node] = [:]
-        private var boardSummary: [OfficePreviewBoardLane] = []
+        private var boardSummary: [OfficeBoardCount] = []
         private var animationTime: TimeInterval = 0
         private var lastPresentations: [OfficePreviewAgentPresentation] = []
         private var boxMeshes: [String: MeshResource] = [:]
@@ -939,6 +949,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             actionSubscription = view.scene.subscribe(to: SceneEvents.Update.self) { [weak self] event in
                 MainActor.assumeIsolated {
                     guard self?.surfaceVisible == true else { return }
+                    HermPerformanceRecorder.mark("office.sceneUpdate")
                     self?.advanceCamera(delta: event.deltaTime)
                     self?.advanceSky(delta: event.deltaTime)
                     if HermPerformanceRecorder.active {
@@ -1253,8 +1264,8 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                     movementTasks[agent.id] = move(root, id: agent.id, delay: Double(index % 6) * 0.12)
                 }
                 let label = labels[agent.id] ?? OfficePreviewTaskBubble(frame: .zero)
-                label.onSelect = { [weak self] in self?.onSelectAgent(agent.id) }
                 if labels[agent.id] == nil {
+                    label.onSelect = { [weak self, id = agent.id] in self?.onSelectAgent(id) }
                     labels[agent.id] = label
                     label.hostVisible = hostVisible
                     label.applyInk(palette.signInk)
@@ -2055,7 +2066,8 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             if reactions[agentID]?.kind == .celebrate { glow = 1.2 + 0.3 * abs(sin(t * 12)) }
             if sleepingNow.contains(agentID) { glow = 0.7 + 0.1 * sin(t * 1.2) }
             antenna.pivot.orientation = roll(sin(t * speed) * swing) * pitch(sin(t * speed * 0.7 + 1) * swing * 0.5)
-            antenna.bulb.scale = SIMD3(repeating: Self.beaconSize * glow)
+            let size = Self.beaconSize * glow
+            if antenna.bulb.scale.x != size { antenna.bulb.scale = SIMD3(repeating: size) }
         }
 
         private func refreshBubbleClocks() {
@@ -3200,8 +3212,9 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         }
 
         func updateBoard(_ lanes: [OfficePreviewBoardLane]) {
-            guard lanes != boardSummary else { return }
-            boardSummary = lanes
+            let counts = lanes.map(OfficeBoardCount.init)
+            guard counts != boardSummary else { return }
+            boardSummary = counts
             renderBoardCounts()
         }
 
@@ -3213,7 +3226,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 counts.name = "board-counts"
                 board.addChild(counts)
                 for (index, lane) in boardSummary.enumerated() {
-                    let text = "\(lane.lane.rawValue.uppercased())  \(lane.tasks.count)"
+                    let text = "\(lane.lane.rawValue.uppercased())  \(lane.count)"
                     let mesh = MeshResource.generateText(
                         text, extrusionDepth: 0.001, font: .systemFont(ofSize: 0.10, weight: .semibold))
                     let label = ModelEntity(mesh: mesh, materials: [UnlitMaterial(color: OfficePreviewPalette.paper)])

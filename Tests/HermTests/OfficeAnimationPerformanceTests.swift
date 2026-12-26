@@ -6,6 +6,15 @@ import Testing
 
 @MainActor
 struct OfficeAnimationPerformanceTests {
+    @Test func musicAndSceneShareVisibility() {
+        for compact in [true, false] {
+            for desk in [true, false] {
+                #expect(!OfficePreviewView.sceneVisible(host: false, compact: compact, desk: desk))
+                #expect(OfficePreviewView.sceneVisible(host: true, compact: compact, desk: desk) == !(compact && desk))
+            }
+        }
+    }
+
     @Test func bubblesRunOnlyTheLoopsVisibleAtTheirCurrentTier() throws {
         let agent = OfficePreviewAgentPresentation(
             id: "worker", name: "Worker", tasks: [],

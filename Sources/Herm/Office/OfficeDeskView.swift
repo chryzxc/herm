@@ -2,9 +2,20 @@ import SwiftUI
 
 enum OfficeDeskTab: String, CaseIterable {
     case work = "Work"
-    case activity = "Activity"
+    case chats = "Chats"
     case crew = "Crew"
     case kanban = "Kanban"
+    case activity = "Activity"
+
+    var icon: Ph {
+        switch self {
+        case .work: .lightning
+        case .chats: .chats
+        case .crew: .users
+        case .kanban: .kanban
+        case .activity: .pulse
+        }
+    }
 }
 
 struct OfficeDeskView: View {
@@ -20,6 +31,8 @@ struct OfficeDeskView: View {
     let isKanbanCurrent: Bool
     let isOnline: Bool
     var actions = OfficeWorkActions()
+    var chats: AnyView?
+    var onLane: (OfficePreviewLane) -> Void = { _ in }
     var gatewayGroups: [OfficeGatewayGroup] = []
     var onGateway: (String) -> Void = { _ in }
     /// Kanban tasks that can be dragged onto a bot in the scene to assign them.
@@ -35,7 +48,6 @@ struct OfficeDeskView: View {
     @Namespace private var tabs
     @State private var activeOnly = false
     @State private var expandedIdle: Set<String> = []
-    @State private var hoveredID: String?
     @State private var replayIndex: Int?
     @State private var isReplaying = false
 
@@ -127,8 +139,8 @@ struct OfficeDeskView: View {
                                 }.accessibilityHidden(true)
                             }
                         }
-                        .frame(minHeight: 28)
-                        .contentShape(Rectangle())
+                        .frame(minHeight: 22)
+                        .officeRowInset()
                     }
                     .buttonStyle(.dockHover)
                     .dockListRow()
@@ -162,32 +174,37 @@ struct OfficeDeskView: View {
                     Text(agent.name).dockFont(.body).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .officeRowInset()
             }
             .buttonStyle(.dockHover)
             .help("\(agent.displayName) · Idle")
             .accessibilityLabel("\(agent.displayName), idle")
             DockIconButton(icon: .crosshair, label: "Locate \(agent.displayName)", size: 26) { onLocate(agent.id) }
         }
-        .dockListRow(isHighlighted: hoveredID == agent.id)
-        .onHover { hoveredID = $0 ? agent.id : (hoveredID == agent.id ? nil : hoveredID) }
+        .dockListRow()
     }
 
     private var tabsView: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 2) {
-                ForEach(OfficeDeskTab.allCases, id: \.self) { item in
-                    DockTabButton(
-                        title: item.rawValue, isSelected: item == tab, selectionNamespace: tabs, fillsWidth: true
-                    ) { tab = item }
+                ForEach(OfficeDeskTab.allCases.filter { $0 != .chats || chats != nil }, id: \.self) { item in
+                    DockTabSegment(
+                        isSelected: item == tab, selectionNamespace: tabs, fillsWidth: true,
+                        height: 46, inset: 2, action: { tab = item }
+                    ) {
+                        VStack(spacing: 3) {
+                            DockIcon(item.icon, size: 15).accessibilityHidden(true)
+                            Text(item.rawValue).lineLimit(1).minimumScaleFactor(0.85)
+                        }
+                    }
                 }
             }
             .dockTabTrack()
-            .dockPadding(.horizontal, 14)
-            .dockPadding(.vertical, 10)
+            .dockPadding(10)
             Divider()
             switch tab {
             case .work: work
+            case .chats: chats
             case .activity: activity
             case .crew: crew
             case .kanban:
@@ -215,16 +232,60 @@ struct OfficeDeskView: View {
                         workSection("Review and queue", agents: groups.board)
                     }
                     if groups.isEmpty {
-                        empty(
-                            "No active work reported",
-                            detail: isKanbanCurrent
-                                ? "New sessions and task updates will appear here."
-                                : "Live sessions can appear here even when Kanban is unavailable.",
-                            icon: .tray)
+                        DockEmptyState(
+                            title: "No active work reported", detail: "Find a bot or start a chat from Crew.",
+                            icon: .tray
+                        ) {
+                            Button("Browse crew", icon: .users) { tab = .crew }.buttonStyle(.dockSecondary)
+                        }
                     }
+                    workUpdates
                 }
             }
             .dockPadding(14)
+        }
+    }
+
+    @ViewBuilder private var workUpdates: some View {
+        let queue = lanes.filter { !$0.tasks.isEmpty && $0.lane != .done }
+            .sorted { $0.lane.rank < $1.lane.rank }
+        if isKanbanCurrent && !queue.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                DockSectionLabel(title: "Open tasks", count: queue.reduce(0) { $0 + $1.tasks.count })
+                ForEach(queue) { lane in
+                    Divider()
+                    Button {
+                        onLane(lane.lane)
+                    } label: {
+                        let state = OfficeBoardInspector.status(for: lane.lane)
+                        HStack(spacing: 8) {
+                            DockIcon(state.symbol, size: 14, color: state.color)
+                            Text(lane.lane.rawValue.capitalized).dockFont(.body)
+                            Spacer()
+                            Text("\(lane.tasks.count)").monospacedDigit().dockPill(tint: state.tone.pillTint)
+                            DockIcon(.caretRight, size: 12, color: .dockMetadataText)
+                        }
+                        .frame(minHeight: 22).officeRowInset()
+                    }
+                    .buttonStyle(.dockHover)
+                }
+            }
+        }
+        if !events.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    DockSectionLabel(title: "Recent activity")
+                    Spacer()
+                    Button("View all") {
+                        eventFilter = nil
+                        tab = .activity
+                    }.buttonStyle(.dockLink)
+                }
+                ForEach(events.prefix(3)) { event in
+                    Divider()
+                    eventRow(event)
+                }
+            }
         }
     }
 
@@ -255,7 +316,6 @@ struct OfficeDeskView: View {
                     }
                     ForEach(matching) { agent in
                         botRow(agent, showsWork: false)
-                        Divider().dockPadding(.leading, 48)
                     }
                 }
                 .dockPadding(.horizontal, 14)
@@ -270,7 +330,7 @@ struct OfficeDeskView: View {
         let status = OfficeAgentStatus(agent: agent, isDataCurrent: isKanbanCurrent)
         let bot = group?.bots[agent.id] ?? bots.first { $0.id == agent.faceID }
         let active = status != .idle && status != .stale
-        let row = HStack(alignment: .top, spacing: 4) {
+        let row = HStack(alignment: active ? .top : .center, spacing: 4) {
             Button {
                 onFocus(agent.id)
             } label: {
@@ -308,7 +368,7 @@ struct OfficeDeskView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                 .multilineTextAlignment(.leading)
-                .contentShape(Rectangle())
+                .officeRowInset()
             }
             .buttonStyle(.dockHover)
             .accessibilityHint("Shows bot details and centers the office camera")
@@ -321,13 +381,12 @@ struct OfficeDeskView: View {
                 }
             }
         }
-        .dockPadding(group == nil ? (showsWork ? 10 : 6) : 0)
-        .onHover { hoveredID = $0 ? agent.id : (hoveredID == agent.id ? nil : hoveredID) }
+        .dockPadding(group == nil && showsWork ? 8 : 0)
         return Group {
             if showsWork && group == nil {
-                row.dockSignageCard(tone: status.tone, highlighted: hoveredID == agent.id)
+                row.dockSignageCard(tone: status.tone)
             } else {
-                row.dockListRow(isHighlighted: hoveredID == agent.id)
+                row.dockListRow()
             }
         }
     }
