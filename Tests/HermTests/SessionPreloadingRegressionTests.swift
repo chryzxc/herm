@@ -95,6 +95,47 @@ struct SessionPreloadingRegressionTests {
         #expect(model.sessionTranscriptCache.entryID(for: key) != first)
     }
 
+    @Test func newerRecentsReplaceOnlyIdleSpeculativeTailsAndStopOnceWarm() async throws {
+        let client = PreloadingRegressionRPC()
+        let suite = "SessionPreloadingRegressionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let model = DockModel(defaults: defaults, loadArchives: false, rpcClient: client)
+        defer {
+            model.shutdown()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        model.profileScopeID = "one"
+        func row(_ index: Int) -> HermesSession {
+            HermesSession(
+                id: "chat-\(index)", profileID: "one", title: "Chat", preview: "",
+                startedAt: Date(timeIntervalSince1970: Double(index)), messageCount: 1, source: "test")
+        }
+        func key(_ index: Int) -> String {
+            model.workspaceIdentity(profileID: "one", sessionID: row(index).id)
+        }
+        let cache = model.sessionTranscriptCache
+        cache.store(
+            RestoredTranscript(messages: [.init(role: .user, text: "Already visited")]),
+            references: [:], for: key(0))
+        model.pinnedSessions = [row(1)]
+        model.sessions = (2...7).reversed().map { row($0) }
+        model.scheduleTranscriptPreload(scanned: [])
+        await model.sessionTranscriptPreloadTask?.value
+        #expect(!cache.hasPreloadCapacity)
+        let reads = client.fetchedPaths.count
+        model.sessions.insert(row(8), at: 0)
+        model.scheduleTranscriptPreload()
+        await model.sessionTranscriptPreloadTask?.value
+        #expect(client.fetchedPaths.count == reads + 1)
+        #expect(cache.contains(key(8)))
+        #expect(!cache.contains(key(2)))
+        #expect(cache.contains(key(0)))
+        #expect(cache.contains(key(1)))
+        model.scheduleTranscriptPreload(scanned: [])
+        await model.sessionTranscriptPreloadTask?.value
+        #expect(client.fetchedPaths.count == reads + 1)
+    }
+
     @Test func rapidTurnBoundariesCoalesceBeforeReading() async throws {
         let client = PreloadingRegressionRPC()
         let suite = "SessionPreloadingRegressionTests.\(UUID().uuidString)"

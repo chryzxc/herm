@@ -195,6 +195,25 @@ extension DockModel {
                     guard await sessionTranscriptCache.waitForBackgroundReadWindow() else { return }
                 }
                 try await sessionRPCClient.connect()
+                guard !Task.isCancelled, !hasShutDown, sessionLoadGeneration == generation, profileScopeID == scope
+                else { return }
+                // On first open, the live list and the stored page use independent
+                // transports. Preserve the pin migration and quiet-refresh ordering.
+                let path = Self.sessionIndexPath(profileID: scope)
+                let migratePins =
+                    secondaryGatewaySettings == nil && sharesMacWorkspace
+                    && defaults.data(forKey: Self.legacyPinsKey) != nil
+                let earlyPage: Task<UncheckedTranscriptValue<[String: Any]?>, Never>?
+                if !quiet, sessions.isEmpty, !migratePins {
+                    sessionIndexWorkingEvents = [:]
+                    earlyPage = Task { @MainActor [sessionRPCClient] in
+                        guard !Task.isCancelled else { return .init(value: nil) }
+                        return .init(value: try? await sessionRPCClient.fetchHTTP(path))
+                    }
+                } else {
+                    earlyPage = nil
+                }
+                defer { earlyPage?.cancel() }
                 var params: [String: Any] = ["limit": 50]
                 if let scope, !scope.isEmpty { params["profile"] = scope }
                 let result = try await sessionRPCClient.request(
@@ -205,14 +224,23 @@ extension DockModel {
                 guard let rawSessions = result["sessions"] as? [[String: Any]] else {
                     throw HermesGateway.GatewayError.malformedResponse
                 }
-                if secondaryGatewaySettings == nil, sharesMacWorkspace { await migrateLegacyLocalPins() }
+                if migratePins { await migrateLegacyLocalPins() }
                 if quiet {
                     guard await sessionTranscriptCache.waitForBackgroundReadWindow() else { return }
                 }
                 guard !Task.isCancelled, !hasShutDown, sessionLoadGeneration == generation, profileScopeID == scope
                 else { return }
-                sessionIndexWorkingEvents = [:]
-                let firstPage = try? await sessionRPCClient.fetchHTTP(Self.sessionIndexPath(profileID: scope))
+                let firstPage: [String: Any]?
+                if let earlyPage {
+                    firstPage = await withTaskCancellationHandler {
+                        await earlyPage.value.value
+                    } onCancel: {
+                        earlyPage.cancel()
+                    }
+                } else {
+                    sessionIndexWorkingEvents = [:]
+                    firstPage = try? await sessionRPCClient.fetchHTTP(path)
+                }
                 guard !self.hasShutDown, self.sessionLoadGeneration == generation, self.profileScopeID == scope else {
                     return
                 }
@@ -677,10 +705,12 @@ extension DockModel {
         )
     }
 
+    private static let legacyPinsKey = "hermes.dock.pinned-sessions.v1"
+
     /// One-time move of pins older Herm builds kept in UserDefaults into Hermes.
     /// Pins that fail to write (other than a deleted session) stay for the next load.
     func migrateLegacyLocalPins() async {
-        let key = "hermes.dock.pinned-sessions.v1"
+        let key = Self.legacyPinsKey
         guard let data = defaults.data(forKey: key),
             let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let references = saved["references"] as? [[String: String]]
@@ -1961,7 +1991,7 @@ extension DockModel {
 
     func markPopoverVisible() {
         isPopoverVisible = true
-        hasUnreadResponse = false
+        if hasUnreadResponse { hasUnreadResponse = false }
     }
 
     /// Debug-only fixture activation. It uses the same session ownership

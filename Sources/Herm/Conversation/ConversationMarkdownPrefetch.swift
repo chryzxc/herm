@@ -93,6 +93,65 @@ final class ConversationMarkdownPrefetch {
     private(set) var preparationSlices = 0
     private(set) var maximumPreparationSliceNanoseconds: UInt64 = 0
 
+    /// Prepare the most recent ordinary replies without creating AppKit views.
+    /// The document and inline caches are the same ones used by the visible row.
+    static func prepareOpening(
+        _ messages: [ChatMessage], canContinue: @MainActor () -> Bool
+    ) async {
+        var bytesLeft = 96 * 1024
+        for message in messages.suffix(ConversationMessageWindow.mountSliceLimit).reversed() {
+            guard !Task.isCancelled, canContinue() else { return }
+            guard message.role == .hermes, !message.isError, message.systemEvent == nil,
+                message.kanbanNotice == nil, message.text.utf8.count <= bytesLeft, !message.text.isEmpty
+            else { continue }
+            bytesLeft -= message.text.utf8.count
+            let candidate = Candidate(
+                messageID: message.id, revision: message.contentRevision, source: message.text,
+                activity: message.activity)
+            let source = await Task.detached(priority: .utility) { () -> String? in
+                let segments = ChatMediaSegment.prepared(
+                    messageID: candidate.messageID, revision: candidate.revision, text: candidate.source,
+                    activity: candidate.activity)
+                guard segments.count == 1, case .markdown(let text) = segments[0],
+                    !RichDocument.mentionsSurface(text), !RichMarkdownPart.isCandidate(text)
+                else { return nil }
+                return text.trimmingCharacters(in: .newlines)
+            }.value
+            guard let source, !source.isEmpty else { continue }
+            guard !Task.isCancelled, canContinue() else { return }
+            let key = MarkdownMessageView.renderKey(for: source)
+            guard MarkdownRenderDocumentCache.cached(source: source, key: key) == nil else { continue }
+            let worker = Task.detached(priority: .utility) {
+                let document = MarkdownRenderDocumentBuilder.build(source: source, key: key)
+                return (document, Self.inlineBlocks(document))
+            }
+            let (document, blocks) = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, canContinue(), key.themeRevision == DockThemeRuntime.revision else { return }
+            guard MarkdownRenderDocumentCache.cached(source: source, key: key) == nil else { continue }
+            for (text, parsed) in blocks { MarkdownPreparedBlockCache.insert(parsed, for: text) }
+            MarkdownRenderDocumentCache.insert(document, prefetched: true)
+        }
+    }
+
+    nonisolated private static func inlineBlocks(_ document: MarkdownRenderDocument)
+        -> [(String, [MarkdownPreparedBlock])]
+    {
+        var parsed: [(String, [MarkdownPreparedBlock])] = []
+        for section in document.sections {
+            guard !Task.isCancelled else { return [] }
+            switch section.kind {
+            case .code, .table: continue
+            default:
+                parsed.append((section.source, MarkdownRenderDocumentBuilder.preparedBlocks(for: section.source)))
+            }
+        }
+        return parsed
+    }
+
     static func prepareCompletion(
         _ source: String, key: MarkdownRenderKey, controller: ConversationScrollController?,
         mentionRevision: @MainActor () -> Int = { BotMentions.revision },
@@ -291,7 +350,9 @@ final class ConversationMarkdownPrefetch {
                 } else {
                     sources = segments.compactMap { segment in
                         guard case .markdown(let text) = segment else { return nil }
-                        let source = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        // Match ConversationReplyBody exactly. Indentation and
+                        // trailing spaces are part of the native layout key.
+                        let source = text.trimmingCharacters(in: .newlines)
                         return source.isEmpty ? nil : source
                     }
                 }
@@ -332,16 +393,7 @@ final class ConversationMarkdownPrefetch {
                 let blockParseTime = DispatchTime.now().uptimeNanoseconds - parseStarted
                 let tables = Self.prepareTables(document)
                 let inlineStarted = DispatchTime.now().uptimeNanoseconds
-                var parsed: [(String, [MarkdownPreparedBlock])] = []
-                for section in document.sections {
-                    guard !Task.isCancelled else { return }
-                    switch section.kind {
-                    case .code, .table: continue
-                    default:
-                        parsed.append(
-                            (section.source, MarkdownRenderDocumentBuilder.preparedBlocks(for: section.source)))
-                    }
-                }
+                let parsed = Self.inlineBlocks(document)
                 guard !Task.isCancelled else { return }
                 let inlineParseTime = DispatchTime.now().uptimeNanoseconds - inlineStarted
                 await MainActor.run { [weak self] in

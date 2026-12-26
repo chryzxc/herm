@@ -24,6 +24,57 @@ private final class StreamingAttachmentRPCClient: HermesRPCClientProtocol {
 
 @MainActor
 struct StreamingPerformanceTests {
+    @Test func fourStreamsDeferOnlyWithoutViewersAndCompleteHiddenFences() {
+        let models = (0..<4).map {
+            DockModel(initialSessionID: "stream-\($0)", loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+        }
+        defer { for model in models { model.shutdown() } }
+        func viewer(_ model: DockModel) -> ConversationTranscriptSource {
+            ConversationTranscriptSource(
+                model: model, bots: BotModeModel(), actions: ConversationMessageActionState(),
+                voice: VoiceOutput(), coordinator: ConversationTranscriptCoordinator(), needsNavigator: false)
+        }
+        let sources = models.map(viewer)
+        sources[0].resume()
+        for source in sources.dropFirst() { source.suspend() }
+        var counts = [0, 0, 0, 0]
+        let observers = models.enumerated().map { index, model in
+            model.streamingText.$chunks.dropFirst().sink { _ in counts[index] += 1 }
+        }
+        defer { withExtendedLifetime(observers) {} }
+        func emit(_ model: DockModel, _ type: String, _ delta: String = "") {
+            model.receiveGatewayEvent(
+                type, params: ["session_id": model.sessionID ?? "", "payload": ["delta": delta]])
+        }
+        for model in models { emit(model, "message.start") }
+        counts = [0, 0, 0, 0]
+        let second = viewer(models[1])
+        var expected = ""
+        for index in 0..<100 {
+            if index == 50 { second.resume() }
+            let delta = index == 0 ? "~~~swift\n" : "let item = 1\n"
+            expected += delta
+            for model in models {
+                emit(model, "message.delta", delta)
+                model.flushStreamingMessage()
+            }
+        }
+        #expect(counts == [100, 51, 0, 0])
+        #expect(models[1].streamingText.text == expected)
+        sources[1].resume()
+        second.suspend()
+        #expect(!models[1].streamingText.presentationSuspended)
+        for source in sources { source.suspend() }
+        for (model, source) in zip(models, sources) {
+            emit(model, "message.delta", "~~~")
+            emit(model, "message.complete")
+            source.resume()
+            #expect(model.messages.last?.text == expected + "~~~")
+            #expect(model.streamingText.chunks.isEmpty)
+            source.suspend()
+        }
+    }
+
     @Test func activityPreparationKeepsOrderAndReusesUnchangedSegments() {
         let calls = (0..<1_000).map { index in
             ActiveToolCall(

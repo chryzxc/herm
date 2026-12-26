@@ -535,6 +535,55 @@ struct SessionSwitchCacheTests {
         #expect(rpc.requests.contains("session.list"))
     }
 
+    @Test func idlePreloadPreparesRecentMarkdownWithoutASecondHistoryRead() async throws {
+        let rpc = SessionSwitchRPC()
+        let model = makeModel(rpc)
+        defer { model.shutdown() }
+        let text = "Saved **answer** \(UUID().uuidString)"
+        let key = MarkdownMessageView.renderKey(for: text)
+        let saved = session("a", profile: "owner")
+        rpc.storedHistory = storedPage([
+            ["id": 1, "role": "assistant", "content": text, "timestamp": 1]
+        ])
+        model.sessions = [saved]
+        model.scheduleTranscriptPreload()
+        await model.sessionTranscriptPreloadTask?.value
+        let document = try #require(MarkdownRenderDocumentCache.cached(source: text, key: key))
+        let first = try #require(document.sections.first)
+        #expect(MarkdownPreparedBlockCache.blocks(for: first.source) != nil)
+        let parses = MarkdownRenderDocumentCache.parseCount
+        #expect(MarkdownRenderDocumentCache.document(for: text, key: key) == document)
+        #expect(MarkdownRenderDocumentCache.parseCount == parses)
+        model.scheduleTranscriptPreload()
+        await model.sessionTranscriptPreloadTask?.value
+        #expect(rpc.historyPaths.count == 1)
+    }
+
+    @Test func resettingCacheDiscardsAnOutstandingWarmRead() async throws {
+        let rpc = SessionSwitchRPC()
+        let cache = SessionTranscriptCache()
+        var held: CheckedContinuation<Void, Never>?
+        defer { held?.resume() }
+        rpc.storedHistory = storedPage([["id": 1, "role": "assistant", "content": "Previous"]])
+        rpc.beforeStoredHistoryReturns = { await withCheckedContinuation { held = $0 } }
+        let path = "/api/sessions/a/messages"
+        let warm = Task { @MainActor in
+            do {
+                _ = try await cache.warmFirstPage(path: path, client: rpc)
+                return false
+            } catch { return error is CancellationError }
+        }
+        try await waitUntil { held != nil }
+        cache.removeAll()
+        rpc.storedHistory = storedPage([["id": 2, "role": "assistant", "content": "Current"]])
+        held?.resume()
+        held = nil
+        #expect(await warm.value)
+        let response = try await cache.firstPage(path: path, client: rpc)
+        #expect((response["messages"] as? [[String: Any]])?.first?["id"] as? Int == 2)
+        #expect(rpc.historyPaths.count == 2)
+    }
+
     @Test func openingACurrentlyWarmingSessionSharesItsFirstPage() async throws {
         let rpc = SessionSwitchRPC()
         let model = makeModel(rpc)
@@ -564,7 +613,7 @@ struct SessionSwitchCacheTests {
     }
 
     enum PreloadedTail: CaseIterable {
-        case read, unread, partial, newerSession, unprovenOwner, running
+        case read, readLargerPage, unread, partial, newerSession, unprovenOwner, running
     }
 
     @Test(arguments: PreloadedTail.allCases)
@@ -588,8 +637,11 @@ struct SessionSwitchCacheTests {
         }
         let saved = savedSession(updatedAt: updatedAt)
         var rows: [[String: Any]] = []
-        if tail == .partial {
-            rows = (1..<(TranscriptHistoryPaging.conversationBufferRowLimit)).map {
+        if tail == .partial || tail == .readLargerPage {
+            let count =
+                tail == .partial
+                ? TranscriptHistoryPaging.conversationBufferRowLimit : TranscriptHistoryPaging.pageRowLimit + 1
+            rows = (1..<count).map {
                 ["id": $0, "role": "tool", "content": "Earlier work", "timestamp": updatedAt.timeIntervalSince1970]
             }
         }
@@ -616,7 +668,7 @@ struct SessionSwitchCacheTests {
         #expect(!source.snapshot.context.actionsReady)
         #expect(
             source.snapshot.rows.map(\.message).map(\.text)
-                == (tail == .read || tail == .running ? ["Preloaded reply"] : []))
+                == (tail == .read || tail == .readLargerPage || tail == .running ? ["Preloaded reply"] : []))
     }
 
     @Test func switchingBackToAnotherBotShowsItsTranscriptInTheSelectionTurn() async throws {

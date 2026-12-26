@@ -1116,6 +1116,39 @@ struct SessionConversationIsolationTests {
         #expect(tail[2].text == "Done.")
     }
 
+    @Test func resumedImagePromptMatchesStoredHistoryAndHidesDesignInstructions() async {
+        let prompt = "Review this screenshot"
+        let raw =
+            prompt + "\n\n<herm-design>\nCanvas instructions\n</herm-design>\n\n[Image attached at: /tmp/example.png]"
+        for stored in [true, false] {
+            let rpc = SessionIsolationRPCClient()
+            let rows = stored ? [["role": "user", "content": raw]] : []
+            rpc.resumeResponses = [
+                [
+                    "session_id": Fixtures.sessionA, "messages": rows, "running": true, "inflight": ["user": raw],
+                ]
+            ]
+            let model = DockModel(rpcClient: rpc)
+            defer { model.delegationMonitoringTask?.cancel() }
+            let session = HermesSession(
+                id: Fixtures.sessionA, title: "A", preview: "", startedAt: nil, messageCount: 0, source: "test")
+            #expect(await model.resumeSession(session, reportFailure: true))
+            let users = model.messages.filter { $0.role == .user }
+            #expect(users.map(\.text) == [prompt])
+            #expect(users.flatMap(\.restoredImageURLs) == [URL(fileURLWithPath: "/tmp/example.png")])
+        }
+    }
+
+    @Test func runningPromptWithDifferentImageKeepsBothTurns() {
+        let model = DockModel(rpcClient: SessionIsolationRPCClient())
+        let first = URL(fileURLWithPath: "/tmp/first.png")
+        model.messages = [ChatMessage(role: .user, text: "Review", restoredImageURLs: [first])]
+        model.adoptRunningTurn(inflight: ["user": "Review\n[Image attached at: /tmp/next.png]"], activity: [])
+        let users = model.messages.filter { $0.role == .user }
+        #expect(users.map(\.text) == ["Review", "Review"])
+        #expect(users.flatMap(\.restoredImageURLs) == [first, URL(fileURLWithPath: "/tmp/next.png")])
+    }
+
     @Test func returningToARunningSessionRestoresItsLiveTurn() async throws {
         let rpc = SessionIsolationRPCClient()
         var running = Fixtures.sessionAResponse

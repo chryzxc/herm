@@ -1,3 +1,4 @@
+import Combine
 import Observation
 import SwiftUI
 
@@ -91,11 +92,52 @@ enum ConversationMessageFooterMetrics {
     /// Gap between footer metadata items. Action buttons sit flush beside them: their 24pt
     /// boxes already inset a 12pt glyph by this much, so every visible gap reads the same.
     static let itemSpacing: CGFloat = 6
+    static let actionWidth: CGFloat = 24
+    static let disabledOpacity = 0.42
+}
+
+/// The transcript suspends hit testing during a user scroll. Only footers first
+/// mounted then can skip building buttons, help and menus. Keep existing controls
+/// alive across later gestures so focus and copy feedback survive.
+/// Activate visible footers at rest and others as they enter the viewport, so
+/// stopping never has to build a whole window of offscreen controls.
+struct ConversationHistoryActions<Content: View>: View {
+    let scroll: ConversationScrollController?
+    let content: (Bool) -> Content
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+    @State private var deferred: Bool
+    @State private var visible = false
+
+    init(scroll: ConversationScrollController?, @ViewBuilder content: @escaping (Bool) -> Content) {
+        self.scroll = scroll
+        self.content = content
+        _deferred = State(initialValue: scroll?.isUserScrolling == true)
+    }
+
+    var body: some View {
+        if deferred, let scroll, !voiceOver, !switchControl, NSApp?.isFullKeyboardAccessEnabled != true {
+            HStack(spacing: 0) { content(true) }
+                .accessibilityHidden(true)
+                .onGeometryChange(for: Bool.self) { proxy in
+                    guard let viewport = proxy.bounds(of: .scrollView) else { return true }
+                    return viewport.intersects(CGRect(origin: .zero, size: proxy.size))
+                } action: { inViewport in
+                    visible = inViewport
+                    if inViewport && !scroll.isUserScrolling { deferred = false }
+                }
+                .onReceive(scroll.userScrollPhase.receive(on: DispatchQueue.main)) { scrolling in
+                    if !scrolling && visible && !scroll.isUserScrolling { deferred = false }
+                }
+        } else {
+            content(false)
+        }
+    }
 }
 
 /// Keep the entire footer slot clickable while only highlighting the hovered glyph.
 struct MessageActionButtonStyle: ButtonStyle {
-    var width: CGFloat = 24
+    var width: CGFloat = ConversationMessageFooterMetrics.actionWidth
     @Environment(\.isEnabled) private var enabled
     @Environment(\.isFocused) private var focused
     @State private var hovered = false
@@ -112,7 +154,7 @@ struct MessageActionButtonStyle: ButtonStyle {
                         : enabled && (hovered || focused) ? Color.dockSurface4 : .clear
                 ).padding(.vertical, 3)
             }
-            .opacity(enabled ? 1 : 0.42)
+            .opacity(enabled ? 1 : ConversationMessageFooterMetrics.disabledOpacity)
             .onHover { hovered = $0 }
     }
 }

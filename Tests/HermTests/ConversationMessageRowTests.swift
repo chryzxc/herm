@@ -175,6 +175,68 @@ struct ConversationMessageRowTests {
     }
 
     #if DEBUG
+        @Test func historyActionsActivateOnlyWhenVisibleAndSettled() async throws {
+            _ = NSApplication.shared
+            let scroll = ConversationScrollController()
+            scroll.userScrollDidMove()
+            let recorder = RowEvaluationRecorder()
+            func actions(_ key: String) -> some View {
+                ConversationHistoryActions(scroll: scroll) { iconsOnly in
+                    let _ = recorder.values[key, default: []].append(iconsOnly ? 0 : 1)
+                    Color.clear.frame(width: 24, height: 28)
+                }
+            }
+            let host = NSHostingView(
+                rootView: ScrollView {
+                    VStack(spacing: 0) {
+                        actions("top")
+                        Color.clear.frame(height: 240)
+                        actions("bottom")
+                    }
+                })
+            host.sizingOptions = []
+            host.frame = NSRect(x: 0, y: 0, width: 320, height: 120)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            defer { window.contentView = nil }
+            try await settle(host)
+            let immediate =
+                NSApp.isFullKeyboardAccessEnabled || NSWorkspace.shared.isVoiceOverEnabled
+                || NSWorkspace.shared.isSwitchControlEnabled
+            #expect(recorder.values["top"]?.last == (immediate ? 1 : 0))
+            scroll.userScrollDidSettle()
+            scroll.userScrollDidMove()
+            try await settle(host)
+            #expect(recorder.values["top"]?.last == (immediate ? 1 : 0))
+            scroll.userScrollDidSettle()
+            try await settle(host)
+            #expect(recorder.values["top"]?.last == 1)
+            #expect(recorder.values["bottom"]?.last == (immediate ? 1 : 0))
+            window.setContentSize(NSSize(width: 320, height: 400))
+            try await settle(host)
+            #expect(recorder.values["bottom"]?.last == 1)
+            scroll.userScrollDidMove()
+            try await settle(host)
+            #expect(recorder.values["top"]?.last == 1)
+            #expect(recorder.values["bottom"]?.last == 1)
+        }
+
+        @Test func historyIconsAndControlsReserveTheSameMessageHeight() {
+            let scroll = ConversationScrollController()
+            for role in [ChatMessage.Role.user, .hermes] {
+                let message = ChatMessage(role: role, text: "Saved message", responseDuration: 2, tokenCount: 42)
+                for width: CGFloat in [320, 640] {
+                    let row = makeRow(message: message).frame(width: width).environment(
+                        \.conversationScrollController, scroll)
+                    scroll.userScrollDidMove()
+                    let height = NSHostingView(rootView: row).fittingSize.height
+                    scroll.userScrollDidSettle()
+                    #expect(height > 0)
+                    #expect(NSHostingView(rootView: row).fittingSize.height == height)
+                }
+            }
+        }
+
         @Test func hoverUpdatesProductionTimestampWithoutReevaluatingMessage() async throws {
             for message in [
                 ChatMessage(role: .user, text: "hello"),

@@ -23,6 +23,9 @@ struct ConversationTranscriptSourceTests {
             voice: VoiceOutput(), coordinator: ConversationTranscriptCoordinator(), needsNavigator: false)
         defer { source.suspend() }
         #expect(source.snapshot.rows.allSatisfy { $0.changes.isEmpty })
+        // Reopening before the worker completes must restart the cancelled work.
+        source.suspend()
+        source.resume()
         for _ in 0..<100 where source.snapshot.rows.last?.changes.isEmpty != false {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -31,6 +34,30 @@ struct ConversationTranscriptSourceTests {
         let saved = source.snapshot.rows.last
         source.refresh()
         #expect(source.snapshot.rows.last == saved)
+    }
+
+    @Test func nearbyTurnInputsSlideWithTheWindowAndInvalidateOnEdits() {
+        let model = DockModel(initialSessionID: "turn-window", loadArchives: false)
+        model.messages = (0..<500).map { ChatMessage(role: .hermes, text: "Message \($0)") }
+        let coordinator = ConversationTranscriptCoordinator()
+        let source = ConversationTranscriptSource(
+            model: model, bots: BotModeModel(), actions: ConversationMessageActionState(),
+            voice: VoiceOutput(), coordinator: coordinator, needsNavigator: false)
+        defer { source.suspend() }
+        coordinator.jump(to: 250)
+        source.refresh()
+        let initial = source.turnInputCount
+        coordinator.jump(to: 248)
+        source.refresh()
+        #expect(source.turnInputCount == initial + 2)
+        coordinator.jump(to: 250)
+        source.refresh()
+        #expect(source.turnInputCount == initial + 4)
+
+        model.messages[250] = ChatMessage(role: .user, text: "A new turn boundary")
+        source.refresh()
+        #expect(source.turnInputCount == initial + 4 + source.snapshot.nearbyMessages.count)
+        #expect(source.snapshot.nearbyMessage(at: 250)?.role == .user)
     }
 
     @Test func publishedTranscriptDoesNotKeepTheEntireLoadedHistory() {
@@ -460,6 +487,28 @@ struct ConversationTranscriptSourceTests {
         #expect(source.snapshot.range == 238..<263)
         #expect(source.snapshot.rows.count == 25)
         #expect(source.snapshot.rows.first?.message.id == model.messages[238].id)
+    }
+
+    @Test func reopeningRetainsOnlyAnUnchangedWindowAndRechecksHiddenEdits() {
+        let model = DockModel(initialSessionID: "retained", loadArchives: false)
+        model.messages = (0..<240).map { ChatMessage(role: .hermes, text: "Saved answer \($0)") }
+        let source = ConversationTranscriptSource(
+            model: model, bots: BotModeModel(), actions: ConversationMessageActionState(),
+            voice: VoiceOutput(), coordinator: ConversationTranscriptCoordinator(), needsNavigator: false)
+        defer { source.suspend() }
+        let builds = source.rowProjectionCount
+        let inputs = source.turnInputCount
+        source.suspend()
+        source.resume()
+        #expect(source.rowProjectionCount == builds)
+        #expect(source.turnInputCount == inputs)
+        #expect(source.publicationCount == 0)
+
+        source.suspend()
+        model.messages[239] = ChatMessage(role: .hermes, text: "Updated while hidden")
+        source.resume()
+        #expect(source.rowProjectionCount == builds + 1)
+        #expect(source.snapshot.rows.last?.message.text == "Updated while hidden")
     }
 
     @Test func unmountedSourceCancelsWorkAndRefreshesCanonicalStateOnReturn() async throws {

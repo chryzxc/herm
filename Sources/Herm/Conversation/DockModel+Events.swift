@@ -385,6 +385,8 @@ extension DockModel {
             changesRecency || provesWorking || changesUnread
             ? eventSessionID.flatMap { attentionProfile(sessionID: $0, params: params) } : nil
         if changesRecency {
+            invalidateSidebarProfile(
+                eventProfile ?? noticePayload["profile"] as? String ?? params["profile"] as? String)
             touchSession(
                 sessionID: eventSessionID,
                 at: dateValue(params["timestamp"]) ?? dateValue(noticePayload["timestamp"]) ?? Date(),
@@ -2493,10 +2495,19 @@ extension DockModel {
     /// seeded with what it already streamed, so the turn's remaining deltas
     /// and tool events land in it instead of being dropped.
     func adoptRunningTurn(inflight: [String: Any]?, activity: [ActiveToolCall]) {
-        // The running turn's prompt may not be in stored history yet.
-        let prompt = (inflight?["user"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !prompt.isEmpty, messages.last(where: { $0.role == .user })?.text != prompt {
-            messages.append(ChatMessage(role: .user, text: prompt))
+        // The live prompt still carries transport instructions and image handles.
+        // Project it exactly like history before deciding whether it is missing.
+        if let raw = inflight?["user"] as? String,
+            let prompt = Self.parseMessages([["role": "user", "content": raw]]).messages.first,
+            prompt.role == .user
+        {
+            let previous = messages.last { $0.role == .user }
+            let differentImages =
+                prompt.hasImages && previous?.images.isEmpty == true
+                && previous?.restoredImageURLs != prompt.restoredImageURLs
+            if previous?.text != prompt.text || differentImages {
+                messages.append(prompt)
+            }
         }
         beginStreamingMessage()
         streamingTurnActivity = activity
@@ -2825,8 +2836,12 @@ extension DockModel {
         }
     }
 
+    private var needsStreamingPresentation: Bool {
+        !streamingText.presentationSuspended || voiceState.isNativeConversationActive
+    }
+
     func scheduleStreamingMessageFlush() {
-        guard streamingMessageFlushTask == nil else { return }
+        guard streamingMessageFlushTask == nil, needsStreamingPresentation else { return }
         let generation = streamingMessageGeneration
         streamingMessageFlushTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -2860,7 +2875,10 @@ extension DockModel {
         streamingMessageFlushTask?.cancel()
         streamingMessageFlushTask = nil
         guard streamingMessageID != nil, streamingMessageSessionID == sessionID else { return }
-        guard !isHoldingClarificationEcho else { return }
+        guard !isHoldingClarificationEcho, needsStreamingPresentation else { return }
+        if HermPerformanceRecorder.active {
+            HermPerformanceRecorder.markScoped("stream.flush", owner: streamingText)
+        }
         // Only the delta is new; the published tail catches a phrase split
         // across flushes. Commit re-checks the whole buffer.
         applyVisionNoticeDetectionIfNeeded(
@@ -2900,7 +2918,7 @@ extension DockModel {
         // Completion may arrive before the adaptive presentation timer flushes
         // its final delta. Reconcile the live projection first so the native
         // completion handoff can reuse every promoted section.
-        _ = streamingText.reconcileForCompletion(with: publishedText)
+        if needsStreamingPresentation { _ = streamingText.reconcileForCompletion(with: publishedText) }
         // An in-flight Markdown update can leave only a rendered prefix. Keep
         // it for the outgoing live row until the transcript publishes the full reply.
         if !streamingText.chunks.isEmpty { streamingText.retainCompletionPresentation(for: id) }

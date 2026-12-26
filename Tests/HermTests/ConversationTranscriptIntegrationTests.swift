@@ -1177,15 +1177,19 @@ struct ConversationTranscriptIntegrationTests {
 
         main.coordinator.jump(to: richIndex + 77)
         try await main.settle()
+        var clippedSteps = 0
+        var distance: CGFloat = 0
         let historyPages = try await profileWorkspaceScroll(main, phase: "history-busy", peer: peer) { step in
             feed(144 + step)
             let geometry = try #require(main.controller.geometry)
-            if step.isMultiple(of: 18) {
-                try main.move(to: min(geometry.visibleTop, geometry.visibleHeight / 2))
-            } else {
-                try main.move(to: max(0, geometry.visibleTop - 108))
-            }
+            let jump = step.isMultiple(of: 18)
+            let top = geometry.visibleTop
+            let destination = jump ? min(top, geometry.visibleHeight / 2) : max(0, top - 108)
+            if !jump && top < 108 { clippedSteps += 1 }
+            distance += top - destination
+            try main.move(to: destination)
         }
+        print("workspace_history_scroll distance_pt=\(distance) clipped_steps=\(clippedSteps)")
         #expect(historyPages > 0, "The history phase must exercise the paging transaction")
         #expect(main.coordinator.mountedRange.count <= ConversationMessageWindow.maxMountedRowCount)
         for model in models {
@@ -1277,8 +1281,15 @@ struct ConversationTranscriptIntegrationTests {
         var foregroundLayout: [Double] = []
         var peerLayout: [Double] = []
         var displayWork: [Double] = []
-        var betweenInputs: [Double] = []
-        var previousDrawn: UInt64?
+        // SwiftUI can mount a history slice after displayIfNeeded returns. Keep
+        // synchronous work separate from the delay until the main actor resumes.
+        struct Sample {
+            let reveal: Bool
+            let gap: Double
+            let gapCPU: Double
+            let elapsed: Double
+        }
+        var samples: [Sample] = []
         let firstPages = fixture.coordinator.performance.pageTransactions
         let startingRange = fixture.coordinator.mountedRange
         let firstCorrections = fixture.coordinator.performance.anchorCorrections
@@ -1294,10 +1305,9 @@ struct ConversationTranscriptIntegrationTests {
         defer { link?.invalidate() }
         let firstCPU = mainThreadCPUMilliseconds()
         for index in 0..<144 {
+            let bodies = fixture.evaluations.messageBodies
+            let corrections = fixture.coordinator.performance.anchorCorrections
             let start = DispatchTime.now().uptimeNanoseconds
-            if let previousDrawn {
-                betweenInputs.append(Double(start - previousDrawn) / 1_000_000)
-            }
             try step(index)
             let scrolled = DispatchTime.now().uptimeNanoseconds
             fixture.host.layoutSubtreeIfNeeded()
@@ -1307,14 +1317,22 @@ struct ConversationTranscriptIntegrationTests {
             fixture.host.displayIfNeeded()
             peer?.host.displayIfNeeded()
             let drawn = DispatchTime.now().uptimeNanoseconds
-            previousDrawn = drawn
             work.append(Double(drawn - start) / 1_000_000)
             scrollWork.append(Double(scrolled - start) / 1_000_000)
             layoutWork.append(Double(laidOut - scrolled) / 1_000_000)
             foregroundLayout.append(Double(foregroundLaidOut - scrolled) / 1_000_000)
             peerLayout.append(Double(laidOut - foregroundLaidOut) / 1_000_000)
             displayWork.append(Double(drawn - laidOut) / 1_000_000)
+            let drawnCPU = mainThreadCPUMilliseconds()
             try await Task.sleep(for: .milliseconds(8))
+            let resumed = DispatchTime.now().uptimeNanoseconds
+            samples.append(
+                Sample(
+                    reveal: fixture.evaluations.messageBodies > bodies
+                        || fixture.coordinator.performance.anchorCorrections > corrections,
+                    gap: Double(resumed - drawn) / 1_000_000,
+                    gapCPU: mainThreadCPUMilliseconds() - drawnCPU,
+                    elapsed: Double(resumed - start) / 1_000_000))
         }
         let cpu = mainThreadCPUMilliseconds() - firstCPU
         let sorted = work.sorted()
@@ -1326,10 +1344,21 @@ struct ConversationTranscriptIntegrationTests {
             "workspace_markdown phase=\(phase) measurements=\(NativeMarkdownDocumentContainerView.totalForegroundMeasurements - firstMeasurements) mount_changes=\(NativeMarkdownDocumentContainerView.totalViewportMountChanges - firstMountChanges)"
         )
         func p95(_ values: [Double]) -> Double { values.sorted()[Int(Double(values.count - 1) * 0.95)] }
+        let betweenInputs = samples.map(\.gap)
         print(
             "workspace_input_spacing phase=\(phase) requested_pause_ms=8 between_inputs_p95_ms=\(p95(betweenInputs)) between_inputs_max_ms=\(betweenInputs.max() ?? 0)"
         )
         if phase == "history-busy" {
+            for reveal in [true, false] {
+                let group = samples.filter { $0.reveal == reveal }
+                guard !group.isEmpty else { continue }
+                let gaps = group.map(\.gap).sorted()
+                let elapsed = group.map(\.elapsed).sorted()
+                let p99 = Int(Double(group.count - 1) * 0.99)
+                print(
+                    "workspace_history_step reveal=\(reveal) count=\(group.count) gap_median_ms=\(gaps[gaps.count / 2]) gap_p95_ms=\(p95(gaps)) gap_p99_ms=\(gaps[p99]) gap_cpu_p95_ms=\(p95(group.map(\.gapCPU))) elapsed_p95_ms=\(p95(elapsed)) elapsed_p99_ms=\(elapsed[p99])"
+                )
+            }
             let rows = startingRange.lowerBound - fixture.coordinator.mountedRange.lowerBound
             print("workspace_history older_rows_revealed=\(rows) page_size=\(ConversationMessageWindow.pageSize)")
             #expect(rows >= 2 * ConversationMessageWindow.pageSize, "The fling must traverse multiple prepared pages")
@@ -1368,8 +1397,9 @@ struct ConversationTranscriptIntegrationTests {
                 let recorded =
                     cached
                     ? fixture.model.sessionSwitchCachedLayoutRecorded : fixture.model.sessionSwitchFreshLayoutRecorded
+                // Layout can be accepted while the clip is still hidden for scroll restoration.
                 if fixture.model.sessionResumeGeneration == generation,
-                    recorded
+                    recorded, !fixture.controller.isConcealed
                 {
                     return Double(DispatchTime.now().uptimeNanoseconds - fixture.model.sessionSwitchStartedAt)
                         / 1_000_000

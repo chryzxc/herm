@@ -635,7 +635,7 @@ struct MarkdownPreparationTests {
         let pageSize = ConversationMessageWindow.pageSize
         let mounted = pageSize..<(pageSize + ConversationMessageWindow.initialLimit)
         let messages = (0..<(mounted.upperBound + pageSize)).map {
-            ChatMessage(role: .hermes, text: "# Adjacent \(UUID())\n\nBody \($0)")
+            ChatMessage(role: .hermes, text: "\n    Adjacent \(UUID())\n\nBody \($0)  \n")
         }
         let prefetch = ConversationMarkdownPrefetch()
         defer { prefetch.cancel() }
@@ -648,7 +648,7 @@ struct MarkdownPreparationTests {
         }
         #expect(prefetch.committedDocuments == 2 * pageSize)
         for index in messages.indices {
-            let text = messages[index].text
+            let text = messages[index].text.trimmingCharacters(in: .newlines)
             let cached = MarkdownRenderDocumentCache.cached(source: text, key: MarkdownMessageView.renderKey(for: text))
             #expect((cached != nil) == !mounted.contains(index))
         }

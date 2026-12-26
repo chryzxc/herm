@@ -138,6 +138,7 @@ final class ConversationTranscriptSource: ObservableObject {
     private(set) var publicationCount = 0
     private(set) var evaluationCount = 0
     var rowProjectionCount: Int { mountedRows.buildCount }
+    var turnInputCount: Int { mountedRows.turnInputCount }
     private let mountedRows = MountedRows()
     private let model: DockModel
     private let bots: BotModeModel
@@ -167,11 +168,16 @@ final class ConversationTranscriptSource: ObservableObject {
             let revision: UInt64
             let preview: MessageNavigatorSnapshot?
             let range: Range<Int>
+            let nearby: Range<Int>
             let streamingID: UUID?
 
             static func == (lhs: Self, rhs: Self) -> Bool {
-                lhs.sessionID == rhs.sessionID && lhs.revision == rhs.revision && lhs.preview === rhs.preview
-                    && lhs.range == rhs.range && lhs.streamingID == rhs.streamingID
+                lhs.range == rhs.range && lhs.nearby == rhs.nearby && lhs.hasSameContent(as: rhs)
+            }
+
+            func hasSameContent(as other: Self) -> Bool {
+                sessionID == other.sessionID && revision == other.revision && preview === other.preview
+                    && streamingID == other.streamingID
             }
         }
 
@@ -182,12 +188,16 @@ final class ConversationTranscriptSource: ObservableObject {
         private var preparation: Task<Void, Never>?
         var onPrepared: (() -> Void)?
         private(set) var buildCount = 0
+        private(set) var turnInputCount = 0
 
         deinit { preparation?.cancel() }
 
-        func cancel() {
-            preparation?.cancel()
-            preparation = nil
+        func cancelPreparation() {
+            // A hidden pane already retains its rows. Keep the validated key
+            // unless a cancelled summary needs to restart on the next refresh.
+            guard let preparation else { return }
+            preparation.cancel()
+            self.preparation = nil
             key = nil
         }
 
@@ -198,14 +208,17 @@ final class ConversationTranscriptSource: ObservableObject {
         func project(_ messages: [ChatMessage], key: Key) -> [ConversationTranscriptSnapshot.Row] {
             guard self.key != key else { return rows }
             if let current = self.key, current.sessionID != key.sessionID || current.preview !== key.preview {
-                cancel()
+                cancelPreparation()
             }
+            // A window shift changes only its outer edges. A known empty
+            // result is reusable too, including for long runs of tool rows.
+            let previous = self.key.flatMap { $0.hasSameContent(as: key) ? $0.nearby : nil }
             self.key = key
             buildCount += 1
-            let page = ConversationMessageWindow.pageSize
-            let nearby = max(0, key.range.lowerBound - page)..<min(messages.count, key.range.upperBound + page)
-            inputs = [:]
-            for index in nearby {
+            let nearby = key.nearby
+            inputs = previous == nil ? [:] : inputs.filter { nearby.contains($0.key) }
+            for index in nearby where previous?.contains(index) != true {
+                turnInputCount += 1
                 let input = ConversationChangeSummary.turnInput(
                     messages: messages, at: index, streamingID: key.streamingID)
                 if !input.isEmpty { inputs[index] = input }
@@ -335,7 +348,11 @@ final class ConversationTranscriptSource: ObservableObject {
             guard let self else { return }
             if hasVisibleActivityChanges {
                 scheduleRefresh()
-            } else {
+            } else if isActive, !snapshot.isPreview,
+                !snapshot.context.workers.isEmpty || !model.activeSubagents.isEmpty || !model.sessionAgents.isEmpty,
+                !snapshot.context.streamingActivity.isEmpty
+                    || snapshot.rows.contains(where: { !$0.message.activity.isEmpty })
+            {
                 // Worker progress can wait for the reader to stop scrolling.
                 workerRefreshHold.run { [weak self] in
                     guard let self, hasVisibleWorkerChanges else { return }
@@ -434,13 +451,17 @@ final class ConversationTranscriptSource: ObservableObject {
         }
     }
 
-    func refresh() {
+    func refresh() { refresh(resuming: false) }
+
+    private func refresh(resuming: Bool) {
         guard isActive else { return }
         evaluationCount += 1
-        HermPerformanceRecorder.measure("transcript_snapshot", as: "transcriptSnapshot") { refreshSnapshot() }
+        HermPerformanceRecorder.measure("transcript_snapshot", as: "transcriptSnapshot") {
+            refreshSnapshot(resuming: resuming)
+        }
     }
 
-    private func refreshSnapshot() {
+    private func refreshSnapshot(resuming: Bool) {
         if needsTimeline { model.loadTranscriptTimelineIfNeeded() }
         let hasPreview = model.sessionTranscriptPreview != nil
         if showingPreview && !hasPreview && model.sessionActionsReady {
@@ -458,6 +479,7 @@ final class ConversationTranscriptSource: ObservableObject {
             // A refresh that changes nothing was triggered by an unrelated
             // publisher (often another running session); counted to find them.
             HermPerformanceRecorder.mark("transcript.snapshotUnchanged")
+            if resuming { prefetch() }
             return
         }
         HermPerformanceRecorder.mark("transcript.snapshotPublished")
@@ -469,8 +491,11 @@ final class ConversationTranscriptSource: ObservableObject {
     func resume() {
         isActive = true
         model.visibleTranscriptCoordinators.add(coordinator)
-        refresh()
-        prefetch()
+        if model.streamingText.presentationSuspended {
+            model.streamingText.presentationSuspended = false
+            if !model.streamingMessagePendingPresentationDelta.isEmpty { model.flushStreamingMessage() }
+        }
+        refresh(resuming: true)
     }
 
     func setNavigatorDemand(_ demanded: Bool) {
@@ -487,8 +512,11 @@ final class ConversationTranscriptSource: ObservableObject {
     func suspend() {
         isActive = false
         model.visibleTranscriptCoordinators.remove(coordinator)
+        if model.visibleTranscriptCoordinators.allObjects.isEmpty {
+            model.streamingText.presentationSuspended = true
+        }
         cancelNavigator()
-        mountedRows.cancel()
+        mountedRows.cancelPreparation()
         coordinator.cancelHistoryRequest()
         markdownPrefetch.cancel()
     }
@@ -656,7 +684,7 @@ final class ConversationTranscriptSource: ObservableObject {
             messages,
             key: .init(
                 sessionID: model.transcriptPresentationID, revision: model.messagesRevision,
-                preview: preview?.navigator, range: range, streamingID: streamingID))
+                preview: preview?.navigator, range: range, nearby: nearbyStart..<nearbyEnd, streamingID: streamingID))
         let visibleReferences = Dictionary(
             range.compactMap { index in
                 let id = messages[index].id

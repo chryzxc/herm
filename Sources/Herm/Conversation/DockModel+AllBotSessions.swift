@@ -184,7 +184,8 @@ extension DockModel {
     }
 
     private func preloadCandidates(scanned: [HermesSession]?, scope: String?) -> [(HermesSession, String?)] {
-        let current = (pinnedSessions + sessions.prefix(Self.transcriptPreloadLimit * 2)).map {
+        let pins = pinnedSessions.map { $0.withPinned(true, profileID: $0.profileID) }
+        let current = (pins + sessions.prefix(Self.transcriptPreloadLimit * 2)).map {
             ($0, $0.profileID ?? scope)
         }
         let localIDs = Set(
@@ -267,6 +268,15 @@ extension DockModel {
                         page, response: response, session: session, profile: profile, pageSize: pageSize),
                     session: session, replacing: previousID)
                 prepareBotPreview(for: key, sessionID: session.id)
+                guard !session.isWorking, let entry = sessionTranscriptCache.entryID(for: key), entry != previousID,
+                    let preview = sessionTranscriptCache.value(for: key)
+                else { continue }
+                await ConversationMarkdownPrefetch.prepareOpening(preview.messages) {
+                    !self.hasShutDown && self.profileScopeID == scope
+                        && self.sessionTranscriptCache.foregroundReads == 0
+                        && self.sessionTranscriptCache.entryID(for: key) == entry
+                        && self.transcriptPresentationID != key && DockScrollActivity.remainingInputSettle() == 0
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -283,7 +293,7 @@ extension DockModel {
     ) -> SessionTranscriptPreview.ReadCoverage? {
         guard response["session_id"] as? String == session.id, response["profile"] as? String == profile,
             page.returned == page.rows.count,
-            page.returned <= TranscriptHistoryPaging.pageRowLimit,
+            page.returned <= pageSize,
             !page.isPaginated || page.returned < pageSize,
             page.rows.allSatisfy({ TranscriptHistoryPaging.rowID($0) != nil && $0["role"] is String }),
             let updatedAt = session.lastUpdatedAt

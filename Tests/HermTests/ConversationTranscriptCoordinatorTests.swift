@@ -98,6 +98,49 @@ struct ConversationTranscriptCoordinatorTests {
         #expect(coordinator.restoresViewedPosition)
     }
 
+    @Test(arguments: [false, true])
+    func longReplyOpensWithBoundedTailAndChecksActualCoverage(delayed: Bool) {
+        let model = DockModel(initialSessionID: "saved")
+        defer { model.shutdown() }
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
+        scroll.documentView = Document(frame: NSRect(x: 0, y: 0, width: 640, height: 4_000))
+        let coordinator = ConversationTranscriptCoordinator()
+        coordinator.controller.clipView = scroll.contentView
+        if delayed { coordinator.synchronize(model: model) }
+        var messages = (0..<29).map { ChatMessage(role: .hermes, text: "Short \($0)") }
+        #expect(ConversationTranscriptCoordinator.longReplyTail(messages, viewportHeight: 600) == nil)
+        messages.append(ChatMessage(role: .hermes, text: String(repeating: "Code line\n", count: 200)))
+        if delayed {
+            model.transcriptHistoryCursor = .init(storageSessionID: "saved", profileID: nil)
+            model.messages = messages
+        } else {
+            model.sessionTranscriptPreview = .init(messages: messages, rowIDs: [:], references: [:], isPreloaded: true)
+            model.sessionTranscriptLoadState = .refreshing
+            #expect(coordinator.openingMessages(model: model).isEmpty)
+            model.sessionTranscriptPreview?.readCoverage = .init(updatedAt: .now, latestRowAt: .now)
+        }
+        coordinator.synchronize(model: model)
+        #expect(coordinator.mountedRange == 29..<30)
+        // Folded code or stripped markup may occupy less space than the source suggests.
+        let range = coordinator.mountedRange
+        let rows = range.map { index in
+            MessageNavigatorViewport(
+                target: .init(sessionID: "saved", messageID: messages[index].id),
+                index: index, minY: CGFloat(index * 40), maxY: CGFloat(index * 40 + 40))
+        }
+        coordinator.receiveLayout(
+            .init(sessionID: coordinator.sessionID, generation: coordinator.generation, range: range, rows: rows))
+        #expect(coordinator.mountedRange == ConversationMessageWindow.tailRange(totalCount: 30))
+    }
+
+    @Test func estimatedTailIncludesTheNewestPromptAndStopsAtTheLongReply() {
+        var messages = (0..<12).map { ChatMessage(role: .hermes, text: "Short \($0)") }
+        messages[10] = ChatMessage(role: .hermes, text: String(repeating: "Line\n", count: 120))
+        messages[11] = ChatMessage(role: .user, text: "Follow up")
+        #expect(ConversationTranscriptCoordinator.longReplyTail(messages, viewportHeight: 600) == 10..<12)
+        #expect(ConversationTranscriptCoordinator.longReplyTail(messages, viewportHeight: 900) == nil)
+    }
+
     @Test func returningTailUsesVerifiedMeasurementsAndRecoversWhenRowsShrink() {
         let controller = ConversationScrollController()
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
@@ -127,7 +170,8 @@ struct ConversationTranscriptCoordinatorTests {
         open("two")
         open("one")
         #expect(coordinator.mountedRange == 29..<30)
-        measureRows(height: 100)
+        // One visible screen without a second screen of scrollback is insufficient.
+        measureRows(height: 600)
         #expect(coordinator.mountedRange == initial)
         measureRows(height: 850)
         open("two")
@@ -224,7 +268,8 @@ struct ConversationTranscriptCoordinatorTests {
         #expect(requests.count == 2 && requests.first == requests.last)
     }
 
-    @Test func historyPreparesAheadWithoutMountingOrRepeatingRequests() throws {
+    @Test(arguments: [2, ConversationMessageWindow.pageSize])
+    func historyPreparesAheadWithoutMountingOrRepeatingRequests(ready: Int) throws {
         let controller = ConversationScrollController()
         let coordinator = ConversationTranscriptCoordinator(controller: controller)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
@@ -236,7 +281,7 @@ struct ConversationTranscriptCoordinatorTests {
         var requested: [Range<Int>] = []
         coordinator.pageReadiness = { range, _ in
             requested.append(range)
-            return .init(count: range.count, preparedPage: nil)
+            return .init(count: ready, preparedPage: nil)
         }
         controller.userScrollDidMove()
         controller.shiftVisibleTop(by: 1_500 - (try #require(controller.geometry)).visibleTop)
@@ -245,10 +290,18 @@ struct ConversationTranscriptCoordinatorTests {
         #expect(requested == [(original.lowerBound - ConversationMessageWindow.pageSize)..<original.lowerBound])
         #expect(coordinator.mountedRange == original)
 
-        controller.shiftVisibleTop(by: -1_050)
+        // During momentum the first small slice can land with more than
+        // two screens left. The preparation callback shares this threshold.
+        controller.shiftVisibleTop(by: -150)
         let beforeReveal = try #require(controller.geometry)
-        coordinator.userMoved(beforeReveal, delta: -450)
-        let expectedStart = original.lowerBound - ConversationMessageWindow.mountSliceLimit
+        if ready == 2 {
+            coordinator.retryPreparedPage()
+        } else {
+            coordinator.userMoved(beforeReveal, delta: -150)
+        }
+        coordinator.retryPreparedPage()
+        let expectedStart = original.lowerBound - 2
+        #expect(requested.count == 2)
         #expect(coordinator.mountedRange.lowerBound == expectedStart)
         #expect(coordinator.performance.pageTransactions == 1)
         #expect(coordinator.hasHistoryRequest)
@@ -325,6 +378,7 @@ struct ConversationTranscriptCoordinatorTests {
         coordinator.jump(to: 250)
         coordinator.receiveLayout(layout(coordinator))
         let original = coordinator.mountedRange
+        controller.userScrollDidMove()
         controller.shiftVisibleTop(by: 6_850)
         coordinator.pageReadiness = { _, _ in .init(count: 3, preparedPage: nil) }
         coordinator.userMoved(try #require(controller.geometry), delta: 12)

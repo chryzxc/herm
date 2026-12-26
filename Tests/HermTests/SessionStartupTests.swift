@@ -381,6 +381,27 @@ struct SessionStartupTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func coldPageOverlapsOnlyTheForegroundList(quiet: Bool) async throws {
+        try await withModel { model, client in
+            client.holdsList = true
+            defer { client.releaseList() }
+            client.storedRows = [["id": "saved", "title": "Saved", "pinned": true]]
+            let load = model.loadSessions(quiet: quiet)
+            await client.waitForList()
+            for _ in 0..<100 where !quiet && client.sessionPageReads == 0 {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            #expect(client.sessionPageReads == (quiet ? 0 : 1))
+            #expect(model.sessions.isEmpty)
+            #expect(model.pinnedSessions.isEmpty)
+            client.releaseList()
+            await load?.value
+            #expect(client.sessionPageReads == 1)
+            #expect(model.pinnedSessions.map(\.id) == ["saved"])
+        }
+    }
+
     @Test func overlappingForegroundReadsShareTheirCompletion() async throws {
         try await withModel { model, client in
             client.holdsList = true

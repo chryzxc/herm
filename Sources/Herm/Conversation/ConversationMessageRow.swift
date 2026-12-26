@@ -37,6 +37,7 @@ enum ConversationMessageActionKind: String, CaseIterable, Identifiable {
         }
     }
 }
+
 /// One transcript bubble, isolating per-message SwiftUI work behind an O(1)
 /// equality boundary. DockPopover rebuilds row values on every publication;
 /// when nothing about the message or its bot attribution changed, SwiftUI
@@ -44,6 +45,7 @@ enum ConversationMessageActionKind: String, CaseIterable, Identifiable {
 struct ConversationMessageRow: View, Equatable {
     @Environment(\.sidebarPickerProfileID) private var pickerProfileID
     @Environment(\.chatSharesMacFiles) private var sharesMacFiles
+    @Environment(\.conversationScrollController) private var scroll
     let message: ChatMessage
     let changes: [ConversationChangeSummary.File]
     let isStreamingMessage: Bool
@@ -310,9 +312,13 @@ struct ConversationMessageRow: View, Equatable {
                     } status: {
                         userMessageStatus
                     } actions: {
-                        actionButton(.copy, action: onCopy)
-                            .dockPadding(.leading, ConversationMessageFooterMetrics.itemSpacing)
-                        if showsPinAction { actionButton(.pin, action: onPin, isAvailable: isPinAvailable) }
+                        ConversationHistoryActions(scroll: actionScrollController) { iconsOnly in
+                            actionButton(.copy, action: onCopy, iconsOnly: iconsOnly)
+                                .dockPadding(.leading, ConversationMessageFooterMetrics.itemSpacing)
+                            if showsPinAction {
+                                actionButton(.pin, action: onPin, isAvailable: isPinAvailable, iconsOnly: iconsOnly)
+                            }
+                        }
                         if let onDeleteQueued {
                             actionButton(
                                 .deleteQueued, action: { confirmsQueuedDeletion = true },
@@ -542,13 +548,19 @@ struct ConversationMessageRow: View, Equatable {
         } actions: {
             MessageReactionBadge(reactions: message.reactions)
                 .dockPadding(.trailing, message.reactions.isEmpty ? 0 : 6)
-            actionButton(.copy, action: onCopy)
-            actionButton(.branch, action: onBranch, isAvailable: areSessionActionsAvailable)
-            actionButton(.reply, action: onReply, isAvailable: areSessionActionsAvailable)
-            if showsPinAction {
-                actionButton(.pin, action: onPin, isAvailable: isPinAvailable)
+            ConversationHistoryActions(scroll: actionScrollController) { iconsOnly in
+                actionButton(.copy, action: onCopy, iconsOnly: iconsOnly)
+                actionButton(.branch, action: onBranch, isAvailable: areSessionActionsAvailable, iconsOnly: iconsOnly)
+                actionButton(.reply, action: onReply, isAvailable: areSessionActionsAvailable, iconsOnly: iconsOnly)
+                if showsPinAction {
+                    actionButton(.pin, action: onPin, isAvailable: isPinAvailable, iconsOnly: iconsOnly)
+                }
+                if iconsOnly {
+                    moreMessageIcon
+                } else {
+                    moreMessageActions
+                }
             }
-            moreMessageActions
             if isSpeaking {
                 actionButton(.readAloud, action: onReadAloud, isAvailable: areSessionActionsAvailable)
             }
@@ -556,6 +568,18 @@ struct ConversationMessageRow: View, Equatable {
         .dockButtonSize(.compact)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Message actions")
+    }
+
+    private var actionScrollController: ConversationScrollController? {
+        guard !isStreamingMessage, !isSpeaking, !isPinned, !showsDeleteQueuedAction, pendingAction == nil else {
+            return nil
+        }
+        return scroll
+    }
+
+    private var moreMessageIcon: some View {
+        DockIcon(.dotsThree, size: 16, color: .dockSecondaryText)
+            .frame(width: ConversationMessageFooterMetrics.actionWidth, height: DockControlMetrics.compactHeight)
     }
 
     private var moreMessageActions: some View {
@@ -573,13 +597,12 @@ struct ConversationMessageRow: View, Equatable {
             sendToBotMenu
         } label: {
             ZStack {
-                DockIcon(.dotsThree, size: 16, color: .dockSecondaryText)
+                moreMessageIcon
                     .opacity(pendingAction != nil && pendingAction != .refresh ? 0 : 1)
                 if pendingAction != nil && pendingAction != .refresh {
                     DockLoadingIndicator().controlSize(.small)
                 }
             }
-            .frame(width: 24, height: 28)
         }
         .help("More message actions")
         .accessibilityLabel("More message actions")
@@ -707,9 +730,14 @@ struct ConversationMessageRow: View, Equatable {
     private func actionButton(
         _ kind: ConversationMessageActionKind,
         action: @escaping () -> Void,
-        isAvailable: Bool = true
+        isAvailable: Bool = true,
+        iconsOnly: Bool = false
     ) -> some View {
-        if kind == .copy {
+        if iconsOnly {
+            DockIcon(kind.icon, size: 12, color: .dockSecondaryText)
+                .frame(width: ConversationMessageFooterMetrics.actionWidth, height: DockControlMetrics.compactHeight)
+                .opacity(isAvailable ? 1 : ConversationMessageFooterMetrics.disabledOpacity)
+        } else if kind == .copy {
             DockCopyButton(
                 accessibilityLabel: kind.label,
                 presentation: .icon,

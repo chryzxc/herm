@@ -241,6 +241,9 @@ enum StreamingChunkPolicy {
 /// popover (conversation, sidebar, and composer all observe DockModel).
 @MainActor
 final class StreamingText: ObservableObject {
+    // Until a host reports its lifecycle, preserve eager presentation for
+    // standalone consumers. The model owns the lossless delta while suspended.
+    var presentationSuspended = false
     private(set) var text = ""
     @Published private(set) var chunks: [StreamingPresentationChunk] = []
 

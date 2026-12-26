@@ -271,6 +271,7 @@ final class SessionTranscriptCache {
     private struct Activity {
         let updated: Date?
         let working: Bool
+        var pinned: Bool
         let count: Int
         let unread: Bool
         let fetched = ContinuousClock.now
@@ -278,17 +279,34 @@ final class SessionTranscriptCache {
         init(_ session: HermesSession) {
             updated = session.lastUpdatedAt
             working = session.isWorking
+            pinned = session.isPinned
             count = session.messageCount
             unread = session.hasUnreadUpdate
         }
     }
 
+    // A full cache should follow recents without rotating through the entire sidebar.
+    // Only speculative, idle entries can lose a slot. Ties keep the existing preview.
+    private func replacement(for session: HermesSession) -> String? {
+        var oldest: (key: String, rank: (Int, Date))?
+        for key in order {
+            guard let entry = entries[key], entry.preview.isPreloaded,
+                let activity = entry.activity, !activity.working
+            else { continue }
+            let rank = (activity.pinned ? 1 : 0, activity.updated ?? Date.distantPast)
+            if let oldest, oldest.rank <= rank { continue }
+            oldest = (key, rank)
+        }
+        guard let oldest else { return nil }
+        let rank = (session.isPinned ? 1 : 0, session.lastUpdatedAt ?? Date.distantPast)
+        return session.isWorking || rank > oldest.rank ? oldest.key : nil
+    }
+
     func needsPreload(_ session: HermesSession, for key: String) -> Bool {
         guard let entry = entries[key] else {
-            return hasPreloadCapacity
-                || (session.isWorking
-                    && entries.values.contains { $0.preview.isPreloaded && $0.activity?.working == false })
+            return hasPreloadCapacity || (entries.count >= maximumEntries && replacement(for: session) != nil)
         }
+        entry.activity?.pinned = session.isPinned
         guard let last = entry.activity else {
             return session.isWorking || session.hasUnreadUpdate
                 || (session.lastUpdatedAt ?? .distantPast) > (entry.preview.messages.last?.timestamp ?? .distantFuture)
@@ -368,11 +386,8 @@ final class SessionTranscriptCache {
         }
         var victim = key
         if previous == nil, entries.count >= maximumEntries {
-            guard session.isWorking,
-                let idle = order.first(where: {
-                    entries[$0]?.preview.isPreloaded == true && entries[$0]?.activity?.working == false
-                })
-            else { return }
+            // A foreground open may have changed the cache during the read.
+            guard let idle = replacement(for: session) else { return }
             victim = idle
         }
         guard totalCost - (entries[victim]?.cost ?? 0) + entry.cost <= maximumCost else { return }
@@ -428,6 +443,8 @@ final class SessionTranscriptCache {
 
     func removeAll() {
         preloadTokens.removeAll()
+        for flight in warmingPages.values { flight.invalidated = true }
+        warmingPages.removeAll()
         for entry in entries.values { entry.botWork?.cancel() }
         entries.removeAll()
         order.removeAll()
