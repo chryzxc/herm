@@ -22,6 +22,22 @@ struct HermRelease: Equatable, Sendable {
         return nightlyVersion.map { "\($0) · \(shortCommit)" } ?? "Build \(shortCommit)"
     }
 
+    func updateSummary(for build: HermBuildInfo) -> String {
+        guard let commit else {
+            return build.channel == .nightly ? "Stable release available · \(version)" : "Update available · \(version)"
+        }
+        guard let installed = build.commit, !installed.isEmpty else { return "Nightly update · \(commit.prefix(8))" }
+        return "Nightly update available\n\(installed.prefix(8)) → \(commit.prefix(8))"
+    }
+
+    func alternateLabel(for build: HermBuildInfo) -> String {
+        guard build.channel == .dev, commit != nil, let base = build.commit, !base.isEmpty else {
+            return "Other channel"
+        }
+        return HermUpdateParsing.isNewerNightly(self, currentCommit: base)
+            ? "Different commit" : "Same base commit"
+    }
+
     var archiveFilename: String {
         let label = version.prefix(80).map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == ".") ? $0 : "-" }
         return "Herm-\(String(label)).dmg"

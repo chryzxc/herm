@@ -13,6 +13,25 @@ import Testing
             commit: commit)
     }
 
+    @Test func nightlyUpdateShowsTheCommitChangeEvenWhenVersionsMatch() {
+        let build = HermBuildInfo(channel: "nightly", commit: "aaaaaaaa", isDebug: false)
+        var next = release("nightly bbbbbbbb", commit: String(repeating: "b", count: 40))
+        next.nightlyVersion = "1.0.0-dev"
+        #expect(next.updateSummary(for: build) == "Nightly update available\naaaaaaaa → bbbbbbbb")
+        #expect(release("1.0.0").updateSummary(for: build) == "Stable release available · 1.0.0")
+    }
+
+    @Test func devComparisonRequiresAKnownBaseAndDoesNotInferRecency() {
+        let nightly = release("nightly bbbbbbbb", commit: String(repeating: "b", count: 40))
+        func label(_ commit: String?) -> String {
+            nightly.alternateLabel(for: HermBuildInfo(channel: "dev", commit: commit, isDebug: true))
+        }
+        #expect(label("bbbbbbbb") == "Same base commit")
+        #expect(label("aaaaaaaa") == "Different commit")
+        #expect(label(nil) == "Other channel")
+        #expect(label("") == "Other channel")
+    }
+
     @Test func nightlyLookupSurvivesAMissingStableRelease() async throws {
         let nightly = release("nightly bbbbbbbb", commit: String(repeating: "b", count: 40))
         let result = try await HermAppUpdater.findUpdate(

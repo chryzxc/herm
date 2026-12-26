@@ -53,6 +53,7 @@ trap 'exit 1' INT TERM
 # graph (including generated sources and package metadata), unlike a shell
 # timestamp probe that can incorrectly reuse an old executable after edits.
 echo "[1/4] Building Herm..."
+base_commit=$(git -C "$PROJECT_DIR" rev-parse --verify HEAD 2>/dev/null || true)
 make plugin-host
 swift_build_with_appintents \
     --disable-automatic-resolution \
@@ -130,6 +131,9 @@ echo "[3/4] Replacing and signing the debug app bundle..."
 mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
 cp "$EXECUTABLE_PATH" "$APP_PATH/Contents/MacOS/Herm"
 cp "$PROJECT_DIR/Sources/Herm/Info.plist" "$APP_PATH/Contents/Info.plist"
+if [ -n "$base_commit" ]; then
+    /usr/libexec/PlistBuddy -c "Add :HermBuildCommit string $base_commit" "$APP_PATH/Contents/Info.plist"
+fi
 cp "$PROJECT_DIR/Sources/Herm/Resources/DockAppIcon.icns" "$APP_PATH/Contents/Resources/DockAppIcon.icns"
 # Keep SwiftPM image resources inside the signed app so it remains self-contained.
 cp -R "$BUILD_DIR/Herm_Herm.bundle" "$APP_PATH/Contents/Resources/"

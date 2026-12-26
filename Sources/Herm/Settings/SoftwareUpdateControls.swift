@@ -40,7 +40,10 @@ private struct HermAppUpdateControls: View {
             case .checking: ("Checking \(HermAppUpdater.repository)…", .dockSecondaryText)
             case .upToDate: ("Up to date", .dockSecondaryText)
             case .available(let version):
-                ("Herm \(version) is available. " + (appUpdater.installUnavailableReason ?? ""), .dockWarning)
+                (
+                    appUpdater.latest?.updateSummary(for: appUpdater.build) ?? "Update available · \(version)",
+                    .dockWarning
+                )
             case .downloading:
                 ("\(appUpdater.downloadStage) Herm \(appUpdater.latest?.version ?? "")…", .dockSecondaryText)
             case .readyToInstall(let version):
@@ -59,7 +62,7 @@ private struct HermAppUpdateControls: View {
                     Text(version).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                         .lineLimit(1)
                 }
-                DockBuildBadge(build: appUpdater.build, includesCommit: !compact)
+                DockBuildBadge(build: appUpdater.build, includesCommit: !compact || appUpdater.build.channel == .dev)
                 if compact {
                     Spacer(minLength: 0)
                     if showsReleasesInHeader { releasesLink } else { appUpdateAction }
@@ -73,11 +76,11 @@ private struct HermAppUpdateControls: View {
                     DockStatusDot(tone: .working, size: 7, pulses: true)
                 } else if appUpdater.phase == .checking {
                     DockLoadingIndicator().controlSize(.small)
-                } else if !compact {
+                } else if !compact || showsUpdate {
                     Circle().fill(color).frame(width: 7, height: 7)
                 }
                 Text(compact && appUpdater.phase == .checking ? "Checking for updates…" : status)
-                    .dockFont(.body)
+                    .dockFont(.body, weight: showsUpdate ? .semibold : .regular)
                     .foregroundStyle(color)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -95,6 +98,12 @@ private struct HermAppUpdateControls: View {
                 } else if !showsReleasesInHeader {
                     releasesLink.fixedSize()
                 }
+            }
+            if showsUpdate, let reason = appUpdater.installUnavailableReason {
+                Text(reason)
+                    .dockFont(.body)
+                    .foregroundStyle(Color.dockWarning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !showsReleasesInHeader {
                 Color.clear.frame(height: 4)
@@ -123,6 +132,11 @@ private struct HermAppUpdateControls: View {
                 .dockPadding(.top, DockSpacing.micro)
         }
         .onAppear { appUpdater.checkIfStale() }
+    }
+
+    private var showsUpdate: Bool {
+        if case .available = appUpdater.phase { return true }
+        return false
     }
 
     private var showsReleasesInHeader: Bool {
@@ -175,6 +189,9 @@ private struct HermAlternateReleaseRow: View {
         VStack(alignment: .leading, spacing: DockSpacing.tight) {
             HStack(spacing: DockSpacing.control) {
                 VStack(alignment: .leading, spacing: DockSpacing.micro) {
+                    Text(state.release?.alternateLabel(for: appUpdater.build) ?? "Other channel")
+                        .dockFont(.metadata)
+                        .foregroundStyle(Color.dockSecondaryText)
                     Text(appUpdater.alternateChannel.title)
                         .dockFont(.body, weight: .semibold)
                     if let release = state.release {
@@ -240,7 +257,7 @@ private struct HermAlternateReleaseRow: View {
         case .idle, .checking:
             DockLoadingIndicator(size: 12)
         case .available(let release), .downloading(let release, _, _):
-            Button("Download") { appUpdater.downloadAlternateRelease() }
+            Button("Save DMG") { appUpdater.downloadAlternateRelease() }
                 .accessibilityLabel("Download \(appUpdater.alternateChannel.title)")
                 .disabled(state != .available(release))
         case .downloaded(_, let url):

@@ -6,7 +6,8 @@ import Testing
 
 @MainActor
 struct SoftwareUpdateControlsTests {
-    @Test(arguments: [true, false]) func bothSurfacesShowTheBuildChoiceAndAgentVersions(compact: Bool) async throws {
+    @Test(arguments: [true, false], [true, false])
+    func bothSurfacesShowTheBuildChoiceAndAgentVersions(compact: Bool, knownBase: Bool) async throws {
         let application = NSApplication.shared
         let accessibility = application.value(forKey: "accessibilityEnhancedUserInterface")
         application.setValue(true, forKey: "accessibilityEnhancedUserInterface")
@@ -27,7 +28,8 @@ struct SoftwareUpdateControlsTests {
             assetURL: URL(string: "https://api.github.com/repos/chryzxc/herm/releases/assets/1")!, digest: nil,
             commit: String(repeating: "b", count: 40), updatedAt: ISO8601Parsing.date("2026-11-22T03:00:00Z"))
         let app = HermAppUpdater(
-            build: HermBuildInfo(channel: "dev", commit: nil, isDebug: true), currentVersion: "1.0.0",
+            build: HermBuildInfo(channel: "dev", commit: knownBase ? latest.commit : nil, isDebug: true),
+            currentVersion: "1.0.0",
             fetchAlternate: { _ in latest },
             saveAlternate: { _, _ in
                 Issue.record("Showing the controls must not download a disk image.")
@@ -54,8 +56,10 @@ struct SoftwareUpdateControlsTests {
         let appTitle = try #require(labels.firstIndex(of: "Herm"))
         let agentTitle = try #require(labels.firstIndex(of: "Hermes Agent"))
         #expect(appTitle < agentTitle)
-        #expect(labels.contains("Herm Dev build") || labels.contains("Dev"))
+        let badge = knownBase ? "Dev bbbbbbbb" : "Dev"
+        #expect(labels.contains("Herm \(badge) build") || labels.contains(badge))
         #expect(labels.contains("1.0.0"))
+        #expect(labels.contains(knownBase ? "Same base commit" : "Other channel"))
         #expect(labels.contains("Nightly from main"))
         #expect(labels.contains("Build bbbbbbbb"))
         #expect(labels.contains { $0.hasPrefix("Updated ") })
