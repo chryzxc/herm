@@ -140,7 +140,7 @@ struct DockLayerMotionTests {
             #expect(host.fittingSize == CGSize(width: 40, height: railSize * 2 + 40 + 16))
             let marks = rings(in: host)
             try #require(marks.count == 2)
-            let shouldAnimate = visible && !resizing && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let shouldAnimate = visible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             let layer = try #require(workingAvatar(in: host)?.face.layer)
             #expect((layer.animation(forKey: "bot.statusMotion") != nil) == shouldAnimate)
             for mark in marks {
@@ -200,7 +200,7 @@ struct DockLayerMotionTests {
             let view = try #require(motionView(in: host))
             #expect(
                 view.spec?.paused
-                    == (!visible || resizing
+                    == (!visible
                         || !DockMotion.isEnabled(
                             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, theme: theme))
             )

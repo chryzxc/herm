@@ -43,8 +43,6 @@ struct DockLayerMotion: NSViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
 
-    @Environment(\.dockHostResizing) private var hostResizing
-
     static func dismantleNSView(_ view: DockLayerMotionView, coordinator: ()) {
         for layer in view.layer?.sublayers ?? [] { layer.removeAllAnimations() }
     }
@@ -70,7 +68,7 @@ struct DockLayerMotion: NSViewRepresentable {
             kind: kind, color: color.resolve(in: context.environment).cgColor,
             glow: glow?.resolve(in: context.environment).cgColor,
             rim: rim?.resolve(in: context.environment).cgColor,
-            paused: paused || !hostVisible || hostResizing || reduceMotion || skinPausesMotion)
+            paused: paused || !hostVisible || reduceMotion || skinPausesMotion)
     }
 }
 
@@ -87,6 +85,7 @@ final class DockLayerMotionView: NSView {
         didSet { if spec != oldValue { rebuild() } }
     }
     private var builtSize = CGSize.zero
+    private let epoch = CACurrentMediaTime()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -155,6 +154,7 @@ final class DockLayerMotionView: NSView {
                 pass.duration = 1.25
                 pass.autoreverses = true
                 pass.repeatCount = .infinity
+                pass.beginTime = epoch
                 DockMotionPower.shared.install(pass, on: bead, key: "relay")
             }
 
@@ -234,6 +234,7 @@ final class DockLayerMotionView: NSView {
                     motion.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 4)
                     motion.duration = BotWorkingPose.stridePeriod
                     motion.repeatCount = .infinity
+                    motion.beginTime = epoch
                     DockMotionPower.shared.install(motion, on: tile, key: key)
                 }
             }
@@ -268,6 +269,7 @@ final class DockLayerMotionView: NSView {
                     animation.duration = period
                     animation.repeatCount = .infinity
                     animation.timeOffset = period * Double((4 - index) % 4) / 4
+                    animation.beginTime = epoch
                     DockMotionPower.shared.install(animation, on: tile, key: key)
                 }
             }
@@ -296,6 +298,7 @@ final class DockLayerMotionView: NSView {
                 motion.timingFunctions = [.linear, .easeIn, .linear, .easeOut].map { CAMediaTimingFunction(name: $0) }
                 motion.duration = period
                 motion.repeatCount = .infinity
+                motion.beginTime = epoch
                 DockMotionPower.shared.install(motion, on: arrow, key: key)
             }
 

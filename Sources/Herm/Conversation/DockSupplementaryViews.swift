@@ -131,7 +131,6 @@ final class VoiceOrbMotion {
 struct VoiceOrbView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
-    @Environment(\.dockHostResizing) private var resizing
     let mode: VoiceOrbMode
     let audioLevel: CGFloat
     /// The talking Bot's ID when its avatar is a Herm face (see
@@ -142,7 +141,7 @@ struct VoiceOrbView: View {
     @State private var motion = VoiceOrbMotion()
     @State private var isHovering = false
 
-    private var moves: Bool { isActive && hostVisible && !resizing && !reduceMotion }
+    private var moves: Bool { isActive && hostVisible && !reduceMotion }
 
     var body: some View {
         if !moves {

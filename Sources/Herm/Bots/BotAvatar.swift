@@ -91,11 +91,10 @@ struct BotGreeting: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dockHostVisible) private var visible
-    @Environment(\.dockHostResizing) private var resizing
     @State private var greeting: BotTurn?
 
     func body(content: Content) -> some View {
-        let enabled = eligible && isEnabled && visible && !resizing && DockMotion.isEnabled(reduceMotion: reduceMotion)
+        let enabled = eligible && isEnabled && visible && DockMotion.isEnabled(reduceMotion: reduceMotion)
         content
             .transformEnvironment(\.botTurn) { turn in
                 if enabled, let greeting { turn = greeting }
@@ -498,7 +497,6 @@ struct BotWorkingAvatarView: View {
     @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
-    @Environment(\.dockHostResizing) private var hostResizing
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @State private var reaction: UUID?
     @State private var activityIcon: Ph = .brain
@@ -506,7 +504,7 @@ struct BotWorkingAvatarView: View {
     @State private var hovering = false
 
     private var moves: Bool {
-        hostVisible && !hostResizing && !reduceMotion && !bot.isHidden
+        hostVisible && !reduceMotion && !bot.isHidden
     }
 
     var body: some View {
@@ -608,10 +606,9 @@ struct BotMotion<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(\.dockHostVisible) private var hostVisible
-    @Environment(\.dockHostResizing) private var hostResizing
 
     var body: some View {
-        let moving = hostVisible && !hostResizing && !reduceMotion
+        let moving = hostVisible && !reduceMotion
         if let turn, moving, allowTurn {
             BotTurningFace(turn: turn) { angle in
                 expression(moving: animated && (busy || idle), angle: angle)
@@ -923,6 +920,8 @@ struct BotFaceMark: View {
     @ObservedObject private var themeStore = DockThemeStore.shared
     @DockChromeTheme private var chrome
     @Environment(\.botExpressionLoops) private var loops
+    @Environment(\.dockHostVisible) private var hostVisible
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var scheme
 
@@ -935,7 +934,9 @@ struct BotFaceMark: View {
         let strip = BotExpressionStrip(
             seed: faceSeed ?? id, appearance: appearance, accessory: accessory, mood: mood, theme: theme, ink: ink,
             scheme: scheme, size: size, scale: displayScale)
-        if loops, animated, mood.moves, !showsToolRing, size <= BotStillFace.maximumSize, let image = strip.image {
+        if loops, animated, mood.moves, !showsToolRing, size <= BotStillFace.maximumSize,
+            hostVisible, !reduceMotion, let image = strip.image
+        {
             BotExpressionLoop(contents: image, frames: BotExpressionStrip.frames, id: id)
                 .frame(width: strip.side, height: strip.side)
                 .frame(width: size, height: size)
@@ -946,7 +947,7 @@ struct BotFaceMark: View {
 
     private func live(mood: BotMood, appearance: BotAppearance, theme: DockThemeID, ink: DockThemeID) -> some View {
         let genes = HermFaceGenes(id: faceSeed ?? id)
-        return BotPointerTracking(enabled: animated && appearance.tracksPointer(in: mood), size: size) {
+        return BotPointerTracking(enabled: animated && !loops && appearance.tracksPointer(in: mood), size: size) {
             pointer in
             BotMotion(
                 id: id, animated: animated, busy: mood.moves, idle: mood == .idle && appearance.idle,

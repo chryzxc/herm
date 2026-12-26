@@ -72,7 +72,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
         let environment = context.environment
         let motion = BotStatusMotion(mood: mood)
         let enabled =
-            environment.dockHostVisible && !environment.dockHostResizing
+            environment.dockHostVisible
             && !environment.accessibilityReduceMotion
         let appearance = profileID.flatMap { appearanceStore[$0] } ?? appearanceStore.standard
         let turns = appearance.spins && DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion)
@@ -330,11 +330,10 @@ private struct BotStatusMotionModifier: ViewModifier {
     @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
-    @Environment(\.dockHostResizing) private var hostResizing
     @State private var hopAt: Date?
 
     private var moves: Bool {
-        hostVisible && !hostResizing && !reduceMotion
+        hostVisible && !reduceMotion
     }
 
     func body(content: Content) -> some View {

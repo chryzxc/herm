@@ -87,7 +87,6 @@ struct BotHoverReaction: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dockHostVisible) private var visible
-    @Environment(\.dockHostResizing) private var resizing
     let hovered: Bool
     @State private var trigger = 0
     @State private var gesture = BotGesture.wave
@@ -95,7 +94,7 @@ struct BotHoverReaction: ViewModifier {
     @State private var hoverMood = BotMood.idle
 
     func body(content: Content) -> some View {
-        let active = enabled && isEnabled && visible && !resizing && DockMotion.isEnabled(reduceMotion: reduceMotion)
+        let active = enabled && isEnabled && visible && DockMotion.isEnabled(reduceMotion: reduceMotion)
         let showsGesture = active && BotGesture.hover(for: mood) != nil
         let gesture = gesture
         let mirror = mirror

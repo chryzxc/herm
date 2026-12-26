@@ -195,12 +195,11 @@ struct BotPointerTracking<Content: View>: View {
     @ViewBuilder var content: (BotPointer?) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var visible
-    @Environment(\.dockHostResizing) private var resizing
     @State private var target = CGSize.zero
     @State private var active = false
 
     var body: some View {
-        if enabled && !reduceMotion && visible && !resizing {
+        if enabled && !reduceMotion && visible {
             BotPointerResponse(
                 pointer: BotPointer(target: target, head: target, weight: active ? 1 : 0), content: content
             )

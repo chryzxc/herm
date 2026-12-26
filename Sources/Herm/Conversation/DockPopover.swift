@@ -61,6 +61,7 @@ struct DockPopover: View {
     @AppStorage(DockWorkspaceScale.preferenceKey) private var textSize = DockWorkspaceScale.defaultTextSize
     @StateObject var expandedReviewRouter = ExpandedReviewRouter()
     @StateObject var hostPresentation = DockHostPresentation()
+    @State private var recordingHost = DockMotionRecordingHost("workspace.tick")
     @StateObject var commandPalettePresentation = DockActionPalettePresentation()
     @AppStorage("workspace.actions.v1") var actionData = Data()
     @State var editingAction: WorkspaceAction?
@@ -465,6 +466,7 @@ struct DockPopover: View {
             .dockSheet(isPresented: $isShowingShortcutList) {
                 HermShortcutList()
             }
+            .environment(\.motionRecordingHost, recordingHost)
             .environment(\.dockHostVisible, hostPresentation.isVisible)
             .environment(\.dockHostResizing, hostPresentation.isResizing)
             .background { DockHostPresentationObserver(presentation: hostPresentation).frame(width: 0, height: 0) }

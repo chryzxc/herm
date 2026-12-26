@@ -38,7 +38,6 @@ struct DockBotFrameClock<Content: View>: View {
     @Environment(\.dockBotIndicatorFrame) private var externalFrame
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
-    @Environment(\.dockHostResizing) private var hostResizing
     var isActive = true
     @ViewBuilder let content: (DockBotIndicatorFrame) -> Content
 
@@ -46,7 +45,7 @@ struct DockBotFrameClock<Content: View>: View {
         if let externalFrame {
             content(externalFrame)
         } else {
-            let moves = isActive && hostVisible && !hostResizing && !reduceMotion
+            let moves = isActive && hostVisible && !reduceMotion
             DockMotionTimeline(rate: 15, paused: !moves) { context in
                 let frame = DockBotIndicatorFrame(date: context.date, moves: moves)
                 content(frame).environment(\.dockBotIndicatorFrame, frame)

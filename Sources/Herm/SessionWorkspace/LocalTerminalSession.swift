@@ -571,6 +571,7 @@ final class TerminalOutputDelivery: Sendable {
                 return state.queued.removeFirst()
             }
             guard let work else { return }
+            HermPerformanceRecorder.mark("terminal.drainSlice")
             work()
             if DispatchTime.now().uptimeNanoseconds - start >= 2_000_000 { break }
         }

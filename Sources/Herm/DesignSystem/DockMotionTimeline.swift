@@ -1,6 +1,15 @@
 import AppKit
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var motionRecordingHost: DockMotionRecordingHost?
+}
+
+final class DockMotionRecordingHost: Sendable {
+    let name: String
+    init(_ name: String) { self.name = name }
+}
+
 /// Not nested: closures can only infer a context type that does not depend on their own content.
 struct DockMotionContext { let date: Date }
 
@@ -14,6 +23,7 @@ struct DockMotionTimeline<Content: View>: View {
     private let paused: Bool
     private let content: (DockMotionContext) -> Content
     @Environment(\.dockHostVisible) private var hostVisible
+    @Environment(\.motionRecordingHost) private var recordingHost
     @ObservedObject private var power = DockMotionPower.shared
     @State private var date = Date.now
 
@@ -30,7 +40,12 @@ struct DockMotionTimeline<Content: View>: View {
                 guard cadence > 0 else { return }
                 // A resumed timeline must not show the instant it stopped at until the first tick.
                 date = .now
-                await DockMotionClock.shared.run(rate: cadence) { date = $0 }
+                await DockMotionClock.shared.run(rate: cadence) { tick in
+                    if HermPerformanceRecorder.active, let recordingHost {
+                        HermPerformanceRecorder.markScoped(recordingHost.name, owner: recordingHost)
+                    }
+                    date = tick
+                }
             }
     }
 }

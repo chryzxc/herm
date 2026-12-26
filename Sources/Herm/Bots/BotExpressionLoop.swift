@@ -71,7 +71,6 @@ struct BotExpressionLoop: NSViewRepresentable {
     let id: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
-    @Environment(\.dockHostResizing) private var hostResizing
 
     func makeNSView(context: Context) -> BotExpressionLoopView { BotExpressionLoopView() }
 
@@ -82,7 +81,7 @@ struct BotExpressionLoop: NSViewRepresentable {
     func updateNSView(_ view: BotExpressionLoopView, context: Context) {
         view.configure(
             contents, frames: frames, phase: Double(BotAvatarPresentation.seed(for: id) % 1000) / 1000,
-            playing: hostVisible && !hostResizing && !reduceMotion)
+            playing: hostVisible && !reduceMotion)
     }
 
     static func dismantleNSView(_ view: BotExpressionLoopView, coordinator: ()) {
@@ -143,6 +142,9 @@ final class BotExpressionLoopView: NSView {
         play()
     }
 
+    // A recreated view (including a reveal) rejoins its identity's current frame.
+    private static let epoch = CACurrentMediaTime()
+
     private func play() {
         sprite.removeAnimation(forKey: Self.loopKey)
         guard playing else { return }
@@ -165,6 +167,7 @@ final class BotExpressionLoopView: NSView {
             zoom.duration = breath.half
             loop = zoom
         }
+        loop.beginTime = epoch
         loop.autoreverses = true
         loop.repeatCount = .infinity
         loop.timeOffset = phase * loop.duration * 2

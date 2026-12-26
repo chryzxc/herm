@@ -35,6 +35,17 @@ final class HermPerformanceRecorder: NSObject, ObservableObject {
         var subscriptions: [AnyCancellable] = []
     }
     private let sources = NSMapTable<AnyObject, WatchList>.weakToStrongObjects()
+    private var scopeNumbers: [ObjectIdentifier: Int] = [:]
+
+    /// A recording-local ordinal keeps per-model and per-host counts anonymous.
+    static func markScoped(_ name: String, owner: AnyObject) {
+        guard active else { return }
+        let key = ObjectIdentifier(owner)
+        let index = shared.scopeNumbers[key] ?? shared.scopeNumbers.count + 1
+        shared.scopeNumbers[key] = index
+        mark("\(name).\(index)")
+    }
+
     private var displayLink: CADisplayLink?
     private var directory: URL?
     private var startedAt: CFTimeInterval = 0
@@ -176,6 +187,7 @@ final class HermPerformanceRecorder: NSObject, ObservableObject {
             .appendingPathComponent("Library/Logs/Herm/Performance/\(stamp)", isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil
         else { return }
+        scopeNumbers.removeAll()
         directory = folder
         error = nil
         gaps = []
