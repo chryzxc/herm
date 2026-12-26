@@ -46,29 +46,22 @@ extension WorkspaceActivitySidebar {
         let failure = detail.lastFailureError
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 7) {
-                    kanbanMetadataPill(TaskWorkspacePresentation.title(for: lane), tint: lane.color)
-                    if let priority = detail.priority {
-                        kanbanMetadataPill("P\(priority)", tint: .dockSecondaryText)
-                    }
+                HStack(spacing: 8) {
                     if let assignee {
                         kanbanAssigneePill(assignee, presentation: presentation)
+                    } else {
+                        Text("Unassigned").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                    }
+                    Spacer(minLength: 0)
+                    if !showsHandoff, recovery == nil {
+                        kanbanNextStepBar(task, lane: lane, hasAssignee: assignee != nil)
                     }
                 }
-                kanbanModelMetadataRow(
-                    KanbanModelMetadataPresentation.make(
-                        taskModel: detail.modelOverride ?? task.modelOverride,
-                        taskProvider: detail.providerOverride ?? task.providerOverride,
-                        bot: presentation.bot(for: assignee)
-                    ))
                 if selectedMode == .tasks, lane == .running, let session = detail.sessionID ?? task.sessionID,
                     let conversation = kanbanSession(session)
                 {
                     KanbanChatButton(title: "Open session", session: conversation)
                         .buttonStyle(.dockLink)
-                }
-                if !showsHandoff, recovery == nil {
-                    kanbanNextStepBar(task, lane: lane, hasAssignee: assignee != nil)
                 }
             }
 
@@ -143,7 +136,16 @@ extension WorkspaceActivitySidebar {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            kanbanInspectorSection("Description") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Description")
+                        .dockFont(.navigation, weight: .semibold)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if let body = detail.body, !body.isEmpty {
+                        kanbanCopyButton(body, help: "Copy full description")
+                    }
+                }
                 if let body = detail.body, !body.isEmpty {
                     KanbanInspectorText(
                         text: body, role: .body, limit: 420, disclosureTitle: "Full description",
@@ -156,7 +158,6 @@ extension WorkspaceActivitySidebar {
                         .foregroundStyle(Color.dockMetadataText)
                 }
             }
-            kanbanFacts(task, detail: detail)
             if recovery == nil { kanbanDependencies(detail) }
             let attachments = detail.attachments ?? control.kanbanAttachments
             if !attachments.isEmpty { kanbanAttachmentSection(attachments) }
@@ -320,7 +321,8 @@ extension WorkspaceActivitySidebar {
                 }
                 if canComment {
                     Button("Comment") { kanbanInspectorTab = .activity }
-                        .buttonStyle(.dockSecondary)
+                        .buttonStyle(.dockLink)
+                        .dockFont(.metadata)
                 }
             }
             .disabled(pending)
@@ -335,7 +337,10 @@ extension WorkspaceActivitySidebar {
     // MARK: Facts
 
     @ViewBuilder
-    func kanbanFacts(_ task: KanbanTaskSummary, detail: KanbanTaskDetail) -> some View {
+    func kanbanFacts(
+        _ task: KanbanTaskSummary, detail: KanbanTaskDetail, presentation: KanbanBoardPresentation.Snapshot
+    ) -> some View {
+        let assignee = detail.assignee ?? task.assignee
         let projectName = task.projectID.flatMap { id in control.projects.first { $0.id == id }?.name }
         let workspace = KanbanInspectorPresentation.workspaceLabel(
             kind: detail.workspaceKind, path: detail.workspacePath ?? task.workspacePath)
@@ -344,9 +349,28 @@ extension WorkspaceActivitySidebar {
         let source = TaskSourceLink.find(in: detail.body ?? task.detail)
         let savedStatus = TaskSourceStatus.find(in: detail.body ?? task.detail)
         let tracking = TaskSourceTracking.Link(body: detail.body)
-        if !rows.isEmpty || workspace != nil || session != nil || !detail.skills.isEmpty || source != nil {
+        VStack(alignment: .leading, spacing: 16) {
+            kanbanInspectorSection("Execution") {
+                kanbanModelMetadataRow(
+                    KanbanModelMetadataPresentation.make(
+                        taskModel: detail.modelOverride ?? task.modelOverride,
+                        taskProvider: detail.providerOverride ?? task.providerOverride,
+                        bot: presentation.bot(for: assignee)
+                    ))
+                if let assignee { kanbanAssigneePill(assignee, presentation: presentation) }
+            }
             kanbanInspectorSection("Task details") {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let board = detail.boardSlug ?? task.boardSlug {
+                        kanbanFactRow("Board") { Text(verbatim: board) }
+                    }
+                    if let branch = detail.branchName {
+                        kanbanFactRow("Branch") {
+                            Text(verbatim: branch)
+                        } trailing: {
+                            kanbanCopyButton(branch, help: "Copy branch name")
+                        }
+                    }
                     if let source { kanbanSourceRow(source, tracking: tracking) }
                     if let savedStatus {
                         kanbanFactRow("Saved source status") {
@@ -445,7 +469,21 @@ extension WorkspaceActivitySidebar {
     {
         var rows: [KanbanFactRow] = []
         if let projectName { rows.append(KanbanFactRow(label: "Project", value: projectName)) }
-        if let branch = detail.branchName { rows.append(KanbanFactRow(label: "Branch", value: branch)) }
+        if detail.hasRuns { rows.append(KanbanFactRow(label: "Runs", value: String(detail.runs.count))) }
+        if let date = task.latestEventAt {
+            rows.append(
+                KanbanFactRow(label: "Board event", value: date.formatted(date: .abbreviated, time: .shortened)))
+        }
+        if let duration = KanbanInspectorPresentation.leadTime(
+            created: detail.createdAt ?? task.createdAt, completed: detail.completedAt ?? task.completedAt)
+        {
+            rows.append(
+                KanbanFactRow(
+                    label: "Lead time",
+                    value: duration.formatted(
+                        .units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)))
+            )
+        }
         if let step = detail.currentStepKey ?? task.currentStepKey {
             rows.append(KanbanFactRow(label: "Step", value: step))
         }
@@ -592,19 +630,26 @@ extension WorkspaceActivitySidebar {
     }
 
     @ViewBuilder
-    func kanbanInspectorMoveMenu(_ task: KanbanTaskSummary) -> some View {
+    func kanbanInspectorStatus(_ task: KanbanTaskSummary, lane: KanbanLane) -> some View {
+        let title = TaskWorkspacePresentation.title(for: lane)
         let moves = kanbanInspectorMoveTargets(task)
-        if !moves.isEmpty {
-            DockMenu(outlined: true) {
+        if moves.isEmpty {
+            kanbanMetadataPill(title, tint: lane.color)
+        } else {
+            DockMenu {
                 TaskMoveOptions(targets: moves) { moveFromTaskInspector(task, to: $0) }
             } label: {
-                HStack(spacing: 5) {
-                    DockIcon(.arrowRight, size: 12, color: .dockSecondaryText)
-                    Text("Move to")
-                    DockIcon(.caretDown, size: 10, color: .dockMetadataText)
+                HStack(spacing: 4) {
+                    Text(title)
+                    DockIcon(.caretDown, size: 10)
                 }
+                .dockPill(tint: lane.color)
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
             }
-            .fixedSize()
+            .buttonStyle(.dockHover)
+            .help("Move task to another lane")
+            .accessibilityLabel("Status: \(title). Move task to another lane")
         }
     }
 
@@ -655,7 +700,7 @@ extension WorkspaceActivitySidebar {
             Button("Copy branch name", icon: .gitBranch) { copyToPasteboard(branch) }
         }
         Button("Copy task ID", icon: .copy) { copyToPasteboard(task.id) }
-        Button("Refresh details", icon: .arrowsClockwise) { loadSelectedKanbanDetail(task) }
+        Button("Copy task title", icon: .copy) { copyToPasteboard(detail.title) }
         if control.canMutateKanbanTask(.delete, task: task, scoped: scoped) {
             Divider()
             Button("Delete task…", icon: .trash, role: .destructive) { requestKanbanAction(task, action: .delete) }
@@ -709,8 +754,11 @@ struct KanbanInspectorText: View {
                             .dockFont(role)
                             .lineLimit(4)
                     }
-                    DisclosureGroup(disclosureTitle, isExpanded: $isExpanded) { fullText }
-                        .dockFont(.metadata, weight: .medium)
+                    if isExpanded { fullText }
+                    Button(isExpanded ? "Show less" : disclosureTitle, icon: isExpanded ? .caretUp : .caretDown) {
+                        isExpanded.toggle()
+                    }
+                    .buttonStyle(.dockLink)
                 }
             } else {
                 fullText
@@ -743,11 +791,11 @@ struct KanbanInspectorText: View {
 /// Adds a comment to a task from the Activity tab. Hermes records it on the task thread and the
 /// worker reads it, which is how a person steers a Bot mid-task.
 struct KanbanCommentComposer: View {
+    @Binding var text: String
     let isAvailable: Bool
     let isRefreshing: Bool
     let isPending: Bool
     let submit: (String, @escaping () -> Void) -> Void
-    @State private var text = ""
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 

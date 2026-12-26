@@ -9,11 +9,15 @@ struct WorkspaceActivitySidebarTests {
     @Test func kanbanInspectorRendersLongContentAtMinimumWidth() throws {
         let text = String(repeating: "Confirm the handoff owner before moving the card to Ready.\n\n", count: 12)
         let task = KanbanTaskSummary(
-            id: "inspector", boardSlug: "default", title: "Confirm task handoff", status: "blocked",
+            id: "t_12345678", boardSlug: "default",
+            title: "Confirm the release handoff and document the outstanding review decisions", status: "blocked",
             detail: text, priority: "2", assignee: nil)
         var detail = KanbanTaskDetail(
             id: task.id, boardSlug: task.boardSlug, title: task.title, body: text, status: task.status,
             priority: task.priority, assignee: nil, runs: [])
+        detail.branchName = "feature/review-handoff"
+        detail.createdAt = Date(timeIntervalSince1970: 1_750_000_000)
+        detail.workflowTemplateID = "release-review"
         detail.hasComments = true
         detail.hasEvents = true
         detail.hasRuns = true
@@ -27,6 +31,7 @@ struct WorkspaceActivitySidebarTests {
             initialMode: .kanban, agentUpdateService: HermesUpdateService())
         let snapshot = KanbanBoardPresentation.makeSnapshot(tasks: [task], bots: [])
         let tabs = [
+            ("panel", AnyView(sidebar.kanbanDetailPanel(task, presentation: snapshot).frame(height: 640))),
             (
                 "overview",
                 AnyView(
@@ -34,7 +39,11 @@ struct WorkspaceActivitySidebarTests {
                         task, detail: detail, lane: .blocked, presentation: snapshot, handoff: nil,
                         isRefreshingHandoff: false))
             ),
-            ("activity", AnyView(sidebar.kanbanActivitySection(task, detail, isRefreshing: false))),
+            (
+                "activity",
+                AnyView(sidebar.kanbanActivitySection(task, detail, isRefreshing: false, draft: .constant("")))
+            ),
+            ("details", AnyView(sidebar.kanbanFacts(task, detail: detail, presentation: snapshot))),
         ]
         for (name, tab) in tabs {
             for scheme in [ColorScheme.light, .dark] {

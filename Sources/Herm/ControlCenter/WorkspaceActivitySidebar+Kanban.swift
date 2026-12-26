@@ -689,14 +689,7 @@ extension WorkspaceActivitySidebar {
     }
 
     func kanbanMetadataPill(_ value: String, tint: Color) -> some View {
-        Text(value)
-            .dockFont(.compactStatus, weight: .semibold)
-            .foregroundStyle(tint)
-            .lineLimit(1)
-            .dockPadding(.horizontal, 7)
-            .dockPadding(.vertical, 4)
-            .background(tint.opacity(0.10))
-            .clipShape(Capsule())
+        Text(value).dockPill(tint: tint)
     }
 
     func kanbanAssigneePill(
@@ -712,13 +705,7 @@ extension WorkspaceActivitySidebar {
             Text(assignee)
                 .lineLimit(1)
         }
-        .dockFont(.compactStatus, weight: .semibold)
-        .foregroundStyle(Color.dockSecondaryText)
-        .dockPadding(.leading, 3)
-        .dockPadding(.trailing, 8)
-        .dockPadding(.vertical, 3)
-        .background(Color.dockSecondaryText.opacity(0.10))
-        .clipShape(Capsule())
+        .dockPill(tint: .dockSecondaryText)
     }
 
     func kanbanModelMetadataRow(_ metadata: KanbanModelMetadataPresentation) -> some View {
@@ -764,52 +751,51 @@ extension WorkspaceActivitySidebar {
             && (task.latestEventAt == nil
                 || (detail.events.last?.createdAt ?? .distantPast) >= (task.latestEventAt ?? .distantPast))
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(detail.title)
-                        .dockFont(.pageTitle, weight: .semibold)
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .lineLimit(3)
-                    HStack(spacing: 7) {
-                        Text(detail.id)
-                            .dockFont(.compactStatus, weight: .regular, design: .monospaced)
-                            .foregroundStyle(Color.dockMetadataText)
-                            .textSelection(.enabled)
-                        kanbanCopyButton(detail.id, help: "Copy task ID")
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    kanbanInspectorStatus(task, lane: lane).fixedSize()
+                    if let priority = detail.priority ?? task.priority {
+                        kanbanMetadataPill("P\(priority)", tint: .dockSecondaryText)
+                            .accessibilityLabel("Priority \(priority)")
                     }
-                    .dockFont(.metadata, weight: .medium)
-                    DockChipFlow(spacing: 6) {
+                    Text(verbatim: detail.id)
+                        .dockFont(.compactStatus, design: .monospaced)
+                        .foregroundStyle(Color.dockMetadataText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(detail.id)
+                    kanbanCopyButton(detail.id, help: "Copy task ID · \(detail.id)")
+                    Spacer(minLength: 0)
+                    DockToolGroup {
                         if kanbanEditIdentity(task) != nil, kanbanRecovery(for: task, lane: lane) == nil {
-                            Button("Edit task", icon: .pencilSimple) { requestKanbanEdit(task) }
-                                .buttonStyle(.dockSecondary)
+                            DockIconButton(icon: .pencilSimple, label: "Edit task") { requestKanbanEdit(task) }
                                 .disabled(
                                     !control.canMoveKanbanTasks || control.isActionPending(control.kanbanWriteID(task)))
                         }
-                        AttachToChatMenu(pill: true) { ChatContext(kanbanTask: task) }
-                        kanbanInspectorMoveMenu(task)
+                        AttachToChatMenu(icon: true) { ChatContext(kanbanTask: task) }
+                        DockIconButton(icon: .arrowsClockwise, label: "Refresh details", isBusy: isRefreshing) {
+                            loadSelectedKanbanDetail(task)
+                        }
+                        DockMenu {
+                            kanbanDetailActions(task, detail: detail, lane: lane)
+                        } label: {
+                            DockIconButtonLabel(icon: .dotsThree, hasBackground: false)
+                        }
+                        .buttonStyle(.dockHover)
+                        .fixedSize()
+                        .help("Task actions")
+                        .accessibilityLabel("Task actions")
+                        DockIconButton(icon: .x, label: "Close task details") {
+                            if inspectedGatewayTask != nil { onClose() } else { selectedKanbanTask = nil }
+                        }
                     }
                 }
-                Spacer(minLength: 8)
-                HStack(spacing: 2) {
-                    DockMenu {
-                        kanbanDetailActions(task, detail: detail, lane: lane)
-                    } label: {
-                        kanbanDetailHeaderIcon(.dotsThree)
-                    }
-                    // `.borderlessButton` drops custom labels on macOS, leaving only the indicator.
-                    .buttonStyle(.dockHover)
-                    .fixedSize()
-                    .help("Task actions")
-                    .accessibilityLabel("Task actions")
-                    Button {
-                        if inspectedGatewayTask != nil { onClose() } else { selectedKanbanTask = nil }
-                    } label: {
-                        kanbanDetailHeaderIcon(.x)
-                    }
-                    .buttonStyle(.dockHover)
-                    .help("Close")
-                    .accessibilityLabel("Close task details")
-                }
+                Text(verbatim: detail.title)
+                    .dockFont(.pageTitle, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .lineLimit(3)
+                    .help(detail.title)
+                    .textSelection(.enabled)
             }
             .foregroundStyle(Color.dockSecondaryText)
             .dockPadding(.horizontal, 16)
@@ -819,7 +805,7 @@ extension WorkspaceActivitySidebar {
             HStack(spacing: 2) {
                 ForEach(KanbanInspectorTab.allCases) { tab in
                     DockTabButton(
-                        title: tab.rawValue, icon: tab == .overview ? .fileText : .clockCounterClockwise,
+                        title: tab.rawValue,
                         isSelected: kanbanInspectorTab == tab, fillsWidth: true
                     ) { kanbanInspectorTab = tab }
                 }
@@ -830,53 +816,54 @@ extension WorkspaceActivitySidebar {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Task details tabs")
 
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 16) {
-                    if isCurrentDetail, let error = control.kanbanDetailError, !error.isEmpty {
-                        HStack(spacing: 8) {
-                            DockIcon(.warning)
-                            Text(error).lineLimit(3)
-                            Spacer()
-                            Button("Retry") { loadSelectedKanbanDetail(task) }
-                                .buttonStyle(.dockCompact)
+            KanbanInspectorBody { draft in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if isCurrentDetail, let error = control.kanbanDetailError, !error.isEmpty {
+                            HStack(spacing: 8) {
+                                DockIcon(.warning)
+                                Text(error).lineLimit(3)
+                                Spacer()
+                                Button("Retry") { loadSelectedKanbanDetail(task) }
+                                    .buttonStyle(.dockCompact)
+                            }
+                            .dockFont(.metadata)
+                            .foregroundStyle(Color.dockWarning)
                         }
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockWarning)
-                    }
-                    if isCurrentDetail, control.loadingKanbanDetailTaskID == task.id {
-                        HStack(spacing: 7) {
-                            DockLoadingIndicator().controlSize(.small)
-                            Text("Refreshing task details…")
-                        }
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockMetadataText)
-                    }
 
-                    if kanbanInspectorTab == .overview {
-                        kanbanOverviewContent(
-                            task, detail: detail, lane: lane, presentation: presentation,
-                            handoff: hasCurrentHandoff ? detail.handoff : nil, isRefreshingHandoff: isRefreshing)
-                    } else {
-                        kanbanActivitySection(
-                            task,
-                            detail,
-                            isRefreshing: isRefreshing
-                        )
-                        .task(id: "\(scoped):\(board ?? ""):\(detail.id):\(hostVisible)") {
-                            guard hostVisible else { return }
-                            // ponytail: 4s poll of task details; Hermes has no per-task push stream.
-                            while !Task.isCancelled, !["done", "archived"].contains(task.status.lowercased()) {
-                                try? await Task.sleep(for: .seconds(4))
-                                if Task.isCancelled { break }
-                                await control.refreshKanbanTaskQuietly(task, scoped: scoped)
+                        if kanbanInspectorTab == .overview {
+                            kanbanOverviewContent(
+                                task, detail: detail, lane: lane, presentation: presentation,
+                                handoff: hasCurrentHandoff ? detail.handoff : nil, isRefreshingHandoff: isRefreshing)
+                        } else if kanbanInspectorTab == .details {
+                            kanbanFacts(task, detail: detail, presentation: presentation)
+                        } else {
+                            kanbanActivitySection(
+                                task,
+                                detail,
+                                isRefreshing: isRefreshing, draft: draft
+                            )
+                            .task(id: "\(scoped):\(board ?? ""):\(detail.id):\(hostVisible)") {
+                                guard hostVisible else { return }
+                                // ponytail: 4s poll of task details; Hermes has no per-task push stream.
+                                while !Task.isCancelled, !["done", "archived"].contains(task.status.lowercased()) {
+                                    try? await Task.sleep(for: .seconds(4))
+                                    if Task.isCancelled { break }
+                                    await control.refreshKanbanTaskQuietly(task, scoped: scoped)
+                                }
                             }
                         }
                     }
+                    .dockPadding(16)
+                    .frame(maxWidth: 700, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .dockPadding(20)
-                .frame(maxWidth: kanbanInspectorTab == .overview ? .infinity : 700, alignment: .topLeading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .id(kanbanInspectorTab)
             }
+            .id(identity)
+            .id(control.clientBindingGeneration)
+            .id(control.projectProfileID)
+            .id(ObjectIdentifier(control))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .disclosureGroupStyle(DockDisclosureGroupStyle())
@@ -922,7 +909,7 @@ extension WorkspaceActivitySidebar {
     }
 
     func kanbanActivitySection(
-        _ task: KanbanTaskSummary, _ detail: KanbanTaskDetail, isRefreshing: Bool
+        _ task: KanbanTaskSummary, _ detail: KanbanTaskDetail, isRefreshing: Bool, draft: Binding<String>
     ) -> some View {
         let scoped = selectedMode == .tasks
         let canComment = control.canRunKanbanMutation(.comment, task: task, scoped: scoped)
@@ -931,8 +918,9 @@ extension WorkspaceActivitySidebar {
                 kanbanBlockExplanation(
                     why, title: kanbanBlockTitle(detail, lane: KanbanBoardPresentation.lane(for: task.status)))
             }
-            kanbanInspectorSection("Comments (\(detail.comments.count))") {
+            kanbanInspectorSection(detail.hasComments ? "Comments (\(detail.comments.count))" : "Comments") {
                 KanbanCommentComposer(
+                    text: draft,
                     isAvailable: canComment,
                     isRefreshing: isRefreshing,
                     isPending: control.isActionPending(control.kanbanWriteID(task))
@@ -974,6 +962,7 @@ extension WorkspaceActivitySidebar {
                 kanbanActivityHistory(detail)
             }
         }
+        .foregroundStyle(Color.dockPrimaryText)
     }
 
     @ViewBuilder
@@ -999,7 +988,10 @@ extension WorkspaceActivitySidebar {
 
     private func kanbanActivityHistory(_ detail: KanbanTaskDetail) -> some View {
         Group {
-            DisclosureGroup("Event timeline (\(detail.events.count))", isExpanded: $kanbanTimelineExpanded) {
+            DisclosureGroup(
+                detail.hasEvents ? "Event timeline (\(detail.events.count))" : "Event timeline",
+                isExpanded: $kanbanTimelineExpanded
+            ) {
                 if detail.events.isEmpty {
                     Text(detail.hasEvents ? "No events were recorded." : "Hermes did not return the event timeline.")
                         .dockFont(.metadata)
@@ -1018,7 +1010,9 @@ extension WorkspaceActivitySidebar {
                 }
             }
             .id(detail.id)
-            DisclosureGroup("Run history (\(detail.runs.count))", isExpanded: $kanbanRunsExpanded) {
+            DisclosureGroup(
+                detail.hasRuns ? "Run history (\(detail.runs.count))" : "Run history", isExpanded: $kanbanRunsExpanded
+            ) {
                 kanbanRunHistory(detail)
             }
             .id(detail.id)
@@ -1180,18 +1174,6 @@ extension WorkspaceActivitySidebar {
         !kanbanTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    func kanbanDetailHeaderIcon(_ name: Ph) -> some View {
-        DockIcon(name)
-            .dockFont(.body, weight: .semibold)
-            .foregroundStyle(Color.dockSecondaryText)
-            .frame(width: 28, height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous).dockSurfaceFill(
-                    Color.dockSurface2.opacity(0.6))
-            )
-            .contentShape(Rectangle())
-    }
-
     func kanbanActionTitle(for action: KanbanTaskAction) -> String {
         switch action {
         case .complete: "Mark Done"
@@ -1211,4 +1193,12 @@ extension WorkspaceActivitySidebar {
         case .delete: .trash
         }
     }
+}
+
+// Keep an unsent reply across tab changes, scoped to this inspector instance.
+private struct KanbanInspectorBody<Content: View>: View {
+    @State private var draft = ""
+    @ViewBuilder let content: (Binding<String>) -> Content
+
+    var body: some View { content($draft) }
 }

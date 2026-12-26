@@ -1,8 +1,18 @@
+import Foundation
 import Testing
 
 @testable import Herm
 
 struct KanbanInspectorPresentationTests {
+    @Test func leadTimeRequiresOrderedRecordedDates() {
+        let start = Date(timeIntervalSince1970: 100)
+        let end = start.addingTimeInterval(5400)
+        #expect(KanbanInspectorPresentation.leadTime(created: start, completed: end) == .seconds(5400))
+        #expect(KanbanInspectorPresentation.leadTime(created: end, completed: start) == nil)
+        #expect(KanbanInspectorPresentation.leadTime(created: nil, completed: end) == nil)
+        #expect(KanbanInspectorPresentation.leadTime(created: start, completed: nil) == nil)
+    }
+
     @Test func inspectorExplainsTheInitialBlockedMarkerWithoutRewritingHumanText() {
         #expect(
             KanbanInspectorPresentation.readableEventNote("initial_status", kind: "blocked")

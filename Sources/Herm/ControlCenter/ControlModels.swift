@@ -958,6 +958,7 @@ struct KanbanTaskInspection: Equatable {
 enum KanbanInspectorTab: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case activity = "Activity"
+    case details = "Details"
 
     var id: String { rawValue }
 }

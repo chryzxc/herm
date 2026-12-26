@@ -102,7 +102,7 @@ struct KanbanBoardPresentationTests {
     }
 
     @Test func inspectorTabsAreStableAndReadable() {
-        #expect(KanbanInspectorTab.allCases.map(\.rawValue) == ["Overview", "Activity"])
+        #expect(KanbanInspectorTab.allCases.map(\.rawValue) == ["Overview", "Activity", "Details"])
     }
 
     @Test func menuAndDragDestinationsRespectAvailableActions() {

@@ -4,6 +4,11 @@ import Foundation
 /// Pure so the rules are tested without a view; the host still filters by what
 /// the installed Hermes supports.
 enum KanbanInspectorPresentation {
+    static func leadTime(created: Date?, completed: Date?) -> Duration? {
+        guard let created, let completed, completed >= created else { return nil }
+        return .seconds(completed.timeIntervalSince(created))
+    }
+
     static func readableEventNote(_ note: String?, kind: String?) -> String? {
         if note == "initial_status", kind == "blocked" { return "This task was created in Blocked." }
         return note
