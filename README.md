@@ -25,11 +25,30 @@
 2. Download **Herm.dmg** from [Releases](https://github.com/chryzxc/herm/releases/latest), open it and drag Herm into Applications.
 3. Open Herm and follow the welcome guide to check your connection, choose a bot and customize the notch. To connect another backend, open **Settings → Gateway → Add gateway**. [Compare local, remote, SSH and Cloud connections](docs/guide.md#local-vs-remote-backends).
 
+Open **Settings → Updates** to check Herm and Hermes Agent separately. Nightly updates show the installed and available commits even when the version stays the same. **Save DMG** downloads another channel without changing the running app.
+
 Double-tap **⌘** to open or close the workspace. Press **⌥ Space** for a quick message or **⌥ ⇧ Space** to talk. Change shortcuts in **Settings → General**.
 
-Herm keeps visible workspace and notch animations moving on battery. It requests fewer frames in Low Power Mode and when another app has focus. Animation timing and agent work stay independent of the frame rate.
+Herm keeps visible workspace and notch animations moving on battery and while you resize panes. It requests fewer frames in Low Power Mode and when another app has focus. Animation timing and agent work stay independent of the frame rate. Hiding the Office scene or status bar pauses their music or simulator checks. Playback and running simulators continue.
+
+## Office
+
+Open **Office** and select a gateway to monitor its bots beside the 3D scene.
+Click **1 active** to center the only working or blocked bot. With several active bots,
+choose one from the count menu or step through them with the arrows.
+**Work** shows current assignments, open Kanban lanes and recent activity. Select a lane to inspect its tasks.
+
+In **Chats**, open a bot’s main chat, expand **Sessions** for its loaded conversations, or select a group chat.
+Search by bot, session title, group or member. Use **Load older sessions** to search further back.
+Opening a bot chat or session also selects it in the gateway’s workspace. **All gateways** provides a read-only overview.
+
+## Workspace status bar
+
+Turn on **Settings → Status bar** to see task counts, upcoming events and peak gateway usage. The gear menu’s **Enabled only** filter shows your current choices. On a local gateway, enable **Git branch**, **Changed files** or **Behind upstream** to open Source Control from the bar. Hover for details, including staged and untracked counts. In a narrow window, **+N** opens the remaining items.
 
 ## The notch
+
+Use the bell in **Tasks** to start a quiet period. Choose **Review digest** from the bell menu to see updates by chat, profile and time. Select a completed chat to read its reply.
 
 Hover over the side notch or top island to see which sessions need a decision, which are running and which have replies you haven’t opened. Pick a session to answer it, or switch to **Quota** for provider limits and reset times. **Quick message** keeps your workspace draft intact.
 
@@ -41,7 +60,13 @@ Hover over the side notch or top island to see which sessions need a decision, w
 
 ## Chats and inspector tabs
 
-In **All**, each section scrolls beneath its own fixed header. Choose **Agents & Groups** above the chat list to see group conversations and expand each agent’s sessions. Its **…** menu shows every agent as a grid in the conversation area, with each agent’s model, fallback, skills and MCP servers; right-click an agent for **Agent settings**. An agent’s main chat shows the agent’s avatar and name in the toolbar, with **Agent settings** in its **…** menu. Use **Chat tiles** in the sidebar title row to scan active conversations, or filter the list by bot, project or unread replies. Session rows show the provider mark of the model each chat used. Drag a chat into the conversation area to work in up to three columns. Each column keeps its own tabs and composer. The inspector follows the selected conversation. Click **Maximize workspace** beside the inspector toggle, or drag the divider all the way toward the chat, to fill the window with the inspector; the chat floats at the bottom right, and **Restore chat** brings the side-by-side layout back.
+Open an HTML file in the inspector to see the rendered page. Choose **Source** to inspect the markup or edit it in Files. The offline preview supports inline styles, scripts and embedded images. It cannot load neighboring files or network resources. Local HTML previews support up to 2 MiB. The gateway limit is 256 KiB. Local PDFs, office documents and media use macOS Quick Look. Gateway tabs can display images and PDFs directly from the remote file.
+
+Herm prepares recent and pinned chats while you're idle. Reopening the window reuses unchanged messages and picks up edits made while it was hidden. When you switch chats, you can read cached messages while Herm checks for updates. If a reply is still streaming, Herm shows your prompt and its images once as the reply continues. Session actions become available once Hermes Agent confirms the conversation. Herm prepares older messages ahead of your scroll and adds them in small batches to keep your place. Message icons stay visible and their controls activate when scrolling stops.
+
+If Herm loses contact with a chat’s automation, its goal, loop or heartbeat shows **Last known** in amber. Controls become available again when Herm confirms the current status.
+
+In **All**, each section scrolls beneath its own fixed header. Choose **Agents & Groups** above the chat list to see group conversations and expand each agent’s sessions. Its **…** menu shows every agent as a grid in the conversation area, with each agent’s model, fallback, skills and MCP servers; right-click an agent for **Agent settings**. An agent’s main chat shows the agent’s avatar and name in the toolbar, with **Agent settings** in its **…** menu. Use **Chat tiles** in the sidebar title row to scan active conversations, or filter the list by bot, project or unread replies. Unread badges appear only when Herm confirms at least one unread reply. Session rows show the provider mark of the model each chat used. Drag a chat into the conversation area to work in up to three columns. To open two group chats together, drag the second group from **Agents & Groups** onto the first and choose **Add as tab** or **New column**. Each column keeps its own tabs and composer. The inspector follows the selected conversation. Click **Maximize workspace** beside the inspector toggle, or drag the divider all the way toward the chat, to give the inspector the chat’s space; the chat list stays, the chat floats at the bottom right, and **Restore chat** brings the side-by-side layout back.
 
 A finished response shows its message first, then one line with its steps, pull requests, commits and test result. On the latest reply that line also says what is still running in the background, or the last step taken. Messages to other bots stay visible above it. Click the line for when each step ran, lines changed, anything that failed and the sites a web search found. Subagents appear under the step that started them, with their latest activity, model, tokens and time on a shared timeline. Click one to open its activity.
 
@@ -115,6 +140,10 @@ Switch between **Pull requests**, **Issues** and **Repositories** in the toolbar
 
 Turn a suggestion from **Tasks → To plan** into a task when you’re ready. Assign it to a bot on its gateway, track it on [Kanban](docs/guide.md#kanban), or attach it to a chat. Pin frequently used pages from the sidebar’s **…** menu.
 
+Open a Kanban card to read or copy the full description in **Overview**, reply and follow runs in **Activity**, or check the board, branch, model and timing in **Details**. Use the pencil to edit, the chat icon to attach the card, and the status dropdown to move it between available lanes. You can switch tabs without losing an unsent comment. Completed cards show lead time from creation to completion when both dates are available.
+
+Hover over toolbar icons for their action names. In Issues, the paired bubbles open the issue chat menu and the single bubble attaches the issue to a chat. Calendar uses the same attachment icon. The copy icon beside a commit, message, trace field or automation output confirms with a checkmark.
+
 **Calendar** puts scheduled runs and active Kanban work beside optional Mac events and reminders. Select a day to plan it in chat.
 
 | Tasks grouped by status | Calendar in Week view |
@@ -141,9 +170,15 @@ Choose a skin in **Settings → Appearance**. See the workspace in [dark and lig
 
 ## How it works
 
-On battery, in Low Power Mode, or with remote gateways, Herm checks rosters and session lists less often. Live replies, approvals and animations continue while agents run.
+On battery, in Low Power Mode, or with remote gateways, Herm checks rosters and session lists less often. Live replies, approvals and animations continue while agents run. Stopped workers leave the collapsed activity list and their clocks stop. Expand the turn to see the duration when available.
+
+You can press Send as soon as you paste an image. Herm waits for the attachment to finish preparing. In a group, Send waits for uploads to the selected room. If an upload fails, the draft stays available.
+
+Automatic quota checks space out retries for absent providers. Use **Refresh** in Quota to check immediately.
 
 Hermes Agent runs the agents and owns sessions, profiles, memory and schedules. Herm keeps local preferences, queued drafts and review notes. Controls depend on what the connected gateway supports. See [Integrations](docs/guide.md#integrations-workspace), [compatibility checks](docs/guide.md#hermes-compatibility-tracker) and [current limitations](docs/guide.md#current-limitations).
+
+In **Integrations**, use **Discover** to install skills and plugins or add MCP servers. Herm opens the installed entry once Hermes Agent confirms it in the inventory. Filter by **Updates available** to review new versions. Plugin updates that request more permissions show the changes before approval.
 
 ### Privacy
 

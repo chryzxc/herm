@@ -9,6 +9,10 @@ attachments in Markdown, exercises older history already in memory and compares
 the same rich reply in short and long conversations. Each phase reports native
 input, layout and display work, the slowest individual step, main-thread CPU,
 page changes, anchor corrections and Markdown section mounts.
+For history, compare the distance and clipped steps in `workspace_history_scroll`
+alongside rows revealed. A clipped step had less than the requested 108 points
+of scrollable content remaining before the next batch arrived. The eight
+deliberate jumps toward the edge count toward distance only.
 It also reports the elapsed pause between inputs, including the requested 8 ms
 sleep. For a separate display-link run on an attached screen, set
 `HERM_WORKSPACE_PROFILE_DISPLAY_LINK=1` to record callback gaps and missed
@@ -76,6 +80,22 @@ fix matched the runs with it, and the later ones coincided with heavy system
 load. With the fix, the worst history-paging steps still reached 27–112 ms in
 layout. Release and live frame delivery remain unmeasured.
 
+## Opening and returning to the workspace
+
+The launcher starts the workspace preference read alongside the two activity
+archive reads. The worker reading Bot activity builds its lookup index before
+passing both to the main actor. Once the profile and connection are ready, a
+foreground load with an empty session list can read the live list and the first
+stored page together. Publication still waits for the live list and checks the
+profile and load generation. Quiet refreshes stay sequential, and legacy pin
+writes finish before a stored page can report pin state.
+
+Hiding the workspace cancels prefetch and unfinished file summaries. On return,
+the transcript checks the session, revision, preview, streaming identity, and
+mounted and nearby ranges. A match reuses the row descriptions already held by
+the pane. An interrupted summary forces a rebuild. Either path resumes prefetch
+once. The panel keeps its hosting view attached between presentations.
+
 ## Session switching — work in progress
 
 Session switching retains a bounded in-memory preview of recently loaded messages
@@ -88,13 +108,33 @@ When leaving a chat at the bottom, the pane remembers row identities, revisions
 and measured heights for recent sessions. On return it can start with the rows
 that covered two viewports at the same size. A changed reply, a new viewport
 size or insufficient measured coverage falls back to the usual opening window.
+When no measured tail is available, Herm checks the latest four rows of a
+paged or cached chat for long replies. It scans at most 32 KiB per reply for
+line breaks, starting with the newest row. As soon as the estimate spans
+two screens, Herm keeps that row and every newer row. If the measured height
+falls short of two screens, Herm restores the usual 12-row window before
+revealing the transcript. Saved reading anchors still take priority. During
+positioning, Markdown measures each section but waits to attach native views
+until the clip reaches its destination. Full keyboard access and accessibility
+continue to keep all sections mounted.
 
 The first recent-session publication can warm two selected-profile transcripts
 while the older inventory is still loading. Reads remain sequential and wait for
 input to settle. A preloaded preview can paint before unread review when a complete
 dated page matches the selected session and profile, its activity matches the
 current index, and the reader's seen timestamp covers the page. The fresh resume
-still reviews unread replies and confirms session actions.
+still reviews unread replies and confirms session actions. A complete dated
+page can establish coverage even when it contains more than 120 rows. The
+check covers every row in the response, including dates outside the preview.
+
+The workspace cache keeps up to eight previews, 36 messages per preview and
+a 16 MiB total cost budget. When it fills, background reads can replace only
+idle speculative entries. Running chats take priority, followed by pins and
+newer activity. A matching index costs no additional history reads. For a
+newly cached idle chat, a utility worker prepares ordinary Markdown and inline
+formatting in the existing render caches. Work is limited to the latest four
+rows and 96 KiB of reply text per chat. Input, foreground reads or an invalidated
+entry stop further preparation. No AppKit views are built during preload.
 
 Opt-in `HERMES_DOCK_DEBUG_LOGS=1` or `--perf-trace` metrics record selection,
 connection, resume, history fetch and projection, parsing, publication, and native
@@ -105,9 +145,10 @@ loaded rows with no more than two local pages left. A paired Release baseline an
 switch latency for the larger buffer remain to be measured.
 
 The opt-in production transcript fixture runs five cold/cached pairs each for
-prose, code, tool-heavy history, and a session switch with streaming state. It
-uses controlled 30 ms resume and 10 ms history-read delays; fixture timings
-are not live Hermes or physical-display measurements:
+prose, code, tool-heavy history, and a session switch with streaming state.
+Each sample ends after layout is accepted and the transcript is revealed.
+It uses controlled 30 ms resume and 10 ms history-read delays. Live Hermes
+latency and physical frame delivery require separate measurements.
 
 ```sh
 HERM_SESSION_PROFILE=1 swift test -c release --disable-automatic-resolution --no-parallel \
@@ -119,6 +160,49 @@ readiness. The `session_index` stages record publication of recents, the complet
 inventory, and the first sidebar snapshot with rows. Compare the stages on the
 same profile in cold and warm Release launches, and use `session_open`'s
 `fresh_layout` for transcript readiness.
+
+### Cold start, reopening and switching chats — 27 December 2026
+
+The changes apply in every power mode. A temporary Debug harness replayed
+the same synthetic inputs with Low Power Mode off and nominal thermal state
+at the start of each run. Two sets ran in opposite orders, before/after/after/before
+then after/before/before/after. The paired builds used the same prebuilt
+dependencies. Times are milliseconds, with p95 calculated by nearest rank.
+
+| Stage | Samples per version | Median before | Median after | p95 before | p95 after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial session list | 32 | 89.5 | 49.1 | 96.6 | 53.9 |
+| Reopen retained transcript | 40 | 10.2 | 9.9 | 17.0 | 15.5 |
+| Switch to a cached chat | 80 | 48.6 | 29.5 | 75.0 | 44.7 |
+| Switch to an uncached chat | 80 | 77.4 | 69.8 | 100.3 | 113.8 |
+
+* The initial list starts after profile resolution with a fresh model, 100
+  sessions, an immediate connection, and 45 ms live and 35 ms stored reads.
+  Timing ends at index task completion. Launching the process, loading real
+  archives, and fading out the startup screen are outside this measurement.
+  The fade now uses the shared 200 ms transition in place of 450 ms.
+* The reopen fixture toggles host visibility on a retained SwiftUI transcript
+  with 2,200 messages. It runs layout and display until the coordinator resumes
+  and verifies the same scroll offset. It excludes OS window activation.
+  The separate model-only check went from one row projection and 28 turn inputs
+  to zero of each on unchanged resumes.
+* Each switch starts at selection and ends with a revealed, accepted native
+  layout. The fixture covers prose, code, tool-heavy threads and streaming
+  with the mock delays described above. Each version has 20 cold and cached
+  pairs per scenario. The median number of native section mount changes on
+  cached return fell from 88.5 to 28. On a first open it rose from 26 to 30.
+
+The mixed run showed a higher p95 for uncached opens. Two tool-heavy opens
+took 117 and 126 ms in the same pass. A separate replay of 32 tool-heavy pairs
+per version showed an uncached median of 76.7 → 83.0 ms and a p95 of
+146.8 → 126.4 ms. Median time to the first history response was 44.8 → 45.8 ms.
+The remaining work through reveal took 30.9 → 35.7 ms. These timings vary between
+passes. Tool-heavy cache misses still need profiling on a live workspace.
+
+The next live measurements should separate process startup, profile resolution,
+gateway connection, and resume from layout. A cache miss still waits for session
+ownership before reading fresh history. These results do not measure real gateway
+latency or frames delivered to the display.
 
 ## Conversation scroll geometry and paging — 24 November 2026
 
@@ -1314,3 +1398,177 @@ Found by reading the code; no before-and-after trace exists yet.
   seconds at most (`DockScrollRedrawHold`). Replies and tool steps never wait.
 - Matching workers to steps reads the saved worker list once per pass, and not at
   all when no step is mounted.
+
+## Battery and motion replays — 26 December 2026
+
+Compared the working tree with `3f98b888` on AC. These are synthetic checks of
+individual paths. They do not measure battery life, system energy or app FPS.
+
+| Workload | Baseline | Working tree |
+| --- | ---: | ---: |
+| Capture 256 KiB stdout with empty stderr | 1,292 ms | 3.09 ms |
+| Capture empty stdout | 49.1 ms | 3.83 ms |
+| Match 20 unrelated calls against 500 saved workers | 548 µs | 77 µs |
+| Same fixture with one reported worker ID | 832 µs | 390 µs |
+| Four inventories of 1,000 unchanged Markdown files at 2.1 s intervals | 4 walks | 1 walk |
+| Nine quota readers, with 1 / 4 / 9 present | 180 / 180 / 180 reads | 52 / 100 / 180 reads |
+| Hidden retained panel with a visible sibling, 1.5 s | 24 callbacks | 0 callbacks |
+
+Process and worker timings used isolated optimized Swift builds. Process times
+are medians of three captures. Worker times are medians of five batches of 200
+lookups with synthetic call metadata. Other tests were running on the machine.
+The quota replay advanced a synthetic clock through twenty 30-second polls.
+Every present reader ran on every poll. An explicit refresh bypasses backoff.
+
+Two AppKit windows played a synthetic 36-frame strip. During 100 sampled
+resize steps across eight simulated power, focus and Low Power Mode settings,
+the resizing layer went from no installed animation at any sample to an
+animation at all 100. Its displayed frame changed at 97 samples. The non-key
+window kept advancing. Hiding paused the layer and reveal reused the same time
+origin. In the separate retained-panel replay, a visible sibling received 24
+callbacks while the panel was hidden. On reveal the panel received 23.
+
+A second retained-window replay used mock music and simulator replies with
+accelerated intervals of 250 and 500 ms. In a 1.1-second hidden sample, polling
+fell from five music reads and two simulator checks to zero for each. Both
+resumed on reveal. No real player or simulator was controlled.
+
+With four chats receiving 100 deltas apiece, an always-visible chat published
+100 updates. The chat opened halfway through published 51 including catch-up.
+The other two published none during streaming. The ten-profile approval fixture
+used 22 RPCs for an initial scan plus one targeted change, down from 40 for two
+full scans. A one-profile change still requires both active and approval reads.
+The ten-second silent-gateway check remains in place.
+
+Three quick workspace visibility cycles with one watched pull request used
+35 mock requests before and five after rescheduling from the last completed
+read. The fixture had one page per collection. Four simulated local terminals
+delivered 64 KiB each in 512 total slices in round-robin order, with no extra
+slices during the following 250 ms. The Office map projection took 6–7 µs
+per update with 40 simulated agents and 21–23 µs with 120, over 2,000 updates
+each with fixed or moving positions. This excludes RealityKit and GPU work.
+Terminal delivery and scene update rates are unchanged.
+
+The Debug workspace replay (`HERM_WORKSPACE_PROFILE=1`, display link off)
+used two windows, four active sessions, 3,500 sidebar entries and 2,200
+messages. Each phase had 144 synthetic scroll steps.
+
+| Phase | Work p95 | Work p99 | Gap before next step p95 |
+| --- | ---: | ---: | ---: |
+| Loaded, quiet | 5.74 ms | 6.58 ms | 10.13 ms |
+| Short reply | 4.58 ms | 5.33 ms | 10.14 ms |
+| Loaded, busy | 4.73 ms | 5.98 ms | 10.55 ms |
+| Loading older history, busy | 4.22 ms | 6.26 ms | 47.05 ms |
+
+Work includes input handling, layout and drawing. The gap includes an 8 ms
+requested sleep and time waiting to run again. History loaded 26 pages.
+The separate agent directory replay reached 24–27 ms p95 per step. Both the
+history gap and directory cost warrant a matched Release check. This run has
+no matching baseline and cannot establish an improvement or a regression.
+
+A separate Debug run with `HERM_WORKSPACE_PROFILE_DISPLAY_LINK=1` reported
+p95 callback gaps of 57–68 ms against an expected 8.33 ms interval. Busy history
+work reached 20.91 ms p95 and 39.34 ms p99 in that run. The runs differed in
+instrumentation and timing. These gaps need investigation in a matched Release
+trace before drawing conclusions about visible frame delivery.
+
+For diagnosis, the recorder assigns anonymous ordinals to stream flushes
+(`stream.flush`) and each host’s motion callbacks (`workspace.tick`,
+`notch.tick`). Isolate `office.musicRead`, `simulator.poll`,
+`pullRequest.watchRead`, `office.sceneUpdate` and `terminal.drainSlice` in
+separate runs. They count operations, not energy. Keep the recorder off during
+idle power comparisons because its display link generates work.
+
+A matched Release comparison on AC, battery and battery with Low Power Mode
+remains open. Alternate builds at least three times per condition with identical
+display, thermal and gateway workloads. Use ten-minute idle runs without builds
+or indexing. Measure CPU, wakeups, GPU, disk, RPCs and energy for the app,
+helpers, WindowServer, Hermes Agent and whole system. Separately compare frame
+and input latency percentiles, hitches, first text and approval delivery.
+
+### Older message controls in Low Power Mode
+
+Newly mounted history footers now draw their usual icons while the transcript
+suspends hit testing. At rest only visible footers need to build the buttons,
+tooltips and menus. Already active controls stay mounted. Building all offscreen
+controls on settle produced a separate 53 ms pause in a prototype.
+
+The same temporary Debug replay measured two runs per version on AC with Low
+Power Mode enabled, in before, after, after, before order. Each busy history
+phase revealed 81 messages over 144 steps with 26 anchor corrections. These
+numbers pool the 52 steps per version that added message bodies. The gap runs
+from synchronous drawing until the main actor resumes, including the requested
+8 ms sleep. CPU is main-thread time within that gap.
+
+| Background workload | Median gap before → after | p95 gap before → after | Median CPU before → after |
+| --- | ---: | ---: | ---: |
+| Compiler idle | 52.5 → 40.0 ms | 82.0 → 57.2 ms | 50.6 → 37.0 ms |
+| Concurrent build | 71.5 → 44.8 ms | 102.6 → 71.1 ms | 66.0 → 41.5 ms |
+
+With the compiler idle, the other 236 steps had a median gap of 9.7 ms in
+both versions. The largest gains were on history insertion. Background load
+varied, and the replay does not measure displayed FPS or physical input latency.
+Long pauses remain. The workspace test now reports these gaps and whole-step
+timings under `workspace_history_step`, grouping steps with a message body
+evaluation or anchor correction separately. Keep the synchronous work metric
+for attribution.
+
+### Opening long chats in Low Power Mode — 26 December 2026
+
+A temporary harness used the session switch fixture with the same Debug objects
+and a switch for the smaller opening window. It ran the original, changed,
+changed and original logic in that order. Low Power Mode was enabled and thermal
+state was nominal at the start of each pass. Each pass included five cold and
+cached pairs per scenario on a mock gateway with 30 ms resume and 10 ms page
+delays. Times run from selection through the first accepted transcript layout.
+
+| Median over 10 pairs per case | Cold, 12 rows | Cold, 4 rows | Cached return before | Cached return after |
+| --- | ---: | ---: | ---: | ---: |
+| Prose | 297 ms | 201 ms | 166 ms | 180 ms |
+| Code | 278 ms | 174 ms | 82 ms | 62 ms |
+| Tool-heavy | 338 ms | 198 ms | 203 ms | 174 ms |
+| Switching while streaming | 269 ms | 185 ms | 289 ms | 250 ms |
+| All 40 pairs per version | 287 ms | 192 ms | 190 ms | 177 ms |
+
+The cold layout improved across all four scenarios. Cached returns reused a
+single measured row in both versions and varied in both directions. Separate
+unpaired test runs under changing machine load were slower after the changes
+(133 to 183 ms cold and 74 to 163 ms cached). The paired comparison isolates
+the opening window. It does not measure startup cache hit rates or establish a
+live Release latency. Preload tests separately confirm Markdown reuse, cache
+invalidation and no duplicate read on an unchanged index.
+
+### Smaller history batches during motion — 26 December 2026
+
+The transcript prepares a page within three screens of the edge. During a
+gesture it can start mounting within two and a half screens, with up to two
+ready rows per update. Layout counts toward the 16 ms interval, with at least
+4 ms after the anchor lands. At the edge or at rest the limit remains four.
+The overlapping window reuses change-summary inputs until the session, message
+revision, preview or streaming identity changes. Adjacent Markdown preserves
+the same leading and trailing spaces as the visible reply.
+
+A temporary Debug replay of the workspace fixture used matched builds with
+these changes off, on, on, off. Low Power Mode was enabled, thermal state was
+nominal, the compiler was idle and display-link sampling was off. All four
+history phases traversed 105,396 points and 81 older rows without clipping.
+The gap includes the requested 8 ms sleep between drawing and resuming input.
+Pool two 144-step runs per version for percentiles and counts.
+
+| Busy history | Before | After |
+| --- | ---: | ---: |
+| Median gap when adding rows | 31.4 ms | 21.1 ms |
+| p95 gap when adding rows | 46.4 ms | 36.3 ms |
+| p95 gap across all steps | 33.7 ms | 29.3 ms |
+| Gaps over 25 ms across 288 steps | 43 | 22 |
+| Anchor corrections per run | 26 | 46 |
+| Mean main-thread CPU per run | 1,645 ms | 1,723 ms |
+
+More frequent batches cost about 5% more main-thread CPU in this phase.
+The median gap across all steps stayed at 10.1 ms. In a separate comparison
+where compilation resumed during the runs, the p95 gap across all steps went
+from 35.6 to 38.1 ms. With display-link sampling and heavy compilation, p95
+callback gaps were 64–67 ms across both versions. One changed run reached the
+buffer edge. The follow-up display-link pair traversed different distances,
+so it cannot establish a frame-rate gain. Physical frame delivery remains
+unverified.

@@ -85,6 +85,10 @@ scrollback pages older than the stored transcript read directly from the Bot arc
 The coordinator requests a refill before its mounted window reaches the oldest loaded rows.
 For large disjoint prepends, the combined array is built off the main actor and
 adopted only if the transcript revision, owner and cursor are still current.
+On a foreground open with an empty session list, Herm requests the live list
+and the first stored page concurrently after connecting. The profile and load
+generation must still match before publication. Background refresh and pending
+legacy pin migration keep their original read order.
 The first recent-session publication starts a bounded warm-up for two chats.
 Working sessions take priority over pins, known main chats and recents.
 Sidebar refreshes can replace a cached tail when activity changes. Background
@@ -153,8 +157,9 @@ and applies only if the turn, transcript, and row identities are still current.
 Failed reads back off to 24 seconds without extending the idle deadline.
 Switching sessions or shutting down cancels the watch.
 `ConversationMessageWindow` sets 16-message preparation batches, a 12-message
-initial window, and a 36-row backstop with visible-row protection. The
-coordinator installs at most four prepared rows per layout and yields after each
+default initial window, and a 36-row backstop with visible-row protection.
+An opening tail can be shorter if its measured height covers two viewports.
+The coordinator installs at most four prepared rows per layout and yields after each
 anchor lands. A nearly exhausted viewport can land a smaller ready prefix.
 Published transcript snapshots retain only mounted rows and the adjacent
 Markdown preparation window. Hermes remains the history owner. Stored image

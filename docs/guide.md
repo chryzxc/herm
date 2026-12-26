@@ -1829,14 +1829,21 @@ MCP servers, and Messaging. Loaded counts appear beside each tab. Narrow windows
 use a category menu. A purpose line explains the selected inventory, followed by
 its runtime summary and search/scope/status controls.
 
-The inventory uses a responsive card grid. Cards group the name, short description,
-status, source and available update, with a visible selection contour. Connector
-cards and details show the HTTPS logo supplied by the Hermes catalog when it can
-be displayed; otherwise they show a known service glyph or the category icon.
-Messaging uses platform glyphs. Other entries use their category icon. Image
-failures never prevent browsing or invent integration state.
+Search **Tools** by toolset or individual tool name and **Connectors** by
+service or account label. **MCP servers** supports enabled and disabled filters.
+Rows and details show catalog logos, macOS app icons or bundled brand marks
+when available. Colored symbols identify other integrations.
+Rows show source, status and update information when available. On narrow
+screens these details move below the name.
 
-Selecting an entry opens a resizable detail pane beside the grid when the work area
+Choose **Discover** to install a skill or plugin or add an MCP preset. After
+Hermes confirms the item in the inventory, Herm opens it under **Installed**.
+Check its settings before starting a new session. In Skills, use **Check for
+updates** and filter by **Updates available**. In Plugins, **Check and update
+plugin** can install a newer version. Review any additional permissions before
+approving and follow the restart instructions if shown.
+
+Selecting an entry opens a resizable detail pane beside the list when the work area
 is at least 800pt wide; the library stays active without dimming. Smaller windows
 show details with Back navigation. The title and search controls stay stable above
 both panes at wide sizes. Pending edits block selection and closing. Details retain
@@ -1844,7 +1851,7 @@ existing management actions, metadata, secure credential fields and messaging
 setup. Search, discovery and status filters remain independent per category.
 
 Headers and diagnostic slots remain stable across loading, empty, unavailable, and
-stale states. Cards open details; management actions belong to the detail pane. Counts
+stale states. Rows open details. Management actions belong to the detail pane. Counts
 appear only after reads.
 
 Unsaved forms offer Save and Discard and lock category, profile, search, and item
