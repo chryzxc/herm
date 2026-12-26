@@ -1,6 +1,10 @@
 import Foundation
 
 extension DockModel {
+    var canRefreshSessionControl: Bool {
+        isHermesConnected && !isGatewayNetworkOffline && sessionActionsReady && !isRestoringSession
+    }
+
     func sessionControlKey(sessionID: String, profileID: String?) -> String {
         "\(profileID ?? "")|\(sessionID)"
     }
@@ -34,7 +38,9 @@ extension DockModel {
     private func publishSessionControl(_ snapshot: HermesSessionControl?, sessionID: String, profileID: String?) {
         let owner = sessionControlKey(sessionID: sessionID, profileID: profileID)
         let isStale = snapshot == nil
-        if let snapshot, sessionControl != snapshot { sessionControl = snapshot }
+        // Retain last-known automation only for the session that supplied it.
+        let next = snapshot ?? (sessionControlOwner == owner ? sessionControl : nil)
+        if sessionControl != next { sessionControl = next }
         if sessionControlOwner != owner { sessionControlOwner = owner }
         if sessionControlStale != isStale { sessionControlStale = isStale }
     }
@@ -42,7 +48,7 @@ extension DockModel {
     /// Runs a tray action through `session.control`, applies the snapshot Hermes returns, and submits
     /// the follow-up prompt when Hermes asks for one (resuming a goal kicks off its next turn).
     func runSessionControlAction(_ action: HermesSessionControl.Action) async {
-        guard sessionActionsReady, let sessionID, !sessionID.isEmpty else { return }
+        guard canRefreshSessionControl, !sessionControlStale, let sessionID, !sessionID.isEmpty else { return }
         let profileID = sessionProfileID ?? profileScopeID
         let generation = sessionResumeGeneration
         do {

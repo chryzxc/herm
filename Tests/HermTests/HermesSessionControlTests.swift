@@ -74,6 +74,41 @@ struct HermesSessionControlTests {
         #expect(updates == 2)
     }
 
+    @MainActor @Test func automationWaitsForALiveSessionAndKeepsOnlyItsOwnLastKnownStatus() async {
+        let client = SessionControlReadClient()
+        let model = DockModel(loadArchives: false, rpcClient: client)
+        defer { model.shutdown() }
+        model.sessionID = "one"
+        let profile = model.sessionProfileID ?? model.profileScopeID
+        #expect(!model.canRefreshSessionControl)
+        model.isHermesConnected = true
+        model.sessionTranscriptLoadState = .loading
+        #expect(!model.canRefreshSessionControl)
+        model.sessionTranscriptLoadState = .ready
+        model.isRestoringSession = true
+        #expect(!model.canRefreshSessionControl)
+        model.isRestoringSession = false
+        #expect(model.canRefreshSessionControl)
+
+        let control: [String: Any] = [
+            "revision": "one", "goal": NSNull(), "loop": NSNull(),
+            "heartbeat": ["prompt": "Watch", "status": "active", "interval_seconds": 60, "fire_count": 1],
+        ]
+        model.applySessionControlEvent(["control": control], sessionID: "one")
+        client.reply = [:]
+        await model.refreshSessionControl(sessionID: "one", profileID: profile)
+        #expect(model.sessionControlStale)
+        #expect(model.sessionControl?.heartbeat?.status == "active")
+        let requests = client.requests
+        await model.runSessionControlAction(.heartbeatPause)
+        #expect(client.requests == requests)
+
+        model.sessionID = "two"
+        await model.refreshSessionControl(sessionID: "two", profileID: profile)
+        #expect(model.sessionControl == nil)
+        #expect(model.sessionControlStale)
+    }
+
     @Test func trayActionsFollowHermesStatus() {
         typealias Action = HermesSessionControl.Action
         #expect(Action.available(goalStatus: "active") == [.goalPause, .goalClear])
@@ -92,11 +127,15 @@ private final class SessionControlReadClient: HermesRPCClientProtocol {
     static let emptyControl: [String: Any] = [
         "control": ["revision": "", "goal": NSNull(), "loop": NSNull(), "heartbeat": NSNull()]
     ]
+    var requests = 0
     var reply = emptyControl
     var onEvent: ((String, [String: Any]) -> Void)?
 
     func connect() async throws {}
     func close() {}
-    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] { reply }
+    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        requests += 1
+        return reply
+    }
     func fetchHTTP(_ path: String) async throws -> [String: Any] { [:] }
 }

@@ -10,17 +10,14 @@ struct ComposerSessionControlView: View {
         let _ = presentationRevision
         let sessionID = model.sessionID
         let profileID = model.sessionProfileID ?? model.profileScopeID
-        let owner = "\(profileID ?? "")|\(sessionID ?? "")|\(hostVisible)"
+        let canRefresh = model.canRefreshSessionControl
+        let owner = "\(profileID ?? "")|\(sessionID ?? "")|\(hostVisible)|\(canRefresh)"
         VStack(alignment: .leading, spacing: 4) {
             if let sessionID,
                 model.sessionControlOwner == model.sessionControlKey(sessionID: sessionID, profileID: profileID)
             {
-                if model.sessionControlStale {
-                    Text("Session automation unavailable or out of date")
-                        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                        .dockPadding(.horizontal, 8)
-                }
                 if let snapshot = model.sessionControl {
+                    let isStale = model.sessionControlStale || !canRefresh
                     if let goal = snapshot.goal {
                         let status =
                             goal.lastVerdict == "blocked"
@@ -32,7 +29,7 @@ struct ComposerSessionControlView: View {
                             details: [goal.title, goal.pausedReason, goal.waitBarrier?.reason, goal.lastReason]
                                 .compactMap { $0 }.filter { !$0.isEmpty } + goal.subgoals,
                             actions: HermesSessionControl.Action.available(goalStatus: goal.status),
-                            isEnabled: model.sessionActionsReady, run: model.runSessionControlAction)
+                            isStale: isStale, run: model.runSessionControlAction)
                     }
                     if let loop = snapshot.loop {
                         let timing = loop.maxTicks > 0 ? " · \(loop.ticksFired)/\(loop.maxTicks) runs" : ""
@@ -43,7 +40,7 @@ struct ComposerSessionControlView: View {
                                 loop.deferredByGoal ? "Waiting for goal" : nil, loop.pausedReason,
                             ].compactMap { $0 },
                             actions: HermesSessionControl.Action.available(loopStatus: loop.status),
-                            isEnabled: model.sessionActionsReady, run: model.runSessionControlAction)
+                            isStale: isStale, run: model.runSessionControlAction)
                     }
                     if let heartbeat = snapshot.heartbeat {
                         ComposerAutomationRow(
@@ -53,7 +50,7 @@ struct ComposerSessionControlView: View {
                                 "Runs: \(heartbeat.fireCount)",
                             ],
                             actions: HermesSessionControl.Action.available(heartbeatStatus: heartbeat.status),
-                            isEnabled: model.sessionActionsReady, run: model.runSessionControlAction)
+                            isStale: isStale, run: model.runSessionControlAction)
                     }
                 }
             }
@@ -63,7 +60,8 @@ struct ComposerSessionControlView: View {
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionProfileID),
                 DockModel.change(model.$profileScopeID), DockModel.change(model.$sessionControlOwner),
                 DockModel.change(model.$sessionControl), DockModel.change(model.$sessionControlStale),
-                DockModel.change(model.$sessionTranscriptLoadState))
+                DockModel.change(model.$isHermesConnected), DockModel.change(model.$isRestoringSession),
+                DockModel.change(model.networkPath.$status), DockModel.change(model.$sessionTranscriptLoadState))
         ) { _ in presentationRevision &+= 1 }
         .task(id: owner) {
             guard hostVisible, let sessionID, !sessionID.isEmpty else { return }
@@ -72,7 +70,11 @@ struct ComposerSessionControlView: View {
                 model.sessionControlOwner = nil
                 model.sessionControlStale = false
             }
-            while !Task.isCancelled {
+            guard canRefresh else {
+                if model.sessionControl != nil, !model.sessionControlStale { model.sessionControlStale = true }
+                return
+            }
+            while !Task.isCancelled, model.canRefreshSessionControl {
                 await model.refreshSessionControl(sessionID: sessionID, profileID: profileID)
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
             }
@@ -84,7 +86,7 @@ private struct ComposerAutomationRow: View {
     let title: String
     let details: [String]
     let actions: [HermesSessionControl.Action]
-    let isEnabled: Bool
+    let isStale: Bool
     let run: (HermesSessionControl.Action) async -> Void
     @State private var expanded = false
     /// The action in flight: its icon shows progress and the row ignores repeats until it finishes.
@@ -98,7 +100,12 @@ private struct ComposerAutomationRow: View {
                 } label: {
                     HStack(spacing: 8) {
                         DockIcon(expanded ? .caretDown : .caretRight, size: 10, color: .dockMetadataText)
-                        Text(title).dockFont(.body).foregroundStyle(Color.dockSecondaryText).lineLimit(1)
+                        if isStale {
+                            DockIcon(.warningCircle, size: 13, color: .dockWarning).accessibilityHidden(true)
+                        }
+                        Text(isStale ? "Last known · \(title)" : title)
+                            .dockFont(.body).foregroundStyle(isStale ? Color.dockWarning : Color.dockSecondaryText)
+                            .lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .dockPadding(.horizontal, 8)
@@ -106,6 +113,7 @@ private struct ComposerAutomationRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.dockHover)
+                .help(isStale ? "Controls are disabled until Herm can refresh this status." : title)
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 ForEach(actions, id: \.self) { action in
                     DockIconButton(
@@ -120,7 +128,7 @@ private struct ComposerAutomationRow: View {
                             pending = nil
                         }
                     }
-                    .disabled(pending != nil || !isEnabled)
+                    .disabled(pending != nil || isStale)
                 }
             }
             .dockPadding(.trailing, actions.isEmpty ? 0 : 6)
