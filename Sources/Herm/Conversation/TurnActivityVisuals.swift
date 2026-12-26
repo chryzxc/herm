@@ -199,8 +199,8 @@ struct SubagentLanes: Equatable {
 
     static func end(_ worker: HermesSubagent) -> Date? {
         guard !worker.isRunning else { return nil }
-        return worker.completedAt
-            ?? worker.durationSeconds.flatMap { seconds in worker.startedAt?.addingTimeInterval(seconds) }
+        guard let start = worker.startedAt, let duration = worker.elapsed(at: start) else { return nil }
+        return start.addingTimeInterval(duration)
     }
 
     /// Nil when the worker finished without a reported end.
@@ -531,13 +531,7 @@ private struct SubagentWorkerRow: View, Equatable {
     }
 
     private func status(_ state: DockStatusIconState, label: String?, now: Date) -> String {
-        let elapsed =
-            worker.isRunning
-            ? worker.startedAt.map { now.timeIntervalSince($0) }
-            : worker.durationSeconds
-                ?? SubagentLanes.end(worker).flatMap { end in
-                    worker.startedAt.map { end.timeIntervalSince($0) }
-                }
+        let elapsed = worker.elapsed(at: now)
         // Running and finished read from the icon and time; anything else is named.
         let label = [.running, .complete].contains(state) && elapsed != nil ? nil : label
         return [label, elapsed.map(BotDispatchCard.clock)].compactMap { $0 }.joined(separator: " · ")

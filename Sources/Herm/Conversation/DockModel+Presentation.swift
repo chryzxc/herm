@@ -587,10 +587,16 @@ extension DockModel {
         let calls = calls()
         // Most chats with saved workers have none in the rows on screen; `displayedSubagents` copies them all.
         guard !calls.isEmpty else { return [:] }
+        let callIDs = Set(calls.map(\.id))
+        let reported = calls.contains {
+            $0.startedSubagentIDs?.isEmpty == false || $0.startedSubagentGoals?.isEmpty == false
+                || $0.managedSubagent != nil
+        }
+        if !reported && !hasSpawnedWorker(for: callIDs) { return [:] }
         let displayed = displayedSubagents
         var result = startedWorkers(for: calls, displayed: displayed)
         let named = Set(result.values.joined().map(\.id))
-        let spawned = Self.spawnedWorkers(displayed, for: Set(calls.map(\.id)))
+        let spawned = Self.spawnedWorkers(displayed, for: callIDs)
         for (callID, workers) in spawned where result[callID] == nil {
             let unnamed = workers.filter { !named.contains($0.id) }
             if !unnamed.isEmpty { result[callID] = unnamed }
@@ -633,6 +639,11 @@ extension DockModel {
             if !workers.isEmpty { result[call.id] = workers }
         }
         return result
+    }
+
+    private func hasSpawnedWorker(for ids: Set<String>) -> Bool {
+        func matches(_ agent: HermesSubagent) -> Bool { agent.spawnCallID.map(ids.contains) == true }
+        return activeSubagents.contains(where: matches) || sessionAgents.contains(where: matches)
     }
 
     /// Workers grouped by the visible tool call that started them.

@@ -325,26 +325,33 @@ final class ConversationScrollController {
         didSet {
             guard isConcealed != oldValue else { return }
             applyConcealment()
+            finishDeferredMountsIfReady()
             resizeObserver?.rebaseScrollReporting()
         }
     }
     var allowsOccludedPreparationForTesting = false
     var markdownMeasurementContext: NativeMarkdownDocumentContainerView.MeasurementContext?
     var preparedPage: ConversationPreparedPage?
-    // Prepending moves the rows before AppKit can correct the clip origin. Keep the
-    // existing section views through that intermediate viewport, then mount at the landing.
+    // Opening a transcript and prepending history both lay out an intermediate
+    // viewport. Measure immediately, but attach TextKit views at the final offset.
     var isLandingHistoryPage = false {
         didSet {
-            guard oldValue, !isLandingHistoryPage else { return }
-            let documents = deferredDocuments.allObjects
-            deferredDocuments.removeAllObjects()
-            for document in documents where document.window != nil { document.historyPageDidLand() }
+            if oldValue && !isLandingHistoryPage { finishDeferredMountsIfReady() }
         }
     }
     private let deferredDocuments = NSHashTable<NativeMarkdownDocumentContainerView>.weakObjects()
 
+    private func finishDeferredMountsIfReady() {
+        guard !isConcealed, !isLandingHistoryPage else { return }
+        let documents = deferredDocuments.allObjects
+        deferredDocuments.removeAllObjects()
+        for document in documents where document.window != nil && document.scrollController === self {
+            document.historyPageDidLand()
+        }
+    }
+
     func deferSectionMounts(in document: NativeMarkdownDocumentContainerView) -> Bool {
-        guard isLandingHistoryPage else { return false }
+        guard isConcealed || isLandingHistoryPage else { return false }
         deferredDocuments.add(document)
         return true
     }
@@ -1085,6 +1092,16 @@ struct TurnActivityView: View, Equatable {
     var dispatches: [String: BotActivityRecord] = [:]
     /// Workers keyed by the tool call that started them; they list under that step.
     var workers: [String: [HermesSubagent]] = [:]
+
+    static func liveWorkers(_ groups: [String: [HermesSubagent]]) -> [String: [HermesSubagent]] {
+        var live: [String: [HermesSubagent]] = [:]
+        for (callID, workers) in groups {
+            let running = workers.filter { $0.isRunning && ($0.spawnCallID ?? callID) == callID }
+            if !running.isEmpty { live[callID] = running }
+        }
+        return live
+    }
+
     /// What each working DM's Bot is doing, keyed by record id.
     var botLiveSteps: [String: String] = [:]
     /// Bots this session messaged that are still working, shown in the huddle.
@@ -1193,9 +1210,7 @@ struct TurnActivityView: View, Equatable {
                 let foldedCalls = messages.isEmpty ? activity : folded.flatMap(\.calls)
                 let outcomes = TurnOutcomes(foldedCalls)
                 // Once a turn folds, a running worker stays under the step that started it only.
-                let openWorkers = workers.filter { callID, started in
-                    started.contains { $0.isRunning && ($0.spawnCallID ?? callID) == callID }
-                }
+                let openWorkers = Self.liveWorkers(workers)
                 ForEach(messages) { card($0).dockPadding(.vertical, DockSpacing.micro) }
                 if !folded.isEmpty {
                     HStack {

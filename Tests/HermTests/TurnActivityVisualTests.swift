@@ -42,6 +42,36 @@ struct TurnActivityVisualTests {
         #expect(digest.counts.map(\.count) == [1, 2])
     }
 
+    @Test func stoppedWorkersLeaveTheLiveClock() throws {
+        let end = base.addingTimeInterval(20)
+        let peer = HermesSubagent(id: "peer", goal: "B", status: "running", startedAt: base)
+        for raw in ["cancelled", "aborted", "interrupted", "completed", "failed"] {
+            let status = try #require(DockModel.canonicalAgentStatus(raw))
+            let stopped = HermesSubagent(id: "a", goal: "A", status: status, startedAt: base, completedAt: end)
+            #expect(!stopped.isRunning)
+            #expect(SubagentLanes.end(stopped) == end)
+            let lanes = try #require(SubagentLanes([stopped, peer]))
+            let later = base.addingTimeInterval(40)
+            #expect(lanes.range(stopped, live: true, now: later) == 0...0.5)
+            #expect(lanes.range(peer, live: true, now: later) == 0...1)
+            #expect(stopped.elapsed(at: later) == 20)
+            #expect(peer.elapsed(at: later) == 40)
+            #expect(TurnActivityView.liveWorkers(["step": [stopped, peer]]) == ["step": [peer]])
+            var final = peer
+            final.status = "completed"
+            final.durationSeconds = 40
+            #expect(TurnActivityView.liveWorkers(["step": [stopped, final]]).isEmpty)
+            let settled = try #require(SubagentLanes([stopped, final]))
+            #expect(settled.range(stopped, live: false, now: later.addingTimeInterval(50)) == 0...0.5)
+            var missing = stopped
+            missing.completedAt = nil
+            #expect(missing.elapsed(at: later) == nil)
+            missing.startedAt = nil
+            missing.durationSeconds = 20
+            #expect(missing.elapsed(at: later) == 20)
+        }
+    }
+
     @Test func workerLanesUseReportedTimesOnly() throws {
         let done = HermesSubagent(
             id: "a", goal: "A", status: "completed", startedAt: base, durationSeconds: 10)
@@ -111,6 +141,11 @@ struct TurnActivityVisualTests {
         #expect(loop.autoreverses && loop.repeatCount == .infinity)
         view.configure(image, frames: BotExpressionStrip.frames, phase: 0.5, playing: false)
         #expect(view.sprite.animation(forKey: BotExpressionLoopView.loopKey) == nil)
+        view.configure(image, frames: BotExpressionStrip.frames, phase: 0.5, playing: true)
+        view.setFrameSize(CGSize(width: 44, height: 44))
+        view.layoutSubtreeIfNeeded()
+        let resumed = try #require(view.sprite.animation(forKey: BotExpressionLoopView.loopKey))
+        #expect(resumed.beginTime == loop.beginTime && resumed.timeOffset == loop.timeOffset)
     }
 
     #if DEBUG

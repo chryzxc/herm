@@ -309,7 +309,15 @@ struct AgentEvent: Identifiable, Equatable, Codable {
 struct HermesSubagent: Identifiable, Equatable, Codable {
     /// Still working: Hermes hasn't reported a terminal status.
     var isRunning: Bool {
-        !["completed", "complete", "done", "failed", "error", "cancelled"].contains(status.lowercased())
+        !DockModel.isTerminalAgentStatus(status)
+    }
+
+    func elapsed(at now: Date) -> TimeInterval? {
+        if !isRunning, let durationSeconds, durationSeconds.isFinite, durationSeconds >= 0 {
+            return durationSeconds
+        }
+        guard let startedAt, let end = isRunning ? now : completedAt, end >= startedAt else { return nil }
+        return end.timeIntervalSince(startedAt)
     }
 
     let id: String
@@ -1263,6 +1271,12 @@ struct ImageAttachment: Identifiable {
     let image: NSImage
     let fileURL: URL
     var ownsTemporaryFile = false
+    var staging: Task<Void, Error>?
+
+    func waitForStaging() async throws {
+        try await staging?.value
+        try Task.checkCancellation()
+    }
 
     var fileName: String { fileURL.lastPathComponent }
 }

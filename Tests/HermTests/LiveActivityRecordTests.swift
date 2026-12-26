@@ -20,6 +20,21 @@ struct LiveActivityRecordTests {
         model.receiveGatewayEvent(type, params: ["session_id": session, "profile": "profile", "payload": payload])
     }
 
+    @Test func unrelatedCallsSkipHistoryButStoredSpawnStillLinks() {
+        let model = model()
+        model.sessionAgents = (0..<500).map {
+            HermesSubagent(id: "w\($0)", goal: "Review", status: "complete")
+        }
+        let calls = (0..<20).map {
+            ActiveToolCall(id: "c\($0)", name: "read_file", input: "", context: "", startedAt: .now, isComplete: true)
+        }
+        #expect(model.workers(for: calls).isEmpty)
+        model.sessionAgents[499].spawnCallID = "c19"
+        #expect(model.workers(for: calls)["c19"]?.first?.id == "w499")
+        model.activeSubagents = [HermesSubagent(id: "w499", goal: "Live", status: "running")]
+        #expect(model.workers(for: calls).isEmpty)
+    }
+
     @Test func workerStaysUnderTheCallThatStartedIt() {
         let model = model()
         model.synthesizeSubagent(toolCallID: "call", args: ["goal": "Build the feature"])

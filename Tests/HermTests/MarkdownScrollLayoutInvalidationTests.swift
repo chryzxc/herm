@@ -75,6 +75,27 @@ import Testing
         #expect(document.sectionMeasurementCount == measurements)
     }
 
+    @Test func concealedSessionMountsOnlyAfterBothPositionCorrectionsFinish() {
+        let fixture = makeFixture()
+        guard !NSApp.isFullKeyboardAccessEnabled else { return }
+        let document = fixture.container
+        let controller = ConversationScrollController()
+        controller.clipView = fixture.scroll.contentView
+        document.scrollController = controller
+        let mounts = document.viewportMountChanges
+        controller.isConcealed = true
+        fixture.scroll.contentView.scroll(to: NSPoint(x: 0, y: fixture.height * 0.4))
+        #expect(document.viewportMountChanges == mounts)
+        controller.isLandingHistoryPage = true
+        fixture.scroll.contentView.scroll(to: NSPoint(x: 0, y: fixture.height * 0.8))
+        controller.isLandingHistoryPage = false
+        #expect(document.viewportMountChanges == mounts)
+        controller.isConcealed = false
+        #expect(document.viewportMountChanges > mounts)
+        #expect(document.mountedSectionViews.contains { $0.frame.intersects(document.visibleRect) })
+        #expect(fixture.scroll.alphaValue == 1)
+    }
+
     @Test func firstIdealSizeProbeUsesThePreparedHistoryWidth() {
         let source = String(repeating: "Prepared history paragraph. ", count: 100)
         let key = MarkdownRenderKey(messageID: UUID(), contentRevision: 1, themeRevision: DockThemeRuntime.revision)

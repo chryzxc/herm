@@ -199,15 +199,23 @@ extension DockModel {
         if known.goal == "Hermes subagent" { agent.goal = row.goal }
         agent.model = row.model ?? known.model
         agent.startedAt = known.startedAt ?? row.startedAt
+        agent.completedAt = row.completedAt ?? known.completedAt
+        agent.durationSeconds = row.durationSeconds ?? known.durationSeconds
         agent.toolCount = max(known.toolCount, row.toolCount)
         agent.latestActivity = known.latestActivity ?? row.latestActivity
         return agent
     }
 
     nonisolated static func isTerminalAgentStatus(_ status: String) -> Bool {
-        let lower = status.lowercased()
-        return lower.contains("complete") || lower.contains("done") || lower.contains("finish")
-            || lower.contains("error") || lower.contains("fail") || lower.contains("interrupt")
+        switch status {
+        case "running", "queued", "blocked", "unknown": return false
+        case "complete", "error", "interrupted": return true
+        default:
+            switch canonicalAgentStatus(status) {
+            case "complete", "error", "interrupted": return true
+            default: return false
+            }
+        }
     }
 
     static func delegationStatusRow(_ row: [String: Any], belongsTo sessionID: String) -> Bool {
@@ -263,7 +271,7 @@ extension DockModel {
     /// Hermes has used both lifecycle event names and status fields for agent
     /// completion. Normalize the latter before it reaches presentation state so
     /// a completed worker cannot remain visually running after a status update.
-    static func canonicalAgentStatus(_ raw: String?) -> String? {
+    nonisolated static func canonicalAgentStatus(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalized.isEmpty else { return nil }
@@ -780,7 +788,7 @@ extension DockModel {
             reportedStatus: (payload["status"] as? String) ?? (payload["state"] as? String)
         )
         if Self.isTerminalAgentStatus(agent.status) {
-            agent.completedAt = dateValue(payload["completed_at"]) ?? Date()
+            agent.completedAt = dateValue(payload["completed_at"]) ?? agent.completedAt
             agent.durationSeconds = (payload["duration_seconds"] as? NSNumber)?.doubleValue ?? agent.durationSeconds
         }
         if let preview = payload["tool_preview"] as? String ?? payload["text"] as? String {
