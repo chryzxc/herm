@@ -842,7 +842,10 @@ final class BotModeModel: ObservableObject {
     private var isPolling = false
     var inputIdle: @MainActor () async -> Void = { _ = await DockScrollActivity.waitForInputIdle() }
     private var inventoryWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    var routineInventoryInterval: () -> TimeInterval = { 0 }
     private var lastInventoryAttempt: Date?
+
+    func invalidateInventoryInterval() { lastInventoryAttempt = nil }
     private var isResolvingProfile = false
     private var profileReadyActions: [(String?) -> Void] = []
     @Published private(set) var isCreatingBot = false
@@ -1041,7 +1044,7 @@ final class BotModeModel: ObservableObject {
     /// the contract even when the batch probe starved.
     func refreshNow(
         force: Bool = false, probeCapability: Bool = false, minimumInterval: TimeInterval = 0, now: Date = Date(),
-        onProfileReady: ((String?) -> Void)? = nil
+        routine: Bool = true, onProfileReady: ((String?) -> Void)? = nil
     ) async {
         if let onProfileReady {
             if isResolvingProfile {
@@ -1052,7 +1055,10 @@ final class BotModeModel: ObservableObject {
         }
         guard
             let service = beginInventoryRead(
-                force: force, probeCapability: probeCapability, minimumInterval: minimumInterval, now: now)
+                force: force, probeCapability: probeCapability,
+                minimumInterval: routine && minimumInterval > 0
+                    ? max(minimumInterval, routineInventoryInterval()) : minimumInterval,
+                now: now)
         else { return }
         if let onProfileReady { profileReadyActions.append(onProfileReady) }
         await readInventory(from: service)

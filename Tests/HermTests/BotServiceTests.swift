@@ -84,6 +84,22 @@ struct BotServiceTests {
         #expect(BotRosterPresentation.chatPreview("Review complete") == "Review complete")
     }
 
+    @Test func routineRosterReadersSharePowerFloorButForceAndReconnectBypassIt() async {
+        let client = BotFixtureClient(result: ["profiles": [["name": "sample"]]])
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        model.routineInventoryInterval = { 30 }
+        let start = Date()
+        for seconds in [0, 10, 15, 20, 30] {
+            await model.refreshNow(minimumInterval: 10, now: start.addingTimeInterval(Double(seconds)))
+        }
+        #expect(client.methods.filter { $0 == "profiles.list" }.count == 2)
+        await model.refreshNow(force: true, minimumInterval: 15, now: start.addingTimeInterval(31))
+        model.invalidateInventoryInterval()
+        await model.refreshNow(minimumInterval: 15, now: start.addingTimeInterval(32))
+        #expect(client.methods.filter { $0 == "profiles.list" }.count == 4)
+    }
+
     @Test func notchBackgroundProbeRecoversMalformedRoster() async {
         let client = BotFixtureClient(result: ["profiles": "malformed"])
         let model = BotModeModel()

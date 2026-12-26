@@ -29,15 +29,16 @@ final class DockWindowController: NSObject, NSWindowDelegate {
     func open() {
         let window = window ?? makeWindow()
         self.window = window
+        let enteringWindowMode = !isOpen
         isOpen = true
-        NSApp.setActivationPolicy(.regular)
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         // A global shortcut fires while another app is frontmost; cooperative
         // activation can be refused there, so take focus explicitly.
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
         model.markPopoverVisible()
-        UserDefaults.standard.set(true, forKey: Self.wasOpenKey)
+        if enteringWindowMode { UserDefaults.standard.set(true, forKey: Self.wasOpenKey) }
     }
 
     /// The notch's task state, which the window's status bar counts too.

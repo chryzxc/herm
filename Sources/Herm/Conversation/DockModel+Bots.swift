@@ -5,6 +5,7 @@ extension DockModel {
         let settings = gatewaySettings
         let defaults = settings.presentationDefaults
         let bots = BotModeModel(defaults: defaults, publishesGlobalMentions: secondaryGatewaySettings == nil)
+        bots.routineInventoryInterval = { [weak self] in self?.syncPolicy.inventoryInterval ?? 0 }
         bots.groupChats.replyNotifier = { room, event in
             GroupReplyNotifier.post(room: room, event: event, gatewayID: settings.id)
         }

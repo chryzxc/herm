@@ -420,13 +420,13 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         let bots = model.botActivityStore
         let startedAt = ProcessInfo.processInfo.systemUptime
         let agentArchive = Task.detached(priority: .userInitiated) { agents.load() }
-        let botArchive = Task.detached(priority: .userInitiated) { bots.load() }
+        let botArchive = Task.detached(priority: .userInitiated) { IndexedBotActivityArchive(bots.load()) }
+        let workspace = WorkspaceStore.prepareForLaunch()
         startup = Task {
-            async let workspace: Void = WorkspaceStore.prepareForLaunch()
             let archives = await (agentArchive.value, botArchive.value)
             DebugLog.writePerformance(
                 "startup stage=archives_ready ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
-            await workspace
+            await workspace?.value
             guard !Task.isCancelled else { return }
             DebugLog.writePerformance(
                 "startup stage=restore_inputs_ready ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))"
@@ -1012,7 +1012,7 @@ private final class DockPanelController: NSObject, NSWindowDelegate {
     /// the user has opened this surface.
     private func installPanelContentIfNeeded() {
         if let workspaceHost {
-            panel.contentView = workspaceHost
+            if panel.contentView !== workspaceHost { panel.contentView = workspaceHost }
             return
         }
         let hostingView = EdgeDockHostingView(

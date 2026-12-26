@@ -31,6 +31,17 @@ final class DockWorkspaceStartup {
     var phase: Phase = .resolvingProfile
 }
 
+/// Keep the archive and the offsets computed from it together across the actor hop.
+struct IndexedBotActivityArchive: Sendable {
+    let records: [String: [BotActivityRecord]]
+    let index: BotActivityIndex
+
+    init(_ records: [String: [BotActivityRecord]]) {
+        self.records = records
+        index = BotActivityIndex(records)
+    }
+}
+
 @MainActor
 final class DockModel: ObservableObject {
     let presentationDemand = DockPresentationDemand()
@@ -57,6 +68,8 @@ final class DockModel: ObservableObject {
         didSet {
             if oldValue != isHermesConnected {
                 botSelectionConnectionEpoch &+= 1
+                sidebarProfileRevisions.removeAll()
+                if isBotModeLoaded { botMode.invalidateInventoryInterval() }
                 if !isHermesConnected, isBotModeLoaded { botMode.canonicalChatActivity.reset() }
                 if !isHermesConnected {
                     allBotPendingActivity.removeAll()
@@ -175,11 +188,38 @@ final class DockModel: ObservableObject {
 
     @Published var sessionAttention: [String: SessionAttention] = [:] {
         didSet {
-            if oldValue != sessionAttention { sidebarPromptRevision &+= 1 }
+            if oldValue != sessionAttention {
+                let changed = Set(oldValue.keys).union(sessionAttention.keys).filter {
+                    oldValue[$0] != sessionAttention[$0]
+                }
+                for key in changed {
+                    if let old = oldValue[key] { invalidateSidebarProfile(old.ownerProfileID) }
+                    if let new = sessionAttention[key] { invalidateSidebarProfile(new.ownerProfileID) }
+                }
+            }
             syncBotActivitySignals()
         }
     }
     private(set) var sidebarPromptRevision: UInt64 = 0
+    private var sidebarProfileRevisions: [String: UInt64] = [:]
+    private var sidebarFallbackRevision: UInt64 = 0
+
+    func invalidateSidebarProfile(_ profile: String?) {
+        sidebarPromptRevision &+= 1
+        if let profile, !profile.isEmpty, sidebarProfileRevisions.count < 256 {
+            sidebarProfileRevisions[profile] = sidebarPromptRevision
+        } else {
+            sidebarProfileRevisions.removeAll()
+            sidebarFallbackRevision = sidebarPromptRevision
+        }
+    }
+
+    func sidebarRevisions(for profiles: [String]) -> [String: UInt64] {
+        Dictionary(
+            profiles.map { ($0, sidebarProfileRevisions[$0] ?? sidebarFallbackRevision) },
+            uniquingKeysWith: { first, _ in first })
+    }
+
     @Published var attentionAnswers: [AttentionRequest: AttentionAnswerState] = [:]
 
     var pendingClarificationAliasesBySessionID: [String: Set<String>] = [:]
@@ -696,9 +736,13 @@ final class DockModel: ObservableObject {
     let botArchiveChanges = PassthroughSubject<String?, Never>()
 
     func restoreBotActivityArchive(_ archive: [String: [BotActivityRecord]]) {
-        botActivityIndex = BotActivityIndex(archive)
+        restoreBotActivityArchive(IndexedBotActivityArchive(archive))
+    }
+
+    func restoreBotActivityArchive(_ archive: IndexedBotActivityArchive) {
+        botActivityIndex = archive.index
         botActivityArchiveEpoch &+= 1
-        botActivityBySessionID = archive
+        botActivityBySessionID = archive.records
         refreshCachedBotPreviews()
         botArchiveChanges.send(nil)
     }

@@ -189,7 +189,7 @@ extension DockModel {
             let now = Date()
             if unknownSessionRosterRefreshAt.map({ now.timeIntervalSince($0) >= 3 }) ?? true {
                 unknownSessionRosterRefreshAt = now
-                Task { await botMode.refreshNow(minimumInterval: 3) }
+                Task { await botMode.refreshNow(minimumInterval: 3, routine: false) }
             }
         }
         if let unread, recentIndex != nil || pinnedIndex != nil {

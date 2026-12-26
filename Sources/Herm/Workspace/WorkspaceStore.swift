@@ -150,13 +150,18 @@ final class WorkspaceStore: ObservableObject {
         return store
     }
 
-    static func prepareForLaunch() async {
-        guard launchedStore == nil else { return }
+    /// Start disk I/O synchronously with scheduling the archive reads so it
+    /// can overlap AppKit launcher installation on the main actor.
+    static func prepareForLaunch() -> Task<Void, Never>? {
+        guard launchedStore == nil else { return nil }
         let url = defaultURL
-        let state = await Task.detached(priority: .userInitiated) { WorkspaceStatePersistence.load(url) }.value
-        guard launchedStore == nil, !Task.isCancelled else { return }
-        launchedStore = WorkspaceStore(
-            url: url, defaults: GatewayConnectionStore.backendSettings.presentationDefaults, state: state)
+        let read = Task.detached(priority: .userInitiated) { WorkspaceStatePersistence.load(url) }
+        return Task {
+            let state = await read.value
+            guard launchedStore == nil, !Task.isCancelled else { return }
+            launchedStore = WorkspaceStore(
+                url: url, defaults: GatewayConnectionStore.backendSettings.presentationDefaults, state: state)
+        }
     }
 
     convenience init(

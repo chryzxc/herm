@@ -2272,11 +2272,11 @@ struct SessionNavQueue: View, Equatable {
         let transport: ObjectIdentifier
         let profiles: [String]
         let connectionEpoch: Int
-        let promptRevision: UInt64
+        let profileRevisions: [String: UInt64]
 
         func matches(_ other: Self, section: SessionRailSection) -> Bool {
             transport == other.transport && profiles == other.profiles && connectionEpoch == other.connectionEpoch
-                && (section != .needsYou || promptRevision == other.promptRevision)
+                && (section != .needsYou || profileRevisions == other.profileRevisions)
         }
     }
 
@@ -2359,7 +2359,7 @@ struct SessionNavQueue: View, Equatable {
             sources[primaryGatewayID] = SidebarLiveSource(
                 transport: ObjectIdentifier(model), profiles: profiles,
                 connectionEpoch: model.botSelectionConnectionEpoch,
-                promptRevision: model.sidebarPromptRevision)
+                profileRevisions: model.sidebarRevisions(for: profiles))
         }
         if sections.contains(.needsYou) {
             for gateway in connectedAttentionGateways {
@@ -2370,7 +2370,7 @@ struct SessionNavQueue: View, Equatable {
                 sources[gateway.id] = SidebarLiveSource(
                     transport: ObjectIdentifier(gateway.model), profiles: profiles,
                     connectionEpoch: gateway.model.botSelectionConnectionEpoch,
-                    promptRevision: gateway.model.sidebarPromptRevision)
+                    profileRevisions: gateway.model.sidebarRevisions(for: profiles))
             }
         }
         return SidebarLiveRequest(sections: sections, sources: sources)
@@ -2380,7 +2380,8 @@ struct SessionNavQueue: View, Equatable {
         guard !Task.isCancelled, let request else { return }
         // Each gateway publishes independently so a slow peer cannot hold back other rows.
         while !Task.isCancelled {
-            await withTaskGroup(of: (String, SidebarLiveResult).self) { group in
+            var nextCheck = ContinuousClock.now + .seconds(10)
+            await withTaskGroup(of: (String, SidebarLiveResult, ContinuousClock.Instant).self) { group in
                 for (id, source) in request.sources {
                     guard
                         let rpc = id == primaryGatewayID
@@ -2390,17 +2391,20 @@ struct SessionNavQueue: View, Equatable {
                     group.addTask {
                         let statuses = await rpc.sharedSidebarLiveStatus(
                             for: sections, profiles: source.profiles, connectionEpoch: source.connectionEpoch,
-                            promptRevision: source.promptRevision)
-                        return (id, SidebarLiveResult(source: source, statuses: statuses))
+                            profileRevisions: source.profileRevisions)
+                        return (id, SidebarLiveResult(source: source, statuses: statuses), await rpc.sidebarRecheck)
                     }
                 }
-                for await (id, result) in group {
+                for await (id, result, deadline) in group {
+                    nextCheck = min(nextCheck, deadline)
                     if !Task.isCancelled, sidebarLiveResults[id] != result {
                         sidebarLiveResults[id] = result
                     }
                 }
             }
-            try? await Task.sleep(for: .seconds(10))
+            // Give a slow gateway a rest even if a whole interval elapsed during the read.
+            let delay = ContinuousClock.now.duration(to: nextCheck)
+            try? await Task.sleep(for: delay > .zero ? delay : .seconds(10), tolerance: .milliseconds(250))
         }
     }
 

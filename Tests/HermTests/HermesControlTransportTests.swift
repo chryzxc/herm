@@ -178,6 +178,32 @@ struct HermesControlTransportTests {
         #expect(client.calls.count == 2)
     }
 
+    @Test(arguments: [1, 10]) func sidebarRefreshTargetsOnlyChangedProfile(count: Int) async {
+        let client = RecordingRPCClient()
+        let profiles = (0..<count).map { "profile-\($0)" }
+        client.cannedReply = { call in
+            if call.method == "approval.pending" {
+                return ["approvals": (call.params["profile"] as? String) == profiles[0] ? [["request_id": "a"]] : []]
+            }
+            return ["sessions": [["id": "same", "status": "waiting"]]]
+        }
+        let rpc = HermesControlRPC(client: client)
+        var firstDeadline: ContinuousClock.Instant?
+        for revision in 0...1 {
+            let result = await rpc.sharedSidebarLiveStatus(
+                for: [.needsYou], profiles: profiles, connectionEpoch: 1,
+                profileRevisions: [profiles[0]: UInt64(revision)])
+            if let firstDeadline { #expect(rpc.sidebarRecheck == firstDeadline) }
+            firstDeadline = rpc.sidebarRecheck
+            let approvals = result[.needsYou]?.attention.filter { $0.value == .needsApproval }
+            #expect(approvals?.count == 1)
+            #expect(approvals?.keys.first?.profileID == profiles[0])
+        }
+        #expect(client.calls.count == 2 * (count + 1))
+        _ = await rpc.sharedSidebarLiveStatus(for: [.needsYou], profiles: profiles, connectionEpoch: 2)
+        #expect(client.calls.count == 2 * (2 * count + 1))
+    }
+
     @Test func settledPromptForcesNewNeedsYouRead() async {
         let client = RecordingRPCClient()
         client.responses = [
