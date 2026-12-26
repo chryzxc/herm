@@ -25,6 +25,40 @@ struct HermesLocalProcessTests {
         #expect(HermesLocalSimulator.parseBootedName(Data(#"{"devices":{}}"#.utf8)) == nil)
     }
 
+    @Test func inMemoryDrainsBothStreamsAndWaitsForInheritedDescriptors() async throws {
+        let empty = try await HermesLocalProcess.captureInMemory(
+            "/bin/sh", arguments: ["-c", "exit 7"], timeout: 3, environment: [:])
+        #expect(empty.code == 7 && empty.data.isEmpty)
+        let script = """
+            for i in 1 2 3 4; do
+                /bin/dd if=/dev/zero bs=8192 count=8 2>/dev/null
+                printf 'notice\\n' >&2
+                /bin/dd if=/dev/zero bs=8192 count=4 >&2 2>/dev/null
+            done
+            (/bin/sleep 0.05; printf end) &
+            """
+        let output = try await HermesLocalProcess.captureInMemory(
+            "/bin/sh", arguments: ["-c", script], timeout: 5, environment: [:],
+            maxOutputBytes: 262147, capturesDiagnostic: true)
+        #expect(output.data == Data(count: 262144) + Data("end".utf8))
+        #expect(output.diagnostic?.hasPrefix("notice") == true)
+    }
+
+    @Test func inMemoryLimitsAndCancellationWakeIdleChildren() async throws {
+        for script in ["printf long", "exec 1>&- 2>&-; /bin/sleep 5"] {
+            await #expect(throws: HermesLocalProcessError.limit) {
+                try await HermesLocalProcess.captureInMemory(
+                    "/bin/sh", arguments: ["-c", script], timeout: 0.3, environment: [:], maxOutputBytes: 3)
+            }
+        }
+        let task = Task {
+            try await HermesLocalProcess.captureInMemory("/bin/sleep", arguments: ["5"], timeout: 3, environment: [:])
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test func captureTimesOut() async {
         await #expect(throws: HermesLocalProcessError.limit) {
             try await HermesLocalProcess.capture("/bin/sleep", arguments: ["5"], timeout: 0.1)

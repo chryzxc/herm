@@ -8,10 +8,22 @@ final class HermesLocalProcessCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private var waiter: DispatchSemaphore?
+    private var eventQueue: Int32?
+
+    func setEventQueue(_ queue: Int32?) {
+        lock.withLock { eventQueue = queue }
+    }
+
     func cancel() {
         lock.withLock {
             cancelled = true
             waiter?.signal()
+            if let eventQueue {
+                var wake = kevent64_s()
+                wake.filter = Int16(EVFILT_USER)
+                wake.fflags = UInt32(NOTE_TRIGGER)
+                _ = kevent64(eventQueue, &wake, 1, nil, 0, 0, nil)
+            }
         }
     }
     var isCancelled: Bool {
@@ -145,40 +157,86 @@ enum HermesLocalProcess {
                 while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
             }
         }
+        // Keep the child unreaped until both pipes close so a timeout can
+        // still clean up descendants holding a write end after the parent exits.
+        let queue = kqueue()
+        guard queue >= 0 else { throw HermesLocalProcessError.unavailable }
+        defer {
+            cancellation.setEventQueue(nil)
+            close(queue)
+        }
+        var exitReady = false
+        func watch(_ id: Int32, _ filter: Int32, _ notes: UInt32 = 0, remove: Bool = false) throws {
+            var change = kevent64_s()
+            change.ident = UInt64(id)
+            change.filter = Int16(filter)
+            change.flags = UInt16(remove ? EV_DELETE : (filter == EVFILT_READ ? EV_ADD : EV_ADD | EV_CLEAR))
+            change.fflags = notes
+            if kevent64(queue, &change, 1, nil, 0, 0, nil) < 0 {
+                // A very short-lived child may already be a zombie. Reap it below.
+                if filter == EVFILT_PROC && errno == ESRCH {
+                    exitReady = true
+                    return
+                }
+                throw HermesLocalProcessError.unavailable
+            }
+        }
+        try watch(0, EVFILT_USER)
+        cancellation.setEventQueue(queue)
+        try watch(descriptors[0], EVFILT_READ)
+        if capturesDiagnostic { try watch(errors[0], EVFILT_READ) }
+        try watch(pid, EVFILT_PROC, NOTE_EXIT)
         var buffer = [UInt8](repeating: 0, count: 8192)
+        func drain(_ fd: Int32, into output: inout Data, eof: inout Bool, diagnostic: Bool) throws -> Bool {
+            guard !eof else { return false }
+            let count = read(fd, &buffer, buffer.count)
+            if count > 0 {
+                if diagnostic {
+                    output.append(contentsOf: buffer.prefix(min(count, 8192 - output.count)))
+                } else {
+                    guard count <= maxOutputBytes - output.count else { throw HermesLocalProcessError.limit }
+                    output.append(contentsOf: buffer[..<count])
+                }
+                return true
+            }
+            if count == 0 {
+                eof = true
+                try watch(fd, EVFILT_READ, remove: true)
+            } else if errno == EINTR {
+                return true
+            } else if errno != EAGAIN {
+                throw HermesLocalProcessError.unavailable
+            }
+            return false
+        }
         while !exited || !eof || !errorEOF {
             if cancellation.isCancelled { throw CancellationError() }
             guard Date.now < deadline else { throw HermesLocalProcessError.limit }
-            if !eof {
-                let count = read(descriptors[0], &buffer, buffer.count)
-                if count > 0 {
-                    guard count <= maxOutputBytes - data.count else { throw HermesLocalProcessError.limit }
-                    data.append(contentsOf: buffer[..<count])
-                } else if count == 0 {
-                    eof = true
-                } else if errno != EAGAIN && errno != EINTR {
-                    throw HermesLocalProcessError.unavailable
-                }
+            var productive = false
+            for _ in 0..<8 {
+                let stdout = try drain(descriptors[0], into: &data, eof: &eof, diagnostic: false)
+                let stderr = try drain(errors[0], into: &diagnosticBytes, eof: &errorEOF, diagnostic: true)
+                productive = stdout || stderr
+                if !productive { break }
             }
-            if !errorEOF {
-                let count = read(errors[0], &buffer, buffer.count)
-                if count > 0 {
-                    diagnosticBytes.append(contentsOf: buffer.prefix(min(count, 8192 - diagnosticBytes.count)))
-                } else if count == 0 {
-                    errorEOF = true
-                } else if errno != EAGAIN && errno != EINTR {
-                    throw HermesLocalProcessError.unavailable
-                }
-            }
-            if !exited {
-                let result = waitpid(pid, &status, WNOHANG)
-                if result == pid {
+            if eof && errorEOF && exitReady {
+                if waitpid(pid, &status, 0) == pid {
                     exited = true
-                } else if result < 0 && errno != EINTR {
-                    throw HermesLocalProcessError.unavailable
+                    break
                 }
+                if errno == EINTR { continue }
+                throw HermesLocalProcessError.unavailable
             }
-            if !exited || !eof || !errorEOF { usleep(10_000) }
+            if productive { continue }
+            let remaining = max(0, deadline.timeIntervalSinceNow)
+            var timeout = timespec(
+                tv_sec: Int(remaining), tv_nsec: Int(remaining.truncatingRemainder(dividingBy: 1) * 1e9))
+            var event = kevent64_s()
+            if kevent64(queue, nil, 0, &event, 1, 0, &timeout) < 0 {
+                if errno == EINTR { continue }
+                throw HermesLocalProcessError.unavailable
+            }
+            if event.filter == EVFILT_PROC { exitReady = true }
         }
         guard status & 0x7f == 0 else { throw HermesLocalProcessError.unavailable }
         let diagnostic = HermesDiagnosticsService.safeSummary(String(decoding: diagnosticBytes, as: UTF8.self))
