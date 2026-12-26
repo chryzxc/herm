@@ -154,7 +154,7 @@ struct SessionDashboardCard: View, Equatable {
                 }
                 if row.status == .unreadComplete {
                     SessionUnreadReplyBadge(
-                        session: row.session, showUnavailable: false,
+                        session: row.session,
                         seenStore: model?.sidebarSessionSeenStore ?? .shared)
                 } else if isCurrent, let state = row.status.activityState {
                     DockActivityIndicator(state: state, unreadDot: true)

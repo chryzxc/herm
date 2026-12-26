@@ -490,7 +490,6 @@ struct UnreadCountPill: View {
 
 struct SessionUnreadReplyBadge: View {
     let session: HermesSession
-    var showUnavailable = true
     var hasKnownFailure = false
     enum Layout {
         case inline, statusSlot
@@ -504,14 +503,9 @@ struct SessionUnreadReplyBadge: View {
     @Environment(\.sessionUnreadReplies) private var replies
     @Environment(\.dockHostVisible) private var hostVisible
     var seenStore = SidebarSessionSeenStore.shared
-    @State private var result: CountState?
+    @State private var result: SessionUnreadReplies.Projection?
     @State private var lastRead: Read?
     @State private var seenRevision = 0
-
-    private enum CountState: Equatable {
-        case loaded(SessionUnreadReplies.Projection)
-        case unavailable
-    }
 
     private struct Read: Hashable {
         let identity: ProfileScopedID
@@ -534,7 +528,7 @@ struct SessionUnreadReplyBadge: View {
             seenAt: seenStore.seenAt(profileID: profileID, sessionID: session.id),
             baselined: seenStore.isBaselined(profileID: profileID), isWorking: session.isWorking,
             hasUnreadUpdate: session.hasUnreadUpdate)
-        let showsFailure = !session.isWorking && (hasKnownFailure || loadedFailure)
+        let showsFailure = !session.isWorking && (hasKnownFailure || result?.hasUnseenFailedTurn == true)
         HStack(spacing: 4) {
             if showsFailure {
                 SessionFailureWarning()
@@ -568,20 +562,18 @@ struct SessionUnreadReplyBadge: View {
             let badge = try await replies.projectBadge(
                 session: session, profileID: read.identity.profileID, after: read.seenAt ?? .distantPast)
             try Task.checkCancellation()
-            let next = CountState.loaded(badge.projection)
-            if result != next { result = next }
+            if result != badge.projection { result = badge.projection }
             return badge.refreshAfter
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled && result != .unavailable { result = .unavailable }
+            if !Task.isCancelled && result != nil { result = nil }
         }
         return SessionUnreadReplies.badgeRetryInterval
     }
 
     @ViewBuilder
     private var countBadge: some View {
-        switch result {
-        case .loaded(let projection) where projection.count > 0:
+        if let projection = result, projection.count > 0 {
             let label = "\(projection.count) unread AI \(projection.count == 1 ? "response" : "responses")"
             UnreadCountPill(
                 label: projection.count > 99 ? "99+" : "\(projection.count)",
@@ -589,22 +581,7 @@ struct SessionUnreadReplyBadge: View {
             )
             .accessibilityLabel(label)
             .reportSessionStatusLabel(label)
-        case .unavailable where showUnavailable:
-            Text("?")
-                .dockFont(.compactStatus, weight: .semibold)
-                .foregroundStyle(Color.dockPrimaryText)
-                .dockPill(tint: .dockSecondaryText, compact: true)
-                .fixedSize()
-                .accessibilityLabel("Unread response count unavailable")
-                .help("Could not read the unread AI response count")
-        default:
-            EmptyView()
         }
-    }
-
-    private var loadedFailure: Bool {
-        if case .loaded(let projection) = result { return projection.hasUnseenFailedTurn }
-        return false
     }
 }
 
@@ -616,8 +593,7 @@ struct SidebarSessionStatusIndicator: View {
 
     var body: some View {
         if status.allowsUnreadCount {
-            SessionUnreadReplyBadge(
-                session: session, showUnavailable: status == .unreadComplete, layout: .statusSlot)
+            SessionUnreadReplyBadge(session: session, layout: .statusSlot)
         } else if let state = status.activityState {
             DockActivityIndicator(state: state, role: .status, unreadDot: true)
                 .accessibilityLabel(status.label)
