@@ -10,10 +10,10 @@ struct IntegrationInspectorHeader<Icon: View, Status: View>: View {
     @ViewBuilder let status: Status
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .top, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 icon.accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text(title).dockFont(.pageTitle, weight: .semibold).foregroundStyle(Color.dockPrimaryText)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     status
@@ -24,9 +24,9 @@ struct IntegrationInspectorHeader<Icon: View, Status: View>: View {
                 Text(detail).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
-                Text(category).dockFont(.body, weight: .semibold)
-                Text(scope).dockFont(.body)
+            DockChipFlow(spacing: 8) {
+                Text(category).dockPill(compact: true)
+                Text(scope).dockFont(.metadata)
             }
             .foregroundStyle(Color.dockMetadataText)
             .fixedSize(horizontal: false, vertical: true)

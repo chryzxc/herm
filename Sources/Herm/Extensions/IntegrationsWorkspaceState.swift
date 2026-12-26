@@ -80,6 +80,14 @@ struct IntegrationsBrowsingState: Equatable {
     var pluginCategory = ""
     var byStars = true
     var showsDetail = false
+
+    mutating func switchScope(discover: Bool, revealing id: String? = nil) {
+        self.discover = discover
+        search = ""
+        statusFilter = .all
+        selection = id
+        showsDetail = id != nil
+    }
 }
 
 /// Disposable browsing state. Hermes data stays in the existing feature models;
@@ -104,6 +112,8 @@ final class IntegrationsWorkspaceState: ObservableObject {
         category = store.lastIntegrationsCategory
         workflow = WorkflowIntegrationModel(client: client, profileID: nil)
         messaging = MessagingPlatformsModel(client: client)
+        DesktopPluginStore.shared.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(
+            in: &subscriptions)
         workflow.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         messaging.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
     }
@@ -130,6 +140,8 @@ final class IntegrationsWorkspaceState: ObservableObject {
             return messaging.loading
                 ? "Reading messaging platforms…" : messaging.notice ?? "Configure messaging for \(profileName)."
         }
+        if let id = workflow.installingItem { return "Installing \(id)…" }
+        if let id = workflow.updatingItem { return "Updating \(id)…" }
         if busy { return "Reading \(category.title.lowercased())…" }
         let message = category.section.map { workflow.sectionStatus($0) } ?? ""
         return message.isEmpty
@@ -146,7 +158,8 @@ final class IntegrationsWorkspaceState: ObservableObject {
         case .skills: return workflow.skills.count
         case .tools: return workflow.toolsets.count
         case .connectors: return workflow.connectors.count
-        case .plugins: return workflow.plugins.count
+        case .plugins:
+            return workflow.plugins.count + DesktopPluginStore.shared.desktopOnly(alongside: workflow.plugins).count
         case .mcp: return workflow.servers.filter(\.installed).count
         }
     }
@@ -161,7 +174,18 @@ final class IntegrationsWorkspaceState: ObservableObject {
         } else if let section = category.section {
             if force {
                 await workflow.refresh(section: section)
-                if category == .plugins, currentBrowsing.discover { await workflow.loadCatalog(force: true) }
+                if category == .skills {
+                    if currentBrowsing.discover {
+                        if let query = workflow.hubQuery,
+                            query == currentBrowsing.search.trimmingCharacters(in: .whitespacesAndNewlines)
+                        {
+                            await workflow.searchHub(query)
+                        }
+                    } else {
+                        await workflow.checkSkillUpdates()
+                    }
+                }
+                if category == .plugins { await workflow.loadCatalog(force: true) }
             } else {
                 await workflow.load(section)
             }
@@ -222,5 +246,12 @@ final class IntegrationsWorkspaceState: ObservableObject {
         messaging.cancelQR()
         workflow.cancelActiveReads()
         Task { await workflow.cancelOAuth() }
+    }
+}
+
+extension DesktopPluginStore {
+    func desktopOnly(alongside agents: [WorkflowPlugin]) -> [HermesDesktopPlugin] {
+        let matched = Set(agents.compactMap { (plugin(matching: $0.id) ?? plugin(matching: $0.name))?.id })
+        return plugins.filter { !matched.contains($0.id) }
     }
 }

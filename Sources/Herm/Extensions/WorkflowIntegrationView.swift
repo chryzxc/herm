@@ -12,14 +12,18 @@ final class WorkflowIntegrationModel: ObservableObject {
     /// `hermes skills check` result for hub-installed skills; nil until a check finishes.
     @Published private(set) var skillUpdates: [String: String]?
     @Published private(set) var checkingSkillUpdates = false
+    @Published private(set) var skillCheckFailed = false
     /// Skill or plugin id Hermes is updating right now; drives the inline progress.
     @Published private(set) var updatingItem: String?
-    /// Catalog name Hermes is installing right now; drives the inline progress.
+    /// Discover entry being installed or added.
     @Published private(set) var installingItem: String?
-    /// Installed plugin key to reveal once an install lands; the view clears it after selecting it.
+    /// Verified inventory key to reveal after installation.
     @Published var justInstalled: String?
     /// Plugin id whose last update was refused pending the user's approval of a wider capability set.
-    @Published var pluginUpdateConsent: String?
+    @Published private(set) var pluginUpdateConsent: String?
+    @Published private(set) var capabilityChanges = ""
+    @Published private(set) var hubQuery: String?
+    private var checkGeneration = UUID()
     @Published var connectors: [WorkflowConnector] = []
     @Published var catalog: [WorkflowPluginCatalogEntry] = [] {
         didSet {
@@ -79,21 +83,36 @@ final class WorkflowIntegrationModel: ObservableObject {
         service = HermesWorkflowRPC(client: client, profileID: profileID)
         (skills, servers, plugins, connectors, toolsets, hub, preview) = ([], [], [], [], [], [], nil)
         skillUpdates = nil
+        skillCheckFailed = false
+        hubQuery = nil
+        justInstalled = nil
+        pluginUpdateConsent = nil
+        capabilityChanges = ""
         loadedSections = []
         staleSections = []
         unsupported = []
         status = ""
     }
     /// Asks Hermes which hub skills have upstream changes. A failed check leaves the last answer, never guesses.
-    func checkSkillUpdates() async {
-        guard !checkingSkillUpdates else { return }
+    @discardableResult
+    func checkSkillUpdates() async -> Bool {
+        let generation = UUID()
+        checkGeneration = generation
         checkingSkillUpdates = true
-        defer { checkingSkillUpdates = false }
+        defer { if generation == checkGeneration { checkingSkillUpdates = false } }
         do {
-            skillUpdates = try await service.skillUpdates()
+            let result = try await service.skillUpdates()
+            guard !Task.isCancelled, generation == checkGeneration else { return false }
+            skillUpdates = result
+            skillCheckFailed = false
+            status = status.split(separator: "\n").filter { !$0.hasPrefix("Skills: Update check failed") }
+                .joined(separator: "\n")
+            return true
         } catch {
-            guard !Task.isCancelled else { return }
-            status = "Skill update check failed. \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
+            guard !Task.isCancelled, generation == checkGeneration else { return false }
+            skillCheckFailed = true
+            status = "Skills: Update check failed. \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
+            return false
         }
     }
     func skillHasUpdate(_ name: String) -> Bool { skillUpdates?[name] == "update_available" }
@@ -113,10 +132,12 @@ final class WorkflowIntegrationModel: ObservableObject {
         do {
             let result = try await scope.skills(query: query)
             guard !Task.isCancelled, generation == refreshGeneration, scope === service else { return }
+            hubQuery = query
             hub = result
             status = status.split(separator: "\n").filter { !$0.hasPrefix("Skills Hub:") }.joined(separator: "\n")
         } catch {
             guard !Task.isCancelled, generation == refreshGeneration, scope === service else { return }
+            hubQuery = nil
             hub = []
             status = "Skills Hub: \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
         }
@@ -222,7 +243,11 @@ final class WorkflowIntegrationModel: ObservableObject {
         do {
             let result = try await service.plugins()
             guard !Task.isCancelled, requestGeneration == refreshGeneration else { return }
-            if result != plugins { loadedSections = [] }
+            if result != plugins {
+                loadedSections = []
+                pluginUpdateConsent = nil
+                capabilityChanges = ""
+            }
             plugins = result
             staleSections.remove(.plugins)
             loadedSections.insert(.plugins)
@@ -290,19 +315,39 @@ final class WorkflowIntegrationModel: ObservableObject {
         defer { busy = false }
         do {
             switch action {
-            case "Install skill": try await service.installSkill(item.id)
+            case "Install skill", "Add server":
+                installingItem = item.id
+                defer { installingItem = nil }
+                let skill = action == "Install skill"
+                if skill {
+                    try await service.installSkill(item.id)
+                } else {
+                    try await service.addMCP(item.id)
+                }
+                status = ""
+                await refresh(section: skill ? .skills : .mcp)
+                guard status.isEmpty, !Task.isCancelled else { return }
+                let inventory = skill ? skills : servers
+                guard inventory.contains(where: { $0.id == item.id && $0.installed }) else {
+                    status = "Hermes acknowledged the change. Refresh to verify \(item.id) in Installed."
+                    return
+                }
+                justInstalled = item.id
+                status = "\(item.id) added. Review its settings before starting a new session."
+                if skill { await checkSkillUpdates() }
+                return
             case "Enable skill", "Disable skill":
                 try await service.toggleSkill(item.id, enabled: action == "Enable skill")
             case "Update skill":
                 updatingItem = item.id
                 defer { updatingItem = nil }
                 try await service.updateSkill(item.id)
-                await refresh(section: activeSection == nil ? nil : .skills)
-                await checkSkillUpdates()
+                await refresh(section: .skills)
+                guard !staleSections.contains(.skills), await checkSkillUpdates() else { return }
                 status =
-                    skillUpdates?[item.id] == "update_available"
-                    ? "Hermes could not confirm the update for \(item.id). Review it before retrying."
-                    : "\(item.id) updated. New sessions use the new version."
+                    skillUpdates?[item.id] == "up_to_date" && skills.contains { $0.id == item.id }
+                    ? "\(item.id) updated. New sessions use the new version."
+                    : "Hermes could not confirm the update for \(item.id). Check for updates again."
                 return
             case "Remove skill":
                 guard !pendingRemovals.contains(item.id) else { return }
@@ -347,18 +392,29 @@ final class WorkflowIntegrationModel: ObservableObject {
                     ? "Change saved. Restart the Hermes gateway to apply it."
                     : "Change acknowledged. New sessions use the updated plugin set."
                 return
-            case "Update plugin", "Check for update", "Accept changes and update plugin":
+            case "Update plugin", "Check and update plugin", "Accept changes and update plugin":
+                if action == "Accept changes and update plugin", pluginUpdateConsent != item.id { return }
                 updatingItem = item.id
                 defer { updatingItem = nil }
                 let outcome = try await service.updatePlugin(
                     item.detail, acceptCapabilities: action == "Accept changes and update plugin")
                 status = ""
-                loadedSections = []
                 pluginUpdateConsent = nil
+                capabilityChanges = ""
                 switch outcome {
                 case .needsConsent(let delta):
+                    guard !delta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        status = "Hermes requested approval without listing the changes. Check again before updating."
+                        return
+                    }
+                    let lines = delta.split(separator: "\n").map { HermesDiagnosticsService.safeSummary(String($0)) }
+                    guard !lines.contains(where: { $0.isEmpty || $0.count >= 1000 }) else {
+                        status = "Herm could not display all requested permissions. Review the update in Hermes Agent."
+                        return
+                    }
+                    capabilityChanges = lines.joined(separator: "\n")
                     pluginUpdateConsent = item.id
-                    status = "\(item.detail) update needs approval. It adds:\n\(delta)"
+                    status = "Review the new permissions for \(item.detail) before updating."
                     return
                 case .blocked(let reason):
                     status = HermesDiagnosticsService.safeSummary(reason)
@@ -366,7 +422,7 @@ final class WorkflowIntegrationModel: ObservableObject {
                 case .unchanged:
                     // The update badge may have been stale; read the list again so it clears.
                     await refresh(section: .plugins)
-                    status = "\(item.detail) is already up to date."
+                    if status.isEmpty { status = "\(item.detail) is already up to date." }
                     return
                 case .updated(let restart):
                     // A fresh generation, so no read that started before the update can overwrite it.
@@ -393,8 +449,15 @@ final class WorkflowIntegrationModel: ObservableObject {
                 loadedSections = []
                 await refreshPlugins()
                 guard status.isEmpty else { return }
-                justInstalled = plugins.first { $0.catalogName == item.id || $0.name == item.id }?.id
-                status = "\(item.detail) installed. New sessions can use it."
+                guard let installed = plugins.first(where: { $0.catalogName == item.id || $0.name == item.id }) else {
+                    status = "Hermes acknowledged the install. Refresh to verify \(item.detail) in Installed."
+                    return
+                }
+                justInstalled = installed.id
+                status =
+                    installed.enabled
+                    ? "\(item.detail) installed and enabled for new sessions."
+                    : "\(item.detail) installed. Enable it to use it in new sessions."
                 if catalogLoaded { await loadCatalog(force: true) }
                 return
             case "Remove plugin":
@@ -447,7 +510,6 @@ final class WorkflowIntegrationModel: ObservableObject {
                 return
             case "Reload live sessions": try await service.reloadMCP()
             case "Custom server": try await service.addCustomMCP(name: item.id, url: item.detail)
-            case "Add server": try await service.addMCP(item.id)
             case "Remove server": try await service.removeMCP(item.id)
             case "Save credential":
                 try await service.setMCPCredential(item.id, key: credentialKey, value: credential)
@@ -597,6 +659,8 @@ final class WorkflowIntegrationModel: ObservableObject {
         refreshGeneration = UUID()
         pluginReadGeneration = UUID()
         inspectGeneration = UUID()
+        checkGeneration = UUID()
+        checkingSkillUpdates = false
         inspecting = false
         if refreshOwnsBusy || searchOwnsBusy {
             busy = false
@@ -647,6 +711,7 @@ struct WorkflowIntegrationView: View {
         var category: String?
         /// Plugins tab: whether the plugin's Hermes Desktop page opens in Herm.
         var tag: String?
+        var keywords: [String] = []
     }
     let destination: IntegrationDestination
     let workspace: IntegrationsWorkspaceState?
@@ -822,6 +887,26 @@ struct WorkflowIntegrationView: View {
             action)
     }
     private var confirmationMessage: String {
+        if let (action, item) = request,
+            action == "Check and update plugin" || action == "Update plugin"
+                || action == "Accept changes and update plugin"
+        {
+            let changes = action == "Accept changes and update plugin" ? "\n\(model.capabilityChanges)" : ""
+            return
+                "Install the latest available version of \(item.detail) in \(profileName(model.service.profileID))? New sessions use the change. A gateway restart may be required.\(changes)"
+        }
+        if let (action, item) = request,
+            ["Install skill", "Install plugin", "Add server", "Update skill"].contains(action)
+        {
+            let name = action == "Install plugin" ? item.detail : item.id
+            let effect =
+                action == "Install plugin"
+                ? "Hermes will download the plugin and request enablement."
+                : action == "Add server"
+                    ? "Review any required credentials after adding the server."
+                    : "Hermes will download the skill from the Skills Hub."
+            return "\(name) · \(profileName(model.service.profileID))\n\(effect) Changes apply to new sessions."
+        }
         if Self.isAccountAction(request?.0 ?? "") {
             return
                 "\(request?.0 ?? "Change connection"): \(request?.1.detail ?? "Connection"). This changes your account connection or member access policy, not only this profile."
@@ -965,19 +1050,19 @@ struct WorkflowIntegrationView: View {
         let list = inventory.filter {
             browsing.statusFilter.includes(enabled: $0.on, tone: $0.badge?.0, update: $0.update)
         }
-        let current = list.first { $0.id == selection } ?? list.first
+        let current = selection == nil ? list.first : list.first { $0.id == selection }
         return IntegrationLibraryLayout(
             showsDetail: browsing.showsDetail,
             close: { if !hasPendingEdits { browsing.showsDetail = false } }
         ) {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 12) {
                 IntegrationLibraryHeader(
-                    title: workspace?.category.title ?? section.rawValue, summary: summary(section, list: inventory),
+                    title: workspace?.category.title ?? section.rawValue, summary: summary(section, list: list),
                     symbol: workspace?.category.icon ?? .puzzlePiece,
                     purpose: workspace?.category.purpose ?? "")
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { pageControls(section, canDiscover: canDiscover) }
-                    VStack(alignment: .leading, spacing: 8) { pageControls(section, canDiscover: canDiscover) }
+                    DockChipFlow(spacing: 8) { pageControls(section, canDiscover: canDiscover) }
                 }
             }
         } library: {
@@ -1019,7 +1104,7 @@ struct WorkflowIntegrationView: View {
         } inspector: {
             VStack(spacing: 0) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 18) {
                         if let current {
                             inspector(section, current).disabled(
                                 model.busy || model.staleSections.contains(section)
@@ -1030,6 +1115,7 @@ struct WorkflowIntegrationView: View {
                     }.dockPadding(24).frame(maxWidth: 720, alignment: .leading).frame(
                         maxWidth: .infinity, alignment: .leading)
                 }
+                .id(current?.id)
                 if hasPendingEdits {
                     HStack {
                         Text("Unsaved changes").dockFont(.body)
@@ -1044,16 +1130,16 @@ struct WorkflowIntegrationView: View {
                     .lineLimit(2).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).dockPadding(
                         .horizontal, 20)
             }
-            .task(id: section == .skills && !discover ? [model.service.profileID, current?.id] : nil) {
+            .task(
+                id: section == .skills && !discover && browsing.showsDetail
+                    ? [model.service.profileID, current?.id, model.updatingItem] : nil
+            ) {
                 model.preview = nil
-                guard section == .skills, !discover, let current else { return }
+                guard section == .skills, !discover, browsing.showsDetail, model.updatingItem == nil, let current else {
+                    return
+                }
                 await model.perform("Inspect", item: WorkflowIntegrationItem(id: current.id, detail: current.subtitle))
             }
-        }
-        .onChange(of: discover) {
-            selection = nil
-            browsing.statusFilter = .all
-            browsing.showsDetail = false
         }
         .onChange(of: category) {
             selection = nil
@@ -1071,9 +1157,7 @@ struct WorkflowIntegrationView: View {
         .onChange(of: model.justInstalled) { _, key in
             guard let key else { return }
             model.justInstalled = nil
-            discover = false
-            selection = key
-            browsing.showsDetail = true
+            browsing.switchScope(discover: false, revealing: key)
         }
         .task(id: section == .skills && model.loadedSections.contains(.skills) ? model.service.profileID ?? "" : nil) {
             if section == .skills, model.loadedSections.contains(.skills), model.skillUpdates == nil {
@@ -1086,8 +1170,12 @@ struct WorkflowIntegrationView: View {
     @ViewBuilder
     private func pageControls(_ section: Section, canDiscover: Bool) -> some View {
         if canDiscover {
-            DockTabBar(options: [false, true], selection: binding(\.discover)) { $0 ? "Discover" : "Installed" }
-                .fixedSize().disabled(hasPendingEdits || model.busy)
+            DockTabBar(
+                options: [false, true],
+                selection: Binding(
+                    get: { discover }, set: { browsing.switchScope(discover: $0) })
+            ) { $0 ? "Discover" : "Installed" }
+            .fixedSize().disabled(hasPendingEdits || model.busy)
         }
         DockSearchField(
             placeholder: discover && section == .skills
@@ -1101,16 +1189,16 @@ struct WorkflowIntegrationView: View {
                 .buttonStyle(.dockSecondary).fixedSize()
                 .disabled(model.busy || filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        if !discover && section != .mcp {
-            IntegrationStatusPicker(
-                selection: binding(\.statusFilter),
-                options: section == .connectors
-                    ? [.all, .needsSetup]
-                    : section == .tools
-                        ? [.all, .enabled, .disabled, .needsSetup]
-                        : [.all, .enabled, .disabled, .updates]
-            )
-            .disabled(hasPendingEdits || model.busy)
+        if !discover {
+            let filters: [IntegrationStatusFilter] =
+                switch section {
+                case .connectors: [.all, .needsSetup]
+                case .tools: [.all, .enabled, .disabled, .needsSetup]
+                case .mcp: [.all, .enabled, .disabled]
+                case .skills, .plugins: [.all, .enabled, .disabled, .updates]
+                }
+            IntegrationStatusPicker(selection: binding(\.statusFilter), options: filters)
+                .disabled(hasPendingEdits || model.busy)
         }
         if discover && section == .plugins && !model.catalog.isEmpty {
             DockMenuPicker(
@@ -1149,7 +1237,9 @@ struct WorkflowIntegrationView: View {
             return model.busy ? "Reading inventory…" : "Refresh to read inventory."
         }
         if discover && section == .plugins && model.catalogLoading { return "Fetching the catalog from Hermes…" }
-        if discover && section == .skills && model.hub.isEmpty { return "Search to find skills to install." }
+        if discover && section == .skills && model.hubQuery != filter.trimmingCharacters(in: .whitespacesAndNewlines) {
+            return "Search to find skills to install."
+        }
         if discover { return "\(list.count) available" }
         let switches = list.compactMap(\.on)
         let attention = list.filter { $0.badge?.0 == .attention }.count
@@ -1158,7 +1248,7 @@ struct WorkflowIntegrationView: View {
         if attention > 0 { parts.append("\(attention) need attention") }
         let updates = list.filter(\.update).count
         if updates > 0 { parts.append("\(updates) \(updates == 1 ? "update" : "updates") available") }
-        if section == .skills && model.checkingSkillUpdates { parts.append("checking for updates…") }
+        if section == .skills && model.skillCheckFailed { parts.append("Update check failed") }
         return parts.joined(separator: " · ")
     }
     @ViewBuilder
@@ -1169,26 +1259,45 @@ struct WorkflowIntegrationView: View {
                     ? "Loading plugin catalog…" : "Loading \(section.rawValue.lowercased())…",
                 minHeight: 160)
         } else {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(
-                    model.staleSections.contains(section)
-                        ? "\(section.rawValue) unavailable"
-                        : filter.isEmpty
-                            ? "No \(section.rawValue.lowercased()) to show"
-                            : "No matching \(section.rawValue.lowercased())"
-                )
-                .dockFont(.body, weight: .semibold)
-                Text(
-                    discover && section == .skills
-                        ? "Search the Skills Hub to find skills to install."
-                        : !filter.isEmpty
-                            ? "Clear the filter or try another name."
-                            : discover
-                                ? "Available additions will appear here."
-                                : "Refresh the inventory or browse Discover where available."
-                )
-                .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-            }.frame(maxWidth: .infinity, alignment: .leading).dockPadding(12)
+            let unavailable =
+                model.staleSections.contains(section) || (discover && section == .plugins && model.catalogIsStale)
+            let hub = discover && section == .skills
+            let pendingSearch = hub && model.hubQuery != filter.trimmingCharacters(in: .whitespacesAndNewlines)
+            let filtered = !filter.isEmpty || (discover && section == .plugins && !category.isEmpty)
+            DockEmptyState(
+                title: unavailable
+                    ? "\(section.rawValue) unavailable"
+                    : pendingSearch
+                        ? "Search the Skills Hub"
+                        : filtered
+                            ? "No matching \(section.rawValue.lowercased())"
+                            : "No \(section.rawValue.lowercased()) to show",
+                detail: unavailable
+                    ? "Refresh to try again."
+                    : pendingSearch
+                        ? "Enter a topic and press Return to find skills to install."
+                        : hub
+                            ? "No new skills found. Try another topic."
+                            : filtered
+                                ? "Try another name or clear the filters."
+                                : discover
+                                    ? "No more additions are available." : "Refresh to check the latest inventory."
+            ) {
+                if unavailable {
+                    DockAsyncButton("Retry") {
+                        await model.refresh(section: section)
+                        if section == .plugins { await model.loadCatalog(force: true) }
+                    }.buttonStyle(.dockSecondary)
+                } else if filtered && !pendingSearch {
+                    Button("Clear filters") {
+                        filter = ""
+                        browsing.statusFilter = .all
+                        if discover && section == .plugins { category = "" }
+                    }.buttonStyle(.dockSecondary)
+                } else if !discover && [.plugins, .skills, .mcp].contains(section) {
+                    Button("Discover") { browsing.switchScope(discover: true) }.buttonStyle(.dockSecondary)
+                }
+            }.dockPadding(16)
         }
     }
     /// Installed rows for a tab; Discover swaps in hub, catalog, or not-yet-added MCP servers.
@@ -1197,6 +1306,7 @@ struct WorkflowIntegrationView: View {
         if discovering {
             switch section {
             case .skills:
+                guard model.hubQuery == filter.trimmingCharacters(in: .whitespacesAndNewlines) else { return [] }
                 let installed = Set(model.skills.map(\.id))
                 rows = model.hub.filter { !installed.contains($0.id) }.map {
                     Entry(id: $0.id, title: $0.id, subtitle: $0.detail)
@@ -1215,11 +1325,14 @@ struct WorkflowIntegrationView: View {
                 }
             }
         } else {
-            rows = entries(section).filter { section != .mcp || $0.badge != nil }
+            rows = entries(section)
         }
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return unique(rows) }
         return unique(
-            rows.filter {
-                filter.isEmpty || "\($0.title) \($0.subtitle)".localizedCaseInsensitiveContains(filter)
+            rows.filter { row in
+                let fields = [row.id, row.title, row.subtitle, row.category ?? "", row.tag ?? ""] + row.keywords
+                return fields.contains { $0.localizedCaseInsensitiveContains(query) }
             })
     }
     /// Consecutive runs of one `group`; rows arrive sorted by group, so each name appears once.
@@ -1252,11 +1365,16 @@ struct WorkflowIntegrationView: View {
             return model.toolsets.map {
                 Entry(
                     id: $0.id, title: $0.label, subtitle: "\($0.tools.count) \($0.tools.count == 1 ? "tool" : "tools")",
-                    badge: $0.configured ? nil : (.attention, "Setup"), on: $0.enabled)
+                    badge: $0.configured ? nil : (.attention, "Needs setup"), on: $0.enabled,
+                    tag: $0.configured ? nil : ($0.enabled ? "Enabled" : "Disabled"), keywords: $0.tools + [$0.detail])
             }
         case .connectors:
             return model.connectors.map {
-                Entry(id: $0.id, title: $0.name, subtitle: $0.detail, badge: connectorBadge($0), logoURL: $0.logoURL)
+                Entry(
+                    id: $0.id, title: $0.name, subtitle: $0.detail, badge: connectorBadge($0), logoURL: $0.logoURL,
+                    tag: $0.accounts.isEmpty
+                        ? nil : "\($0.accounts.count) \($0.accounts.count == 1 ? "account" : "accounts")",
+                    keywords: $0.accounts.map(\.label))
             }
         case .plugins:
             let agent = model.plugins.map { plugin in
@@ -1271,8 +1389,7 @@ struct WorkflowIntegrationView: View {
             // Desktop halves with no agent plugin row (installed straight into desktop-plugins/). Until the
             // agent inventory loads, those rows would pass for the whole installed list, so wait for it.
             guard model.loadedSections.contains(.plugins) else { return agent }
-            let matched = Set(model.plugins.compactMap { desktopPlugin(for: $0)?.id })
-            let desktopOnly = desktopPlugins.plugins.filter { !matched.contains($0.id) }.map {
+            let desktopOnly = desktopPlugins.desktopOnly(alongside: model.plugins).map {
                 Entry(
                     id: Self.desktopEntryPrefix + $0.id, title: $0.name, subtitle: $0.description ?? "",
                     tag: desktopTag($0))
@@ -1281,7 +1398,8 @@ struct WorkflowIntegrationView: View {
         case .mcp:
             return model.servers.filter(\.installed).map {
                 Entry(
-                    id: $0.id, title: $0.id, subtitle: $0.detail, badge: (.complete, "Added"), builtin: $0.builtin)
+                    id: $0.id, title: $0.id, subtitle: $0.detail, on: $0.enabled, builtin: $0.builtin,
+                    tag: $0.transport.isEmpty ? nil : $0.transport)
             }
         }
     }
@@ -1289,16 +1407,6 @@ struct WorkflowIntegrationView: View {
         if !connector.allowed { return (.inactive, "Blocked") }
         if ["failed", "expired", "revoked"].contains(connector.status ?? "") { return (.attention, "Reconnect") }
         return connector.connected ? (.complete, "Connected") : (.queued, "Available")
-    }
-    private func artworkSymbol(_ entry: Entry) -> Ph {
-        guard pageSection?.wrappedValue == .connectors else { return workspace?.category.icon ?? .puzzlePiece }
-        switch entry.id.lowercased() {
-        case "notion": return .notionLogo
-        case "slack": return .slackLogo
-        case "discord", "discordbot": return .discordLogo
-        case "github": return .githubLogo
-        default: return workspace?.category.icon ?? .plugsConnected
-        }
     }
     private func card(_ entry: Entry, selected: Bool) -> some View {
         IntegrationInventoryRow(
@@ -1315,9 +1423,11 @@ struct WorkflowIntegrationView: View {
                 browsing.showsDetail = true
             }
         ) {
-            IntegrationArtwork(url: entry.logoURL, symbol: artworkSymbol(entry), size: 36)
+            IntegrationArtwork(
+                identifier: entry.id, title: entry.title, url: entry.logoURL,
+                symbol: workspace?.category.icon ?? .puzzlePiece, size: 36)
         }
-        .disabled(hasPendingEdits)
+        .disabled(hasPendingEdits || model.busy)
     }
     /// Identity block shared by every tab: glyph, name, live state, scope, then Hermes' own description.
     private func inspectorHeader(_ entry: Entry, pills: [(DockStatusTone, String)], _ text: String) -> some View {
@@ -1326,13 +1436,15 @@ struct WorkflowIntegrationView: View {
             category: workspace?.category.title ?? pageSection?.wrappedValue.rawValue ?? "Integration",
             scope: scopeLine, detail: text
         ) {
-            IntegrationArtwork(url: entry.logoURL, symbol: artworkSymbol(entry), size: 48)
+            IntegrationArtwork(
+                identifier: entry.id, title: entry.title, url: entry.logoURL,
+                symbol: workspace?.category.icon ?? .puzzlePiece, size: 48)
         } status: {
             DockChipFlow(spacing: 6) {
                 ForEach(pills.indices, id: \.self) { DockStatusPill(tone: pills[$0].0, text: pills[$0].1) }
                 if entry.builtin { IntegrationBuiltinPill() }
                 if let category = entry.category {
-                    Text(category).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).dockPill()
+                    Text(category).foregroundStyle(Color.dockSecondaryText).dockPill()
                 }
                 if let stars = entry.stars {
                     IntegrationStars(count: stars).dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
@@ -1353,8 +1465,8 @@ struct WorkflowIntegrationView: View {
             DockLoadingIndicator().controlSize(.small)
             Text(
                 installing
-                    ? "Hermes is fetching, security-scanning and installing it. This can take a minute."
-                    : "Hermes is fetching, security-scanning and installing the new version. This can take a minute."
+                    ? "Waiting for Hermes Agent to confirm the installation."
+                    : "Waiting for Hermes Agent to confirm the new version."
             )
             .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
             .fixedSize(horizontal: false, vertical: true)
@@ -1365,11 +1477,12 @@ struct WorkflowIntegrationView: View {
         .accessibilityLabel("\(installing ? "Installing" : "Updating") \(name)")
     }
     private func skillSource(_ name: String) -> String {
-        guard let updates = model.skillUpdates else { return "" }
-        return updates[name] == nil ? "Local" : "Skills Hub"
+        guard model.skillUpdates?[name] != nil else { return "" }
+        return "Skills Hub"
     }
     private func skillUpdateLabel(_ name: String) -> String {
         if model.checkingSkillUpdates { return "Checking…" }
+        if model.skillCheckFailed { return "Check failed. Retry from Installed." }
         guard let updates = model.skillUpdates else { return "Not checked" }
         switch updates[name] {
         case "update_available": return "New version available"
@@ -1402,7 +1515,7 @@ struct WorkflowIntegrationView: View {
             }
             Color.dockBorderLight.frame(height: DockLayout.hairline)
         }
-        .dockButtonSize(.standard)
+        .dockButtonSize(.compact)
     }
     private func panel<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1430,7 +1543,12 @@ struct WorkflowIntegrationView: View {
                 entry, pills: [(.queued, "Not installed")] + (entry.official ? [(.review, "Official")] : []),
                 entry.subtitle)
             switch section {
-            case .skills: action("Install skill", WorkflowIntegrationItem(id: entry.id, detail: entry.subtitle))
+            case .skills:
+                if model.installingItem == entry.id {
+                    updateProgress(entry.title, installing: true)
+                } else {
+                    action("Install skill", WorkflowIntegrationItem(id: entry.id, detail: entry.subtitle))
+                }
             case .plugins:
                 if model.installingItem == entry.id {
                     updateProgress(entry.title, installing: true)
@@ -1444,7 +1562,11 @@ struct WorkflowIntegrationView: View {
                     catalogDetails(plugin)
                 }
             default:
-                if let server = model.servers.first(where: { $0.id == entry.id }) { action("Add server", server) }
+                if model.installingItem == entry.id {
+                    DockLoadingState(title: "Adding \(entry.title)…", minHeight: 80)
+                } else if let server = model.servers.first(where: { $0.id == entry.id }) {
+                    action("Add server", server)
+                }
             }
             appliesNote
         } else {
@@ -1465,7 +1587,9 @@ struct WorkflowIntegrationView: View {
                         ) {
                             Button("Update skill") { request = ("Update skill", skill) }
                                 .buttonStyle(.dockPrimary)
-                                .disabled(model.busy || model.unsupported.contains("Update skill"))
+                                .disabled(
+                                    model.busy || model.checkingSkillUpdates || model.skillCheckFailed
+                                        || model.unsupported.contains("Update skill"))
                         }
                     }
                     actionBar {
@@ -1579,7 +1703,7 @@ struct WorkflowIntegrationView: View {
                     if model.pluginUpdateConsent == plugin.id {
                         DockCallout(
                             tone: .warning, icon: .warning, title: "Update needs approval",
-                            message: "It widens what this plugin can do. Review the status message before accepting."
+                            message: "New permissions requested:\n\(model.capabilityChanges)"
                         ) {
                             action("Accept changes and update plugin", item)
                         }
@@ -1587,7 +1711,7 @@ struct WorkflowIntegrationView: View {
                     actionBar {
                         action(plugin.enabled ? "Disable plugin" : "Enable plugin", item, confirm: false)
                         if plugin.removable && !plugin.hasCatalogUpdate {
-                            action("Check for update", item).help("Ask Hermes to pull or re-pin this plugin")
+                            action("Check and update plugin", item).help("Ask Hermes to pull or re-pin this plugin")
                         }
                     } trailing: {
                         if plugin.removable { destructive("Remove…", ("Remove plugin", item)) }
@@ -1615,7 +1739,7 @@ struct WorkflowIntegrationView: View {
                 }
             case .mcp:
                 if let server = model.servers.first(where: { $0.id == entry.id }) {
-                    inspectorHeader(entry, pills: [(.complete, "Added")], server.detail)
+                    inspectorHeader(entry, pills: [enabledPill(server.enabled)], server.detail)
                     actionBar {
                         action("Test", server, confirm: false)
                         action("Authorize", server)
@@ -1981,13 +2105,13 @@ struct WorkflowIntegrationView: View {
     private func action(_ action: String, _ item: WorkflowIntegrationItem, confirm: Bool = true)
         -> some View
     {
-        Button(action) {
+        let button = Button(action) {
             if confirm {
                 request = (action, item)
             } else {
                 Task { await model.perform(action, item: item) }
             }
-        }.buttonStyle(.dockSecondary).disabled(
+        }.disabled(
             model.busy || model.unsupported.contains(action)
                 || (action == "Remove skill" && model.pendingRemovals.contains(item.id))
                 || (action == "Authorize" && model.oauth != nil)
@@ -1995,5 +2119,12 @@ struct WorkflowIntegrationView: View {
         .help(
             model.unsupported.contains(action)
                 ? "This installed runtime does not support this operation." : action)
+        return Group {
+            if ["Install skill", "Install plugin", "Add server"].contains(action) {
+                button.buttonStyle(.dockPrimary)
+            } else {
+                button.buttonStyle(.dockSecondary)
+            }
+        }
     }
 }

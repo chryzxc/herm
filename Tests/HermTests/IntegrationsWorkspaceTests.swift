@@ -130,6 +130,21 @@ struct IntegrationsWorkspaceTests {
         WorkspaceStore(
             fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("integrations-\(UUID()).json"))
     }
+    @Test func integrationArtworkUsesRecognizedNamesAndBundledColors() throws {
+        #expect(IntegrationIcon.resolve("Apple Notes") == .application("com.apple.Notes"))
+        #expect(IntegrationIcon.resolve("apple-reminders") == .application("com.apple.reminders"))
+        #expect(IntegrationIcon.resolve("tools/GitHub") == .provider("github"))
+        #expect(IntegrationIcon.resolve("github-copilot") == .provider("githubcopilot"))
+        #expect(IntegrationIcon.resolve("google-drive") == nil)
+        #expect(IntegrationIcon.resolve("unknown-service") == nil)
+        let slack = try #require(IntegrationIcon.resolve("slack")?.image)
+        #expect(!slack.isTemplate)
+        let swift = try #require(IntegrationIcon.resolve("swift-review")?.image)
+        #expect(!swift.isTemplate)
+        #expect(IntegrationIcon.symbol(for: "web-search", fallback: .puzzlePiece) == .globe)
+        #expect(IntegrationIcon.symbol(for: "unknown-service", fallback: .wrench) == .wrench)
+    }
+
     @Test func inventoryStatusFiltersUseReportedState() {
         #expect(IntegrationStatusFilter.all.includes(enabled: nil, tone: nil, update: false))
         #expect(IntegrationStatusFilter.enabled.includes(enabled: true, tone: nil, update: false))

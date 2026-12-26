@@ -73,45 +73,32 @@ struct IntegrationsWorkspaceView: View {
         }
     }
 
+    private func categoryLabel(_ category: IntegrationsCategory) -> String {
+        guard let count = state.count(category) else { return category.title }
+        return "\(category.title) · \(count.formatted())"
+    }
+
     private var categoryNavigation: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) {
-                ForEach([IntegrationsCategory.skills, .plugins, .tools, .connectors, .mcp, .messaging]) { category in
-                    Button {
-                        state.selectCategory(category)
-                    } label: {
-                        HStack(spacing: 8) {
-                            DockIcon(category.icon, size: 16)
-                            Text(category.title).dockFont(
-                                .body, weight: state.category == category ? .semibold : .regular)
-                            if let count = state.count(category) {
-                                Text(count.formatted()).dockFont(.metadata).monospacedDigit()
-                                    .foregroundStyle(Color.dockMetadataText)
-                            }
-                        }
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .dockPadding(.horizontal, 14).dockPadding(.vertical, 12)
-                        .dockSelectionBackground(
-                            DockThemeShape(cornerRadius: DockLayout.controlRadius),
-                            active: state.category == category, fill: Color.dockSurface4, allowsInvert: false
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.dockHover)
-                    .accessibilityAddTraits(state.category == category ? .isSelected : [])
-                }
-                Spacer(minLength: 0)
-            }
-            DockMenuPicker(
-                title: state.category.title,
-                selection: Binding(get: { state.category }, set: { state.selectCategory($0) })
-            ) {
-                ForEach(IntegrationsCategory.allCases) { category in
-                    DockMenuOption(category.title, value: category)
+        let categories: [IntegrationsCategory] = [.skills, .plugins, .tools, .connectors, .mcp, .messaging]
+        let selection = Binding(get: { state.category }, set: { state.selectCategory($0) })
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 2) {
+                ForEach(categories) { category in
+                    DockTabButton(
+                        title: categoryLabel(category), icon: category.icon, isSelected: state.category == category,
+                        font: .body
+                    ) { state.selectCategory(category) }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .dockTabTrack()
+            DockTabBar(options: categories, selection: selection, title: categoryLabel)
+            DockMenuPicker(title: categoryLabel(state.category), selection: selection) {
+                ForEach(categories) { category in
+                    DockMenuOption(categoryLabel(category), value: category)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(state.navigationLocked)
         .dockPadding(.horizontal, 20).dockPadding(.vertical, 8)
     }

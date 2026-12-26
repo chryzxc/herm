@@ -51,7 +51,7 @@ struct MessagingWorkspaceView: View {
                 IntegrationLibraryHeader(
                     title: "Messaging",
                     summary: model.hasLoaded
-                        ? "\(model.platforms.count) platforms"
+                        ? "\(filtered.count) of \(model.platforms.count) platforms · \(filtered.filter(\.enabled).count) enabled"
                         : model.loading ? "Reading platforms…" : "Inventory unavailable",
                     symbol: IntegrationsCategory.messaging.icon, purpose: IntegrationsCategory.messaging.purpose)
                 ViewThatFits(in: .horizontal) {
@@ -71,12 +71,12 @@ struct MessagingWorkspaceView: View {
                     }
                     Spacer(minLength: 0)
                 } else {
-                    platformGrid
+                    platformList
                 }
             }
         } inspector: {
             if let current {
-                detail(current)
+                detail(current).id(current.id)
             } else {
                 emptyState.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -93,6 +93,9 @@ struct MessagingWorkspaceView: View {
                 self.selection = nil
                 workspace.currentBrowsing.showsDetail = false
             }
+        }
+        .onChange(of: workspace.currentBrowsing.showsDetail) { _, open in
+            if !open { model.cancelQR() }
         }
         .onDisappear { model.cancelQR() }
     }
@@ -111,6 +114,7 @@ struct MessagingWorkspaceView: View {
     }
 
     private func resetDrafts() {
+        showsAdvanced = false
         drafts = [:]
         enabledDraft = nil
         model.notice = nil
@@ -142,7 +146,7 @@ struct MessagingWorkspaceView: View {
         }.dockPadding(20)
     }
 
-    private var platformGrid: some View {
+    private var platformList: some View {
         ScrollView {
             IntegrationInventoryList {
                 ForEach(filtered) { platform in
@@ -175,7 +179,7 @@ struct MessagingWorkspaceView: View {
         let advanced = platform.envVars.filter { !$0.required && $0.advanced }
         return VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 18) {
                     header(platform)
                     if MessagingPlatformsModel.qrPlatforms.contains(platform.id) {
                         quickSetup(platform.id).disabled(hasPendingEdits || model.isStale || model.loading)
@@ -323,7 +327,7 @@ struct MessagingWorkspaceView: View {
                     HStack(spacing: 8) {
                         if env.isPassword || (env.isSet && env.value == nil) {
                             SecureField(
-                                env.isSet ? "Saved (\(env.redactedValue)) — leave blank to keep" : env.key, text: draft
+                                env.isSet ? "Saved — leave blank to keep" : env.key, text: draft
                             )
                             .textFieldStyle(.dockGlass)
                         } else {
@@ -389,6 +393,7 @@ struct MessagingWorkspaceView: View {
                         if await model.save(
                             platform, enabled: enabled.wrappedValue, drafts: drafts, profileID: profileID)
                         {
+                            showsAdvanced = false
                             drafts = [:]
                             enabledDraft = nil
                             workspace.isDirty = false
@@ -400,7 +405,7 @@ struct MessagingWorkspaceView: View {
             }
         }
         .disabled(model.loading || model.busy)
-        .dockButtonSize(.standard)
+        .dockButtonSize(.compact)
         .dockPadding(.horizontal, 20).dockPadding(.vertical, 10)
         .overlay(alignment: .top) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
     }
@@ -415,18 +420,22 @@ private struct MessagingPlatformIcon: View {
 
     var body: some View {
         Group {
-            if let name = SessionSourcePill.brandMark(for: title), let image = ProviderMark.image(named: name) {
+            if let image = SessionSourcePill.brandMark(for: title).flatMap({ ProviderMark.image(named: $0) })
+                ?? IntegrationIcon.resolve(platform.id)?.image
+            {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
                     .foregroundStyle(Color.dockPrimaryText)
-                    .frame(width: (size * 0.55).rounded(), height: (size * 0.55).rounded())
+                    .frame(width: (size * 0.64).rounded(), height: (size * 0.64).rounded())
             } else if SessionSourcePill.icon(for: title) != .chatCenteredText {
-                DockIcon(SessionSourcePill.icon(for: title), size: (size * 0.5).rounded(), color: .dockAccent)
+                DockIcon(
+                    SessionSourcePill.icon(for: title), size: (size * 0.5).rounded(),
+                    color: DockAccentColor.identity(for: platform.id).color)
             } else {
                 Text(platform.name.prefix(1).uppercased()).dockFont(.body, weight: .semibold)
-                    .foregroundStyle(Color.dockSecondaryText)
+                    .foregroundStyle(DockAccentColor.identity(for: platform.id).color)
             }
         }
         .frame(width: size, height: size)

@@ -216,6 +216,93 @@ struct WorkflowRoadmapTests {
         #expect(model.status.contains("Connectors: Refresh failed"))
     }
 
+    @Test func discoverInstallRevealsOnlyVerifiedInventory() async {
+        let client = WorkflowFixture()
+        let model = WorkflowIntegrationModel(client: client, profileID: nil)
+        let item = WorkflowIntegrationItem(id: "notes", detail: "Notes")
+        client.replies["skills.manage"] = ["installed": true]
+        client.replies["profiles.describe"] = ["name": "default", "skills": []]
+        await model.perform("Install skill", item: item)
+        #expect(model.justInstalled == nil)
+        #expect(model.status.contains("verify"))
+        client.replies["profiles.describe"] = ["name": "default", "skills": [["name": "notes", "enabled": true]]]
+        client.replies["shell.exec"] = ["stdout": "│ notes │ github │ up_to_date │"]
+        await model.perform("Install skill", item: item)
+        #expect(model.justInstalled == "notes")
+        #expect(model.installingItem == nil)
+        model.justInstalled = nil
+        client.replies["mcp.servers.add"] = ["ok": true, "name": "notes"]
+        client.replies["mcp.catalog"] = ["servers": [["name": "notes", "installed": true, "enabled": true]]]
+        await model.perform("Add server", item: item)
+        #expect(model.justInstalled == "notes")
+        client.replies["plugins.manage"] = [
+            "ok": true, "plugins": [["name": "notes", "key": "docs/notes", "status": "disabled"]],
+        ]
+        await model.perform("Install plugin", item: item)
+        #expect(model.justInstalled == "docs/notes")
+        #expect(model.status.contains("Enable it"))
+        var browser = IntegrationsBrowsingState(search: "docs", statusFilter: .updates, discover: true)
+        browser.switchScope(discover: false, revealing: model.justInstalled)
+        #expect(browser.selection == "docs/notes" && browser.showsDetail && !browser.discover)
+        #expect(browser.search.isEmpty && browser.statusFilter == .all)
+        browser.switchScope(discover: true)
+        #expect(browser.selection == nil && !browser.showsDetail)
+    }
+
+    @Test func skillInstallShowsProgressAndRejectsDuplicateSubmissions() async {
+        let client = WorkflowFixture()
+        let model = WorkflowIntegrationModel(client: client, profileID: nil)
+        let item = WorkflowIntegrationItem(id: "notes", detail: "Notes")
+        client.blockedMethods = ["skills.manage"]
+        let install = Task { await model.perform("Install skill", item: item) }
+        for _ in 0..<100 where client.pendingRequests["skills.manage"] == nil { await Task.yield() }
+        client.blockedMethods = []
+        #expect(model.busy && model.installingItem == item.id)
+        await model.perform("Install skill", item: item)
+        client.pendingRequests["skills.manage"]?.resume()
+        await install.value
+        #expect(client.calls.count == 1)
+        #expect(!model.busy && model.installingItem == nil && model.justInstalled == nil)
+        #expect(!model.status.isEmpty)
+    }
+
+    @Test func updateRequiresFreshPositiveEvidence() async {
+        let client = WorkflowFixture()
+        let model = WorkflowIntegrationModel(client: client, profileID: nil)
+        let item = WorkflowIntegrationItem(id: "notes", detail: "Notes")
+        client.replies["profiles.describe"] = ["name": "default", "skills": [["name": "notes", "enabled": true]]]
+        client.replies["shell.exec"] = ["stdout": "│ notes │ github │ up_to_date │"]
+        await model.perform("Update skill", item: item)
+        #expect(model.status.contains("notes updated"))
+        client.failures.insert("shell.exec")
+        let verified = await model.checkSkillUpdates()
+        #expect(!verified && model.skillCheckFailed)
+        client.failures.remove("shell.exec")
+        client.replies["shell.exec"] = ["stdout": ""]
+        await model.perform("Update skill", item: item)
+        #expect(model.status.contains("could not confirm") && !model.skillCheckFailed)
+        #expect(model.updatingItem == nil)
+    }
+
+    @Test func profileChangeInvalidatesChecksAndPermissionRequests() async {
+        let client = WorkflowFixture()
+        let model = WorkflowIntegrationModel(client: client, profileID: nil)
+        client.replies["plugins.manage"] = ["consent_required": true, "delta_lines": ["Read files"]]
+        await model.perform("Update plugin", item: WorkflowIntegrationItem(id: "notes", detail: "Notes"))
+        #expect(model.pluginUpdateConsent == "notes" && model.capabilityChanges.contains("Read files"))
+        client.blockedMethods = ["shell.exec"]
+        client.replies["shell.exec"] = ["stdout": "│ notes │ github │ update_available │"]
+        let check = Task { await model.checkSkillUpdates() }
+        for _ in 0..<100 where client.pendingRequests["shell.exec"] == nil { await Task.yield() }
+        #expect(model.checkingSkillUpdates)
+        client.blockedMethods = []
+        model.resetProfile("other")
+        client.pendingRequests["shell.exec"]?.resume()
+        let applied = await check.value
+        #expect(!applied && model.skillUpdates == nil && !model.checkingSkillUpdates)
+        #expect(model.pluginUpdateConsent == nil && model.capabilityChanges.isEmpty)
+    }
+
     @Test func whitespaceHubSearchDoesNotRequestRuntime() async {
         let client = WorkflowFixture()
         let model = WorkflowIntegrationModel(client: client, profileID: nil)
