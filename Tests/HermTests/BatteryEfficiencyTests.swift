@@ -116,6 +116,31 @@ struct BatteryEfficiencyTests {
         #expect(EdgeNotchPolling.quotaInterval(workspaceVisible: false, previewExpanded: true) == 30)
     }
 
+    @Test func visibilityChangesDoNotRestartRecentPullRequestReads() async throws {
+        let suite = "herm-pr-reschedule-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let repository = GitHubRepositoryReference(
+            owner: "fixture", name: "fixture", webURL: URL(string: "https://github.com/fixture/fixture")!)
+        let watched = [WatchedPullRequest(repository: repository, number: 7)]
+        defaults.set(try JSONEncoder().encode(watched), forKey: "herm.pr-watches.v1")
+        let client = MergedPullRequestFixture(merged: false)
+        let store = PullRequestWatchStore(defaults: defaults, client: GitHubClient(transport: client))
+        store.start()
+        defer { store.stop() }
+        for _ in 0..<100 {
+            if await client.requests == 5 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        for visible in [true, false, true, false] {
+            store.setWorkspaceVisible(visible)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let requests = await client.requests
+        #expect(requests == 5)
+        #expect(store.isPolling && store.watched == watched)
+    }
+
     @Test func mergedLastPullRequestStopsTheWatcher() async throws {
         let suite = "herm-pr-watch-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -135,13 +160,19 @@ struct BatteryEfficiencyTests {
     }
 }
 
-private struct MergedPullRequestFixture: GitHubIssueTransport {
+private actor MergedPullRequestFixture: GitHubIssueTransport {
+    let merged: Bool
+    private(set) var requests = 0
+
+    init(merged: Bool = true) { self.merged = merged }
+
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        requests += 1
         let url = try #require(request.url)
         let payload: String
         if url.path.hasSuffix("/pulls/7") {
             let sha = String(repeating: "a", count: 40)
-            payload = #"{"merged":true,"head":{"sha":"\#(sha)"}}"#
+            payload = #"{"merged":\#(merged),"head":{"sha":"\#(sha)"}}"#
         } else if url.path.hasSuffix("/check-runs") {
             payload = #"{"check_runs":[]}"#
         } else if url.path.hasSuffix("/status") {

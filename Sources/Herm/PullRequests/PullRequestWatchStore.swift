@@ -38,6 +38,7 @@ final class PullRequestWatchStore: ObservableObject {
     var isPolling: Bool { task != nil }
     private var workspaceVisible = false
     private var retryNotBefore: Date?
+    private var sleepingSince: ContinuousClock.Instant?
     var onNotice: ((WatchedPullRequest, [String]) -> Void)?
     init(defaults: UserDefaults = .standard, client: GitHubClient = GitHubClient()) {
         self.defaults = defaults
@@ -66,24 +67,34 @@ final class PullRequestWatchStore: ObservableObject {
     func setWorkspaceVisible(_ visible: Bool) {
         guard workspaceVisible != visible else { return }
         workspaceVisible = visible
-        restart()
+        // An in-flight poll uses the new interval when it finishes. Reschedule
+        // only a sleeping watcher, keeping the time of the last completed read.
+        if let sleepingSince { restart(since: sleepingSince) }
     }
     func stop() {
+        sleepingSince = nil
         task?.cancel()
         task = nil
     }
     private func save() {
         if let data = try? JSONEncoder().encode(watched) { defaults.set(data, forKey: "herm.pr-watches.v1") }
     }
-    private func restart() {
+    private func restart(since: ContinuousClock.Instant? = nil) {
         stop()
         guard !watched.isEmpty else { return }
+        sleepingSince = since
         task = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                if let sleepingSince {
+                    let due = sleepingSince + .seconds(workspaceVisible ? 120 : 300)
+                    do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
+                }
                 if let retryNotBefore, retryNotBefore > .now {
                     do { try await Task.sleep(for: .seconds(retryNotBefore.timeIntervalSinceNow)) } catch { return }
                 }
+                guard !Task.isCancelled else { return }
+                sleepingSince = nil
                 let result = await poll()
                 guard !Task.isCancelled else { return }
                 if watched.isEmpty {
@@ -91,8 +102,7 @@ final class PullRequestWatchStore: ObservableObject {
                     return
                 }
                 if result > 120 { retryNotBefore = Date().addingTimeInterval(result) } else { retryNotBefore = nil }
-                let delay = max(result, workspaceVisible ? 120 : 300)
-                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                sleepingSince = .now
             }
         }
     }
@@ -100,6 +110,7 @@ final class PullRequestWatchStore: ObservableObject {
         for reference in watched {
             guard !Task.isCancelled else { return 120 }
             do {
+                HermPerformanceRecorder.mark("pullRequest.watchRead")
                 let path = reference.repository.apiRepositoryPath
                 guard let pr = try await client.request(path + "/pulls/\(reference.number)") as? [String: Any],
                     let head = pr["head"] as? [String: Any], let sha = head["sha"] as? String,
