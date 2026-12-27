@@ -28,7 +28,7 @@ struct HermesSimulatorPreferenceTests {
             let on = HermesSimulatorPreference.applying(
                 to: params, method: method.rawValue, defaults: defaults, servedByPlugin: false)
             let text = try #require(on["text"] as? String)
-            #expect(!text.contains(RichFeatureRegistry.writtenFallback))
+            #expect(!text.contains("herm-ui"))
             #expect(text.hasPrefix("Launch Android\n\n"))
             #expect(text.contains("ON."))
             #expect(text.contains("use the herm_simulator tool"))
@@ -74,13 +74,16 @@ struct HermesSimulatorPreferenceTests {
                 defaults: defaults, servedByPlugin: plugin)
             return try #require(result["text"] as? String)
         }
-        let fallback = RichFeatureRegistry.writtenFallback
+        let fallback = try #require(RichFeatureRegistry.writtenInstructions(for: request))
         let prompt = try submitted(request)
         #expect(prompt.contains(fallback))
         #expect(!prompt.contains("Available blocks:"))
         #expect(GenerativeUIIntegration.displayUserText(prompt) == request)
         let examples = fallback.split(separator: "\n").filter { $0.hasPrefix("{") }
-        #expect(examples.count == 2)
+        #expect(examples.count == 1)
+        #expect(fallback.contains(#""style":"line""#))
+        #expect(try !submitted("Plain text only, show the sales trend").contains("herm-ui"))
+        #expect(try !submitted("Hello").contains(#""kind":"native""#))
         for example in examples {
             let surface = try JSONDecoder().decode(RichSurface.self, from: Data(example.utf8))
             #expect(surface.validate())

@@ -21,7 +21,7 @@ extension RichBlock.Kind {
     /// has to decide whether voice may preview it.
     var asksForInput: Bool {
         switch self {
-        case .form, .checklist, .command, .record: true
+        case .form, .checklist, .planner, .command, .record: true
         case .text, .table, .sources, .gallery, .chart, .section, .metrics, .comparison, .timeline, .graph, .tree,
             .imageComparison, .code, .findings, .workflow, .callout, .facts, .faq, .breakdown, .map:
             false

@@ -53,7 +53,8 @@ struct RichSurface: Codable, Equatable, Identifiable, Sendable {
 struct RichBlock: Codable, Equatable, Sendable {
     enum Kind: String, Codable, CaseIterable, Sendable {
         case text, table, sources, gallery, chart, form
-        case section, metrics, comparison, checklist, timeline, graph, tree, imageComparison, record, code, findings,
+        case section, metrics, comparison, checklist, planner, timeline, graph, tree, imageComparison, record, code,
+            findings,
             workflow, command, callout, facts, faq, breakdown, map
     }
     let type: Kind
@@ -86,7 +87,8 @@ struct RichBlock: Codable, Equatable, Sendable {
             guard ["bar", "line"].contains(style), let points, !points.isEmpty, points.count <= 1_000
             else { return false }
             return points.allSatisfy { !$0.label.isEmpty && $0.value.isFinite }
-        case .section, .metrics, .comparison, .checklist, .timeline, .graph, .tree, .imageComparison, .record, .code,
+        case .section, .metrics, .comparison, .checklist, .planner, .timeline, .graph, .tree, .imageComparison, .record,
+            .code,
             .findings, .workflow, .command, .callout, .facts, .faq, .breakdown, .map:
             return false
         case .form:
@@ -109,7 +111,8 @@ struct RichBlock: Codable, Equatable, Sendable {
     var plainText: String {
         if let payload { return payload.plainText }
         return switch type {
-        case .section, .metrics, .comparison, .checklist, .timeline, .graph, .tree, .imageComparison, .record, .code,
+        case .section, .metrics, .comparison, .checklist, .planner, .timeline, .graph, .tree, .imageComparison, .record,
+            .code,
             .findings, .workflow, .command, .callout, .facts, .faq, .breakdown, .map:
             ""
         case .text: text ?? ""

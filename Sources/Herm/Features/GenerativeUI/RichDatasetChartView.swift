@@ -28,11 +28,21 @@ struct RichDatasetPlot: View {
     var compact = false
     @State private var selectedLabel: String?
     @Environment(\.richGlance) private var glance
+    @DockChromeTheme private var theme
+    private var palette: DockThemePalette { DockThemePalette(theme: theme) }
     private var labelIndex: Int { dataset.columns.firstIndex { $0.id == configuration.label } ?? 0 }
     private var selectedRow: RichDataset.Row? {
         dataset.rows.first { $0.id == selectedID }
     }
     var body: some View {
+        if let plot = RichMatrixPlot(dataset, chart: configuration) {
+            RichMatrixPlotView(plot: plot, selectedID: $selectedID)
+        } else {
+            cartesianPlot
+        }
+    }
+
+    private var cartesianPlot: some View {
         VStack(alignment: .leading, spacing: 10) {
             if compact {
                 chart.dockPadding(.top, 4)
@@ -52,23 +62,40 @@ struct RichDatasetPlot: View {
                 }.frame(height: 200)
             }
             if dataset.rows.isEmpty {
-                Text("No data supplied.").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                Text("No data supplied.").dockFont(.metadata).foregroundStyle(palette.metadataText)
             } else if glance {
-                if configuration.series.count > 1 { legend }
+                if showsLegend { legend }
             } else {
                 inspector
             }
         }
     }
 
+    private var showsLegend: Bool {
+        configuration.series.count > 1
+            || dataset.columns.contains {
+                configuration.series.contains($0.id) && ($0.unit != nil || $0.title != "Value")
+            }
+    }
+
     @ViewBuilder private var inspector: some View {
-        HStack(alignment: .center, spacing: 12) {
-            if configuration.series.count > 1 { legend } else { Spacer(minLength: 0) }
-            DockOptionPicker(
-                label: "Inspect", selection: $selectedID,
-                options: [("", "Choose a row")] + dataset.rows.map { ($0.id, $0.values[labelIndex]) }
-            )
-            .fixedSize()
+        let picker = DockOptionPicker(
+            label: "Inspect", selection: $selectedID,
+            options: [("", "Choose a row")] + dataset.rows.map { ($0.id, $0.values[labelIndex]) }
+        )
+        if showsLegend {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DockSpacing.group) {
+                    legend.frame(minWidth: 150)
+                    picker.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: DockSpacing.control) {
+                    legend
+                    picker
+                }
+            }
+        } else {
+            picker.frame(maxWidth: .infinity, alignment: .trailing)
         }
         if let row = selectedRow {
             Text(
@@ -76,7 +103,7 @@ struct RichDatasetPlot: View {
                     .joined(separator: " · ")
             )
             .dockFont(.metadata).monospacedDigit()
-            .foregroundStyle(Color.dockSecondaryText).fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -88,11 +115,11 @@ struct RichDatasetPlot: View {
             ForEach(Array(configuration.series.enumerated()), id: \.element) { offset, series in
                 if let column = dataset.columns.first(where: { $0.id == series }) {
                     HStack(spacing: 5) {
-                        Circle().fill(DockAccentColor.allCases[offset % DockAccentColor.allCases.count].fill)
+                        Circle().fill(palette.chartSeries(offset, count: configuration.series.count))
                             .frame(width: 7, height: 7)
                         Text(column.title + (column.unit.map { " (" + $0 + ")" } ?? ""))
                             .dockFont(.metadata)
-                            .foregroundStyle(Color.dockSecondaryText)
+                            .foregroundStyle(palette.secondaryText)
                     }.fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -110,7 +137,8 @@ struct RichDatasetPlot: View {
     }
 
     private var chart: some View {
-        Chart {
+        let selection = glance && !compact ? nil : selectedRow
+        return Chart {
             ForEach(configuration.series, id: \.self) { series in
                 if let index = dataset.columns.firstIndex(where: { $0.id == series }) {
                     ForEach(dataset.rows) { row in
@@ -120,7 +148,13 @@ struct RichDatasetPlot: View {
                                     x: .value(dataset.columns[labelIndex].title, row.values[labelIndex]),
                                     y: .value(dataset.columns[index].title, value)
                                 )
-                                .foregroundStyle(DockAccentColor.teal.fill.opacity(0.22))
+                                .foregroundStyle(
+                                    LinearGradient(
+                                        colors: [
+                                            palette.accent.opacity(0.38),
+                                            palette.accent.opacity(0.04),
+                                        ],
+                                        startPoint: .top, endPoint: .bottom))
                             }
                             if configuration.style == "line" || configuration.style == "area" {
                                 LineMark(
@@ -145,13 +179,13 @@ struct RichDatasetPlot: View {
                                 )
                                 .foregroundStyle(by: .value("Series", series))
                                 .position(by: .value("Series", series))
-                                .cornerRadius(3)
-                                .opacity(compact && row.id != selectedID ? 0.62 : 1)
-                                .annotation(position: .top, spacing: 3) {
+                                .cornerRadius(min(3, theme.style.controlRadius))
+                                .opacity(selection != nil && row.id != selectedID ? 0.55 : 1)
+                                .annotation(position: value < 0 ? .bottom : .top, spacing: 3) {
                                     if annotatesBars && (!compact || row.values[index].count <= 4) {
                                         Text(row.values[index]).dockFont(.metadata).monospacedDigit()
                                             .fontWeight(compact && row.id == selectedID ? .semibold : nil)
-                                            .foregroundStyle(Color.dockSecondaryText)
+                                            .foregroundStyle(palette.secondaryText)
                                     }
                                 }
                             }
@@ -159,16 +193,16 @@ struct RichDatasetPlot: View {
                     }
                 }
             }
-            // A vertical rule through a compact bar would obscure its value label.
-            if !glance || (compact && configuration.style != "bar"), let selectedRow {
-                RuleMark(x: .value("Selected", selectedRow.values[labelIndex]))
-                    .foregroundStyle(Color.dockSecondaryText)
+            // Bar selection uses contrast so a vertical rule never obscures the value label.
+            if configuration.style != "bar", let selection {
+                RuleMark(x: .value("Selected", selection.values[labelIndex]))
+                    .foregroundStyle(palette.secondaryText)
             }
         }
         .chartForegroundStyleScale(
             domain: configuration.series,
             range: configuration.series.indices.map {
-                DockAccentColor.allCases[$0 % DockAccentColor.allCases.count].fill
+                palette.chartSeries($0, count: configuration.series.count)
             }
         )
         .chartLegend(.hidden)
@@ -178,15 +212,15 @@ struct RichDatasetPlot: View {
                 AxisValueLabel {
                     if let label = value.as(String.self) {
                         Text(label).lineLimit(2).multilineTextAlignment(.center).frame(width: compact ? 44 : 68)
-                            .fixedSize(horizontal: false, vertical: true).foregroundStyle(Color.dockMetadataText)
+                            .fixedSize(horizontal: false, vertical: true).foregroundStyle(palette.metadataText)
                     }
                 }
             }
         }
         .chartYAxis {
             AxisMarks(position: .leading) { _ in
-                AxisGridLine().foregroundStyle(Color.dockBorderLight)
-                AxisValueLabel().foregroundStyle(Color.dockMetadataText)
+                AxisGridLine().foregroundStyle(palette.divider.opacity(0.48))
+                AxisValueLabel().foregroundStyle(palette.metadataText)
             }
         }
         .frame(height: compact ? 108 : 184)

@@ -66,7 +66,9 @@ struct RichResultPreview: Equatable, Sendable {
                 title: surface.title, caption: caption, dataset: data,
                 chart: configuration.flatMap { chart in
                     // Dense plots or repeated labels would hide values or select the wrong row.
-                    guard data.rows.count <= 48, chart.series.count <= 4, data.rows.count * chart.series.count <= 64,
+                    // Row-based visualizations need more height than the compact plot slot.
+                    guard RichMatrixPlot.Style(rawValue: chart.style) == nil,
+                        data.rows.count <= 48, chart.series.count <= 4, data.rows.count * chart.series.count <= 64,
                         let label = data.columns.firstIndex(where: { $0.id == chart.label }),
                         RichIdentity.unique(data.rows.map { $0.values[label] })
                     else { return nil }

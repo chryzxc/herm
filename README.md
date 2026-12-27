@@ -128,6 +128,20 @@ Select an object in **Canvas** to edit it or ask Herm for a change. In a generat
 
 Ask Herm to compare options, outline dependencies or summarize a test run. These examples show [native generated replies](docs/generative-ui.md) with sample trail data.
 
+Try “How did we split our time between reading, practice and review?” with your
+minutes, “Compare the travel time ranges for these routes” or “Which hours are
+busiest each day?” with hourly counts. Herm can show a donut chart, an interval
+plot or a heatmap. Select a row to highlight it in a linked table. Ordinary
+Markdown tables can also show small bars beside measurements. These bars,
+single-series plots, ranges and heatmaps follow your selected skin. Donut
+slices and multiple series keep consistent category colors.
+
+For an editable reply, try “Plan my week by day” or “Make a to-do list from
+these notes.” Add items, star priorities, move work between groups, and filter
+by **Open** or **Done**. The planner keeps edits with the reply on this Mac.
+Use **Copy plan** to take the edited list elsewhere. Checking a box leaves
+Herm Tasks, calendars and reminders unchanged.
+
 | Compare downloads | Inspect checks and findings |
 | --- | --- |
 | ![Three map packs compared by download size, coverage and use, with size bars below](docs/media/generated-comparison.webp) | ![A failed offline launch test, the affected line and a suggested fix](docs/media/generated-workflow.webp) |

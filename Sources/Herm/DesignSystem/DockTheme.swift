@@ -792,6 +792,14 @@ struct DockThemePalette {
     var secondaryText: Color { resolvedTokens.secondaryText }
     var metadataText: Color { resolvedTokens.metadataText }
     var accent: Color { resolvedTokens.accent }
+    /// A single measurement follows the skin. Distinct categories keep their identity across skins.
+    func chartSeries(_ index: Int, count: Int) -> Color {
+        count == 1 ? accent : fill(DockAccentColor.allCases[index % DockAccentColor.allCases.count])
+    }
+    /// A value is printed directly over this tint in primary ink.
+    func heatmapTint(_ position: Double) -> Color {
+        accent.opacity(0.04 + 0.19 * min(1, max(0, position)))
+    }
     var selectedFill: Color { resolvedTokens.selectedFill }
     /// Simple destinations reverse their label to canvas ink. Rich rows keep
     /// their own inks and use this color only for the contour.

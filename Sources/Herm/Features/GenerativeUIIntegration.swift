@@ -20,7 +20,7 @@ enum GenerativeUIIntegration {
         guard defaults.object(forKey: preferenceKey) as? Bool ?? true,
             !text.contains("[Herm rendering context v1]")
         else { return nil }
-        return RichFeatureRegistry.writtenFallback
+        return RichFeatureRegistry.writtenInstructions(for: text)
     }
 
     /// Publishes the records this chat can reference before its prompt is sent.

@@ -101,6 +101,7 @@ struct RichMarkdownTable: Equatable, Sendable {
     enum ColumnAlignment: Sendable { case leading, center, trailing }
     let alignments: [ColumnAlignment?]
     let cells: [[AttributedString]]
+    let comparisonScales: [Int: Double]
 
     init?(_ source: String) {
         let lines = RichMarkdownPart.lines(in: source)
@@ -127,6 +128,26 @@ struct RichMarkdownTable: Equatable, Sendable {
         dataset = RichDataset.displayTable(
             id: "markdown", columns: headers.map { String($0.characters) },
             rows: cells.map { $0.map { String($0.characters) } })
+        comparisonScales = Self.scales(for: dataset)
+    }
+
+    /// Compute once on the Markdown projection path. Filtering must never rescale the remaining rows.
+    private static func scales(for data: RichDataset) -> [Int: Double] {
+        guard data.rows.count >= 3, data.columns.contains(where: { $0.type == .text }) else { return [:] }
+        var result: [Int: Double] = [:]
+        for (index, column) in data.columns.enumerated() where column.type == .number {
+            let title = column.title.lowercased()
+            guard
+                title.contains(
+                    /\b(count|amount|cost|price|sales|revenue|visits|requests|duration|time|latency|size|distance|hours|minutes|seconds|ms|kb|mb|gb|units|score|points)\b/
+                ),
+                !title.contains(/\b(id|code|year|rank|version|number|zone)\b/)
+            else { continue }
+            let values = data.rows.compactMap { Double($0.values[index]) }
+            guard let low = values.min(), let high = values.max(), low >= 0, high > low else { continue }
+            result[index] = high
+        }
+        return result
     }
 }
 

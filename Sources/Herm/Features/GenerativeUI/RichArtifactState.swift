@@ -91,6 +91,7 @@ final class RichArtifactPresentationState: ObservableObject {
         var sortColumns: [String: Int] = [:]
         var descending: Set<String> = []
         var checked: Set<String> = []
+        var planners: [String: RichPlanner.Draft] = [:]
         var expanded: Set<String> = []
         var numbers: [String: Double] = [:]
     }
@@ -105,12 +106,24 @@ final class RichArtifactPresentationState: ObservableObject {
             ?? Snapshot()
     }
     func reset() { snapshot = Snapshot() }
-    private func persist() {
+    private func encoded(_ snapshot: Snapshot) -> Data? {
         // User inputs are presentation drafts, never credentials or provider records.
         guard let data = try? JSONEncoder().encode(snapshot), data.count <= 65_536,
             let text = String(data: data, encoding: .utf8), RichContentRedaction.text(text, limit: text.count) == text
-        else { return }
+        else { return nil }
+        return data
+    }
+    private func persist() {
+        guard let data = encoded(snapshot) else { return }
         store.saveData(data, identity: "rich-state:" + key)
+    }
+    func updatePlanner(_ plan: RichPlanner, blockID: String, change: RichPlanner.Change) -> Bool {
+        guard let draft = plan.applying(change, to: snapshot.planners[blockID] ?? .init()) else { return false }
+        var next = snapshot
+        next.planners[blockID] = draft
+        guard encoded(next) != nil else { return false }
+        snapshot = next
+        return true
     }
     func selection(_ blockID: String) -> Binding<String> {
         Binding(get: { self.snapshot.selected[blockID] ?? "" }, set: { self.snapshot.selected[blockID] = $0 })
@@ -324,6 +337,9 @@ extension RichArtifactPresentationState {
                 }
             case .checklist(let value):
                 parts += value.items.filter { snapshot.checked.contains(id + ":" + $0.id) }.map(\.title)
+            case .planner(let plan):
+                let checked = plan.text(snapshot.planners[id] ?? .init(), checkedOnly: true)
+                if !checked.isEmpty { parts.append("Checked locally\n" + checked) }
             default:
                 if let rowID = snapshot.selected[RichSelectionIdentity.dataset("legacy:\(index)")],
                     let row = Int(rowID),
@@ -345,7 +361,7 @@ extension RichArtifactPresentationState {
 
 extension RichArtifactPresentationState.Snapshot {
     private enum CodingKeys: String, CodingKey {
-        case values, selected, queries, sortColumns, descending, checked, expanded, numbers
+        case values, selected, queries, sortColumns, descending, checked, expanded, numbers, planners
     }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -355,6 +371,7 @@ extension RichArtifactPresentationState.Snapshot {
         sortColumns = try values.decodeIfPresent([String: Int].self, forKey: .sortColumns) ?? [:]
         descending = try values.decodeIfPresent(Set<String>.self, forKey: .descending) ?? []
         checked = try values.decodeIfPresent(Set<String>.self, forKey: .checked) ?? []
+        planners = try values.decodeIfPresent([String: RichPlanner.Draft].self, forKey: .planners) ?? [:]
         expanded = try values.decodeIfPresent(Set<String>.self, forKey: .expanded) ?? []
         numbers = try values.decodeIfPresent([String: Double].self, forKey: .numbers) ?? [:]
     }

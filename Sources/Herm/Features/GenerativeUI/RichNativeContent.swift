@@ -200,6 +200,7 @@ enum RichBlockPayload: Equatable, Sendable {
     case metrics(RichMetrics)
     case comparison(RichComparison)
     case checklist(RichChoiceList)
+    case planner(RichPlanner)
     case timeline(RichChoiceList)
     case graph(RichGraph)
     case tree(RichTree)
@@ -223,6 +224,7 @@ enum RichBlockPayload: Equatable, Sendable {
         case .section: return .section(try value.decode(RichSection.self))
         case .metrics: return .metrics(try value.decode(RichMetrics.self))
         case .comparison: return .comparison(try value.decode(RichComparison.self))
+        case .planner: return .planner(try value.decode(RichPlanner.self))
         case .checklist: return .checklist(try value.decode(RichChoiceList.self))
         case .timeline: return .timeline(try value.decode(RichChoiceList.self))
         case .graph: return .graph(try value.decode(RichGraph.self))
@@ -243,6 +245,7 @@ enum RichBlockPayload: Equatable, Sendable {
         case .code(let value): try value.encode(to: encoder)
         case .callout(let value): try value.encode(to: encoder)
         case .facts(let value): try value.encode(to: encoder)
+        case .planner(let value): try value.encode(to: encoder)
         case .faq(let value): try value.encode(to: encoder)
         case .breakdown(let value): try value.encode(to: encoder)
         case .map(let value): try value.encode(to: encoder)
@@ -267,6 +270,7 @@ enum RichBlockPayload: Equatable, Sendable {
         case .code(let value): return value.validate()
         case .callout(let value): return value.validate()
         case .facts(let value): return value.validate()
+        case .planner(let value): return value.validate()
         case .faq(let value): return value.validate()
         case .breakdown(let value): return value.validate()
         case .map(let value): return value.validate()
@@ -304,6 +308,14 @@ enum RichBlockPayload: Equatable, Sendable {
         case .table(let value):
             return surface.map { $0.datasets?.contains { $0.id == value.dataset } == true } ?? !value.dataset.isEmpty
         case .chart(let value):
+            if let style = RichMatrixPlot.Style(rawValue: value.style) {
+                guard style.seriesCount.contains(value.series.count), RichIdentity.unique(value.series),
+                    !value.series.contains(value.label)
+                else { return false }
+                guard let surface else { return true }
+                guard let data = surface.datasets?.first(where: { $0.id == value.dataset }) else { return false }
+                return RichMatrixPlot(data, chart: value) != nil
+            }
             guard ["bar", "line", "area", "point"].contains(value.style), RichIdentity.unique(value.series),
                 !value.series.isEmpty
             else {
@@ -325,6 +337,7 @@ enum RichBlockPayload: Equatable, Sendable {
         case .code(let value): return value.plainText
         case .callout(let value): return value.plainText
         case .facts(let value): return value.plainText
+        case .planner(let value): return value.text()
         case .faq(let value): return value.plainText
         case .breakdown(let value): return value.plainText
         case .map(let value): return value.title

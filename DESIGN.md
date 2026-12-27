@@ -7278,11 +7278,44 @@ when interaction or structure helps. The plugin supplies the catalog on demand.
 Without it, written composer submissions use compact guidance in the hidden
 settings note. Spoken turns and dedicated artifact requests keep their own guidance.
 
+Editable plans and to-do lists use the native planner block. Show a progress
+bar and the count checked locally, followed by All, Open and Done filters
+and Copy plan. Groups stack in the supplied order. Each group offers Add,
+and shows a time total when every visible item has an estimate. Starred rows
+lead their group. Checkboxes and strikethrough show local completion. The row
+menu holds editing, moving between groups and removal. Use an inline editor
+with Save and Cancel. Keep the whole planner out of voice and streaming previews.
+Edits use the existing per-reply presentation state. Reset inputs restores the
+supplied plan. Copy plan includes every group regardless of the active filter.
+Ask about selection shares only checked entries from the planner.
+
+The written fallback includes at most one relevant registry example. Plain-text
+requests and explicit visual opt-outs skip it. Completed Markdown tables with at
+least three rows and a text column add a small bar beside varying, nonnegative
+numeric measurements with recognized headers. The scale uses the full column
+maximum and stays fixed through sorting and filtering. Keep the original values,
+formatting and links.
+
+Dataset charts can show a donut for parts of a whole, low–high intervals on one
+scale, or a heatmap for comparable measurements. Keep row order and exact values.
+The donut center shows the total until a selection replaces it. Its legend stacks
+below the ring in narrow replies. Interval endpoints and numeric heatmap cells
+keep the data legible without color. Selection uses a check and the shared table
+row ID. Read-only previews omit selection controls. Result Peek uses the compact
+table for these three styles.
+
 A native `map` block shows a verified place pin with a spoken-friendly title. Voice
 previews disable map interaction and fit the map in the existing glance slot.
 
-Native generated charts use the shared categorical palette, unit-aware legends,
-and distinct line/point symbols. A row picker supports keyboard inspection and
+Single-series plots, intervals, heatmap intensity and inline table bars follow
+the current skin accent. Heatmap cells inherit the skin’s control geometry and
+keep primary ink readable at the highest intensity. Donut slices and multiple
+series use the shared categorical palette so their identities stay stable.
+Charts and tables in the camera notch follow its Onyx override. Changes to the
+skin update mounted charts in place and retain the selected row.
+
+Native generated charts use unit-aware legends and distinct line/point symbols.
+A row picker supports keyboard inspection and
 shares selection with the dataset table. Version-2 chart payloads now accept
 `area` (one series) and `point` alongside `bar` and `line`; categories retain
 supplied row order. Area charts do not imply a forecast or combine unrelated series.
@@ -7296,7 +7329,8 @@ when open, solid when settled) and a status pill. Findings lead with a severity 
 and put the recommendation behind a return arrow. Code is left-aligned in a sunken
 well with a filename/language header. Tables span the column with quiet headers and
 hairline rows; numbers align trailing. Single-series bar charts with up to 12 bars
-label values on the bars and hide the redundant legend. All colors follow Herm's
+label values on the bars. Keep descriptive series titles and units visible, and
+omit generic unitless “Value” legends. All colors follow Herm's
 shared palette across all skins.
 
 Native text blocks and the HTML preview's plain-text fallback use the same conversation

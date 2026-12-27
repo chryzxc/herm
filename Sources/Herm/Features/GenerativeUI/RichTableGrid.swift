@@ -44,6 +44,8 @@ struct RichTableGrid: View {
     var selection: Binding<String>?
     var markdown: RichMarkdownTable?
     var compactRows = false
+    @DockChromeTheme private var theme
+    private var palette: DockThemePalette { DockThemePalette(theme: theme) }
     @Environment(\.markdownOpenURL) private var openLink
     /// Voice previews are read-only: no filter, sorting, selection or nested scrolling.
     @Environment(\.richGlance) private var glance
@@ -106,7 +108,7 @@ struct RichTableGrid: View {
                             ? "\(rows.count) \(rows.count == 1 ? "row" : "rows")"
                             : "\(rows.count) of \(dataset.rows.count) rows"
                 )
-                .dockFont(.metadata).monospacedDigit().foregroundStyle(Color.dockSecondaryText)
+                .dockFont(.metadata).monospacedDigit().foregroundStyle(palette.secondaryText)
                 Spacer(minLength: DockSpacing.control)
                 if sortColumn != nil, !glance {
                     Button("Restore source order") {
@@ -118,7 +120,7 @@ struct RichTableGrid: View {
             .frame(minHeight: 20)
         }
         .dockFont(.body)
-        .foregroundStyle(Color.dockPrimaryText)
+        .foregroundStyle(palette.primaryText)
         .environment(\.openURL, openLink)
     }
 
@@ -156,7 +158,7 @@ struct RichTableGrid: View {
                         }
                     }
                     if rows.isEmpty && !query.isEmpty {
-                        Text("No matching rows").foregroundStyle(Color.dockSecondaryText)
+                        Text("No matching rows").foregroundStyle(palette.secondaryText)
                     }
                 }
                 .padding(DockSpacing.group)
@@ -188,7 +190,7 @@ struct RichTableGrid: View {
             verticalSpacing: compactRows ? DockSpacing.micro : DockSpacing.control
         ) {
             GridRow {
-                if rowOffset != nil { Text("#").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText) }
+                if rowOffset != nil { Text("#").dockFont(.metadata).foregroundStyle(palette.secondaryText) }
                 ForEach(Array(dataset.columns.enumerated()), id: \.element.id) { index, column in
                     header(column, index: index)
                         .gridColumnAlignment(alignment(column, index: index).horizontal)
@@ -203,7 +205,7 @@ struct RichTableGrid: View {
                         Text("\(number + 1)")
                             .dockFont(.metadata, weight: focused ? .semibold : .regular)
                             .monospacedDigit()
-                            .foregroundStyle(focused ? Color.dockAccent : Color.dockSecondaryText)
+                            .foregroundStyle(focused ? palette.accent : palette.secondaryText)
                             .accessibilityLabel("Row \(number + 1)")
                             .accessibilityAddTraits(focused ? .isSelected : [])
                     }
@@ -214,7 +216,7 @@ struct RichTableGrid: View {
                 }
             }
             if rows.isEmpty && !query.isEmpty {
-                Text("No matching rows").foregroundStyle(Color.dockSecondaryText)
+                Text("No matching rows").foregroundStyle(palette.secondaryText)
             }
         }
         .dockPadding(compactRows ? DockSpacing.control : DockSpacing.group)
@@ -254,7 +256,7 @@ struct RichTableGrid: View {
                 Text(label).dockFont(.body, weight: .semibold).multilineTextAlignment(.leading)
                 DockIcon(
                     sorted ? (descending ? .caretDown : .caretUp) : .caretUpDown,
-                    size: 12, color: sorted ? .dockPrimaryText : .dockMetadataText)
+                    size: 12, color: sorted ? palette.primaryText : palette.metadataText)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: index == expandingColumn ? .infinity : nil, alignment: alignment(column, index: index))
@@ -275,7 +277,7 @@ struct RichTableGrid: View {
                     if index == 0 {
                         DockIcon(
                             selected ? .checkCircle : .circle, size: 12,
-                            color: selected ? .dockAccent : .dockMetadataText)
+                            color: selected ? palette.accent : palette.metadataText)
                     }
                     Text(value).monospacedDigit()
                 }
@@ -288,12 +290,20 @@ struct RichTableGrid: View {
             .accessibilityLabel("\(column.title): \(value). Select row.")
             .accessibilityAddTraits(selected ? .isSelected : [])
         } else if let markdown, let original = Int(row.id) {
-            Text(MarkdownMessageView.linkAffordances(in: markdown.cells[original][index]))
-                .monospacedDigit().textSelection(.enabled)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: index == expandingColumn ? .infinity : nil, alignment: alignment(column, index: index))
-                .accessibilityLabel("\(column.title): \(value)")
+            HStack(spacing: DockSpacing.tight) {
+                if let scale = markdown.comparisonScales[index], let number = Double(value) {
+                    DockProgressBar(
+                        fraction: number / scale, tint: palette.accent, track: palette.divider.opacity(0.48)
+                    )
+                    .frame(width: 32).accessibilityHidden(true)
+                }
+                Text(MarkdownMessageView.linkAffordances(in: markdown.cells[original][index]))
+                    .monospacedDigit().textSelection(.enabled)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("\(column.title): \(value)")
+            }
+            .frame(maxWidth: index == expandingColumn ? .infinity : nil, alignment: alignment(column, index: index))
         } else {
             Text(value).monospacedDigit()
                 .accessibilityLabel("\(column.title): \(value)\(column.unit.map { " " + $0 } ?? "")")

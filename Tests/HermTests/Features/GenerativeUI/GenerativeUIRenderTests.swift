@@ -55,6 +55,74 @@ struct GenerativeUIRenderTests {
         }
     }
 
+    @Test func renderPlanner() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["HERM_GENUI_DIR"] else { return }
+        let root = URL(fileURLWithPath: directory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        _ = DockThemeStore.shared
+        let savedTheme = DockThemeRuntime.current
+        let suite = "PlannerRender-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            DockThemeRuntime.current = savedTheme
+            DockThemeRuntime.revision &+= 1
+        }
+        let state = RichArtifactPresentationState(key: "preview", store: WorkspacePresentationStore(defaults: defaults))
+        let feature = try #require(RichFeatureRegistry.local.first { $0.id == "planner" })
+        let block = try JSONDecoder().decode(RichBlock.self, from: Data(feature.example.utf8))
+        guard case .planner(let plan) = block.payload else {
+            Issue.record("Missing planner")
+            return
+        }
+        #expect(state.updatePlanner(plan, blockID: "day", change: .check("read", true)))
+        #expect(state.updatePlanner(plan, blockID: "day", change: .star("draft", true)))
+        #expect(state.updatePlanner(plan, blockID: "day", change: .add("Send review notes", group: 1)))
+        for theme in [DockThemeID.warmLight, .slate, .glass, .mono] {
+            DockThemeRuntime.current = theme
+            DockThemeRuntime.revision &+= 1
+            let view = RichPlannerView(plan: plan, blockID: "day", state: state)
+                .dockFont(.body).padding(16).background(Color.dockCanvas)
+            for width in [320, 640] {
+                try await capture(
+                    view, dark: theme != .warmLight, root: root,
+                    name: "planner-\(theme.rawValue)-\(width)", width: CGFloat(width))
+            }
+        }
+    }
+
+    @Test func renderChartStyles() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["HERM_GENUI_DIR"] else { return }
+        let root = URL(fileURLWithPath: directory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        _ = DockThemeStore.shared
+        let savedTheme = DockThemeRuntime.current
+        defer {
+            DockThemeRuntime.current = savedTheme
+            DockThemeRuntime.revision &+= 1
+        }
+        for theme in [DockThemeID.warmLight, .slate, .glass, .mono] {
+            DockThemeRuntime.current = theme
+            DockThemeRuntime.revision &+= 1
+            let examples = RichFeatureRegistry.local.filter {
+                ["dataset.donut", "dataset.range", "dataset.heatmap", "dataset.area"].contains($0.id)
+            }
+            let charts = VStack(alignment: .leading, spacing: 20) {
+                ForEach(examples) { example in
+                    let text = "```herm-ui\n" + RichFeatureRegistry.exampleSurface(example) + "\n```"
+                    GenerativeUIIntegration.renderReply(text, enabled: true) { Text(text) }
+                }
+                RichMarkdownReply(
+                    source: "| Task | Minutes |\n| --- | --- |\n| Read | 30 |\n| Run | 20 |\n| Rest | 10 |")
+            }.padding(12).background(Color.dockCanvas)
+            for width in [340, 640] {
+                try await capture(
+                    charts, dark: theme != .warmLight, root: root,
+                    name: "charts-\(theme.rawValue)-\(width)", width: CGFloat(width))
+            }
+        }
+    }
+
     @Test func renderVoicePreviewControlsAtPanelWidths() async throws {
         guard let directory = ProcessInfo.processInfo.environment["HERM_GENUI_DIR"] else { return }
         let root = URL(fileURLWithPath: directory)

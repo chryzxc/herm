@@ -79,6 +79,27 @@ struct DockThemeContrastTests {
         }
     }
 
+    @Test func chartMarksFollowTheSkinAndHeatmapValuesRemainReadable() {
+        for theme in DockThemeID.allCases {
+            let palette = DockThemePalette(theme: theme)
+            #expect(palette.chartSeries(0, count: 1) == palette.accent)
+            #expect(palette.chartSeries(1, count: 3) == palette.fill(.amber))
+            for dark in [false, true] {
+                let ink = resolve(palette.primaryText, dark: dark)
+                let tint = resolve(palette.heatmapTint(1), dark: dark, opaque: false)
+                for surface in [palette.opaqueBackground, palette.surface, palette.surface2] {
+                    let background = resolve(surface, dark: dark)
+                    let wash = tint.alphaComponent
+                    let cell = NSColor(
+                        srgbRed: background.redComponent * (1 - wash) + tint.redComponent * wash,
+                        green: background.greenComponent * (1 - wash) + tint.greenComponent * wash,
+                        blue: background.blueComponent * (1 - wash) + tint.blueComponent * wash, alpha: 1)
+                    #expect(ratio(ink, cell) >= 4.5, "\(theme), dark=\(dark)")
+                }
+            }
+        }
+    }
+
     @Test func pillTextContrastsWithSkinSurfaces() {
         let wash = CGFloat(DockPillPalette.washOpacity)
         for theme in DockThemeID.allCases {

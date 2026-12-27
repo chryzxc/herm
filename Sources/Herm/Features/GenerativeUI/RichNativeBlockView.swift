@@ -38,6 +38,8 @@ struct RichNativeBlockView: View {
             case .metrics(let metrics): metricsView(metrics)
             case .comparison(let comparison): comparisonView(comparison)
             case .checklist(let list): checklistView(list)
+            case .planner(let plan):
+                RichPlannerView(plan: plan, blockID: blockID, state: state).id(ObjectIdentifier(state))
             case .timeline(let list): timelineView(list)
             case .graph(let graph):
                 RichGraphView(

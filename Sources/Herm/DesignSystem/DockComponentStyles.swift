@@ -1373,7 +1373,8 @@ struct DockCheckboxStyle: ToggleStyle {
                 shape.fill(configuration.isOn ? Color.dockPrimaryText : Color.dockSurface4)
                     .overlay(shape.stroke(Color.dockBorderStrong, lineWidth: DockLayout.hairline))
                     .overlay {
-                        DockIcon(.check, size: 10, color: .dockCanvas)
+                        // The Glass canvas is transparent. The check needs solid contrasting ink.
+                        DockIcon(.check, size: 10, color: .dockOpaqueCanvas)
                             .mask(alignment: .leading) {
                                 Rectangle().scaleEffect(x: configuration.isOn ? 1 : 0, anchor: .leading)
                             }

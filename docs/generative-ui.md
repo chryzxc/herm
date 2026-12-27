@@ -98,8 +98,11 @@ an immediately recalculating result. Explicit requests for plain text, source co
 or project/file changes retain their requested deliverable.
 Use ordinary Markdown whenever an interactive view adds no value. The Herm
 plugin supplies session guidance and serves the block catalog on demand. Without
-the plugin, written composer submissions include compact guidance
-and registry examples in the hidden settings note. Voice and dedicated artifact
+the plugin, written composer submissions include compact guidance and up to one
+matching registry example in the hidden settings note. For example, “How has
+traffic changed over time?” suggests a line chart. Explicit requests such as
+“plain text” or “no charts” skip this guidance. The model chooses the final
+response. Voice and dedicated artifact
 prompts use their own instructions. Markdown enhancements and rendering work
 locally even when the model has no access to the catalog. Runtime-owned voice turns remain compatible.
 
@@ -271,12 +274,27 @@ runtime status. Invalid field types identify their field path in the unavailable
 reason. Original JSON, including assumption lists, remains unchanged in chat,
 Artifacts, and explicit exports.
 
+For version 2 chart blocks, set `payload.dataset` to the dataset ID, `label` to
+the category column ID and `series` to the numeric column IDs. The following
+styles require distinct nonempty category labels and matching series units.
+
+| Style | When to use it | Data |
+| --- | --- | --- |
+| `donut` | Shares of a single whole | 2–10 categories, one nonnegative series with a positive total. Omit totals and subtotals. |
+| `range` | Low and high estimates, observed intervals | 1–24 categories, two series ordered low then high. Equal endpoints are valid. |
+| `heatmap` | Patterns such as visits by day and hour | 1–24 categories, 2–8 comparable series. Every cell needs a value. |
+
+For example, `{"id":"duration","type":"chart","payload":{"dataset":"routes","label":"route","series":["fastest","slowest"],"style":"range"}}`
+compares the two time columns for each route. Selecting a row also selects it
+in a table using the same dataset. Result Peek shows the underlying table.
+
 | Block | Payload |
 | --- | --- |
 | section | `title`, referenced block IDs in `blocks`, optional `paired`; no nested sections |
 | metrics | `items: [{id,label,value,unit?,comparison?}]`; at most 20 |
 | comparison | `criteria: [String]`, `options: [{id,title,values:[String],detail?}]` |
 | checklist | `items: [{id,title,detail?}]`; local choices attached explicitly to chat |
+| planner | `groups?: [String]`, `items: [{id,title,group?,detail?,minutes?}]`. Omit groups for one to-do list. |
 | timeline | `items: [{id,title,detail?,date?,dependencies?:[id]}]` |
 | graph | `nodes: [{id,title,detail?,status?}]` (workflow states), `edges: [{source,target,label?,style?}]` (`solid`/`dashed`); 200 nodes/500 edges |
 | tree | `items: [{id,title,value?,parent?}]`; 1,000 items, no cycles |
@@ -287,6 +305,26 @@ All formats retain the 1 MiB surface limit and existing count limits. Missing fi
 unsupported types/versions, duplicate identities, cycles, and unresolved references
 show an honest unavailable reason and readable fallback. Inspect the exact source
 through the actions menu.
+
+### Editable plans and to-do lists
+
+Use a planner when the user wants to organize or change a list. For a simple
+choice among fixed items, use a checklist. For an actual reminder, calendar
+entry or task update, use the corresponding tool and its confirmation flow.
+
+```herm-ui
+{"version":2,"id":"study","title":"Study plan","fallback":"Read the notes in the morning and practice in the afternoon.","kind":"native","blocks":[{"id":"day","type":"planner","payload":{"groups":["Morning","Afternoon"],"items":[{"id":"read","title":"Read the notes","group":"Morning","minutes":20},{"id":"practice","title":"Try the exercises","group":"Afternoon","minutes":35}]}}]}
+```
+
+Supply up to 100 items and 1–14 distinct group names when grouping. Each
+item needs a unique ID and a title of up to 240 characters. An omitted group
+means the first group. Optional time estimates are 1–1440 whole minutes.
+An empty `items` array opens a blank list ready for input.
+
+Checks, priorities, moves and edits stay in the local draft for that exact
+reply. Use **Copy plan** for all current items, including filtered ones, or
+**Ask about selection** for checked items. The original reply, readable source
+and exported JSON stay unchanged. **Reset inputs** clears local edits.
 
 ## Adding a feature without prompt drift
 

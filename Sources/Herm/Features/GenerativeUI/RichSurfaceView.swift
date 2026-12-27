@@ -405,7 +405,8 @@ struct RichSurfaceView: View {
                 }
             case .chart:
                 RichLegacyChartView(block: block, blockID: "legacy-chart:\(index)", state: presentation)
-            case .section, .metrics, .comparison, .checklist, .timeline, .graph, .tree, .imageComparison, .record,
+            case .section, .metrics, .comparison, .checklist, .planner, .timeline, .graph, .tree, .imageComparison,
+                .record,
                 .code, .findings, .workflow, .command, .callout, .facts, .faq, .breakdown, .map:
                 EmptyView()
             case .form:

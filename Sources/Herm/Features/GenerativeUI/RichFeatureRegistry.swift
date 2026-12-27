@@ -14,6 +14,7 @@ struct RichFeatureDescriptor: Identifiable, Sendable {
     let guidance: String
     let example: String
     var recordKind: RichRecordTarget.Kind?
+    var exampleDataset: String?
 
     func isAvailable(in context: RichGenerationContext) -> Bool {
         recordKind.map { context.availableRecords.contains($0) } ?? true
@@ -102,6 +103,38 @@ enum RichFeatureRegistry {
                 #"{"id":"chart","type":"chart","payload":{"dataset":"sales","label":"month","series":["sales"],"style":"bar"}}"#
         ),
         .init(
+            id: "dataset.donut", version: 2,
+            guidance:
+                "Parts of one whole. Use 2–10 distinct categories, one nonnegative series with positive total. Exclude subtotal and total rows",
+            example:
+                #"{"id":"share","type":"chart","payload":{"dataset":"time","label":"task","series":["minutes"],"style":"donut"}}"#,
+            exampleDataset:
+                #"{"id":"time","columns":[{"id":"task","title":"Activity","type":"text"},{"id":"minutes","title":"Time spent","type":"number","unit":"min"}],"rows":[{"id":"a","values":["Reading","30"]},{"id":"b","values":["Practice","20"]},{"id":"c","values":["Review","10"]}]}"#
+        ),
+        .init(
+            id: "dataset.range", version: 2,
+            guidance:
+                "Intervals or uncertainty. Up to 24 distinct labels, two series in low, high order with matching units and low ≤ high",
+            example:
+                #"{"id":"bounds","type":"chart","payload":{"dataset":"routes","label":"route","series":["low","high"],"style":"range"}}"#,
+            exampleDataset:
+                #"{"id":"routes","columns":[{"id":"route","title":"Route","type":"text"},{"id":"low","title":"Fastest","type":"number","unit":"min"},{"id":"high","title":"Slowest","type":"number","unit":"min"}],"rows":[{"id":"a","values":["Ridge","35","55"]},{"id":"b","values":["Valley","20","40"]},{"id":"c","values":["Forest","25","50"]}]}"#
+        ),
+        .init(
+            id: "dataset.heatmap", version: 2,
+            guidance:
+                "Patterns across comparable measurements. Up to 24 distinct labels and 2–8 numeric series in a single unit. Never fill missing values with zeros",
+            example:
+                #"{"id":"activity","type":"chart","payload":{"dataset":"traffic","label":"day","series":["am","pm","eve"],"style":"heatmap"}}"#,
+            exampleDataset:
+                #"{"id":"traffic","columns":[{"id":"day","title":"Visits by day","type":"text"},{"id":"am","title":"Morning","type":"number"},{"id":"pm","title":"Afternoon","type":"number"},{"id":"eve","title":"Evening","type":"number"}],"rows":[{"id":"a","values":["Monday","8","15","32"]},{"id":"b","values":["Tuesday","20","12","6"]},{"id":"c","values":["Wednesday","12","24","15"]}]}"#
+        ),
+        .init(
+            id: "dataset.line", version: 2, guidance: "Trends over time in chronological order",
+            example:
+                #"{"id":"trend","type":"chart","payload":{"dataset":"sales","label":"month","series":["sales"],"style":"line"}}"#
+        ),
+        .init(
             id: "dataset.area", version: 2,
             guidance: "Single-series filled trend; ordered supplied values, never inferred forecasts",
             example:
@@ -135,6 +168,13 @@ enum RichFeatureRegistry {
             id: "comparison", version: 2, guidance: "Options against shared criteria",
             example:
                 #"{"id":"options","type":"comparison","payload":{"criteria":["Cost"],"options":[{"id":"a","title":"Option A","values":["$12"],"detail":"Example option"}]}}"#
+        ),
+        .init(
+            id: "planner", version: 2,
+            guidance:
+                "Editable local to-do list or planner. Supply items (0–100) with id, title, optional detail, estimated minutes (1–1440) and group matching one of 1–14 optional groups. Omit groups for a single list. All items start unchecked. Never claim a task, calendar or reminder was updated",
+            example:
+                #"{"id":"day","type":"planner","payload":{"groups":["Morning","Afternoon"],"items":[{"id":"read","title":"Read the brief","group":"Morning","minutes":15},{"id":"draft","title":"Draft the outline","group":"Morning","minutes":30,"detail":"Start with the key decisions."},{"id":"review","title":"Review the draft","group":"Afternoon","minutes":20}]}}"#
         ),
         .init(
             id: "checklist", version: 2, guidance: "Local selections; user explicitly attaches results to chat",
@@ -200,7 +240,7 @@ enum RichFeatureRegistry {
 
     private static let replyGuidance = """
         This turn explicitly requests a Herm artifact. Use one useful fenced `herm-ui` JSON surface with blocks suited to the result, and don't repeat its contents as prose.
-        For calculators, simulations, interactive graphics and tools whose results change with inputs, return a working self-contained HTML surface. Wire inputs to update results immediately.
+        Use native planner for editable plans and to-do lists. For calculators, simulations, interactive graphics and tools whose results change with inputs, return a working self-contained HTML surface. Wire inputs to update results immediately.
         Honor explicit requests for plain text, raw code, or another exact format. Carry out project and file work normally. A verified media delivery can stand on its own. Never invent data, actions, status, or execution outcomes.
         """
 
@@ -209,8 +249,8 @@ enum RichFeatureRegistry {
         """
 
     private static let writtenGuidance = """
-        Use ordinary Markdown for simple written answers. Honor explicit formats, raw code and file requests. For structured answers, proactively choose the most useful presentation without waiting for a visual request. Use Markdown pipe tables for sortable data, GitHub alerts for asides, and Mermaid fences for diagrams.
-        When interaction or visualization adds value, return one fenced `herm-ui` JSON object with a readable fallback. Use comparisons for tradeoffs, charts for trends, checklists for plans, findings for reviews, sources for research and offline HTML for calculators. Never invent facts, records or results. Avoid repeating the visual in prose.
+        Use ordinary Markdown for simple written answers. Honor explicit formats, raw code, file requests and opt-outs. Use Markdown pipe tables for lookup, alerts for asides and Mermaid fences for diagrams.
+        When asked to visualize, or when the answer reveals a pattern, choice, sequence or interactive task, proactively return one fenced `herm-ui` JSON object with a readable fallback. Use comparisons for tradeoffs, charts for trends (line), breakdown for rankings, donut for shares of a whole, range for low/high intervals and heatmap for same-unit grids. Use timeline for milestones, graph for dependencies, planner for editable plans and to-do lists, checklist for simple selections, findings for reviews, workflow for test results, sources for research and offline HTML for calculators. Never invent facts, records or results. If data is missing, ask for it. Don't repeat the visual in prose.
         """
 
     static let rules = """
@@ -219,12 +259,64 @@ enum RichFeatureRegistry {
         \(referenceGuidance)
         """
 
-    /// A small self-contained example for gateways without herm_reference.
-    static let writtenFallback = """
-        \(writtenGuidance)
-        Replace the example values with actual data. If unsure of a format, use Markdown.
-        \(local.filter { $0.id == "chart" || $0.id == "checklist" }.map(exampleSurface).joined(separator: "\n"))
-        """
+    /// Without herm_reference, supply just the relevant, validated example on a written turn.
+    static func writtenInstructions(for request: String) -> String? {
+        // Pasted documents and source examples aren't reliable signals of the user's preferred format.
+        guard request.utf8.count <= 8_192, !request.contains("```") else { return writtenGuidance }
+        let text = request.lowercased()
+        guard
+            !text.contains(
+                /\b(plain[ -]text|text only|(?:no|without) (?:any )?(charts?|visuals?|graphs?|tables?|diagrams?)|raw (code|json)|(?:json|csv|markdown|code) only|just the code)\b/
+            )
+        else { return nil }
+        guard let id = suggestedFeature(for: text), let feature = local.first(where: { $0.id == id }) else {
+            return writtenGuidance
+        }
+        return """
+            \(writtenGuidance)
+            If supported by the answer, use this format. \(feature.guidance). Replace all example content with the actual answer.
+            \(exampleSurface(feature))
+            """
+    }
+
+    private static func suggestedFeature(for text: String) -> String? {
+        guard !text.contains(/\b(implement|refactor|fix|debug|write code|edit the file|what is an?|how to build)\b/)
+        else { return nil }
+        // Named formats take precedence over the topic, e.g. “bar chart of visits over time”.
+        if text.contains(/\b(bar chart|bar graph)\b/) { return "dataset.chart" }
+        if text.contains(/\b(line chart|line graph)\b/) { return "dataset.line" }
+        if text.contains(/\barea chart\b/) { return "dataset.area" }
+        if text.contains(/\b(point chart|dot plot)\b/) { return "dataset.point" }
+        if text.contains(/\b(heat ?map|activity by (hour|day)|busiest (hours|days))\b/) { return "dataset.heatmap" }
+        if text.contains(
+            /\b(doughnut chart|donut chart|pie chart|market shares?|share of (the )?total|spending split|split (our |my )?time|budget allocation)\b/
+        ) {
+            return "dataset.donut"
+        }
+        if text.contains(/\b(range chart|price ranges?|time ranges?|confidence intervals?|low and high|min and max)\b/)
+        {
+            return "dataset.range"
+        }
+        if text.contains(/\b(trends?|over time)\b/) { return "dataset.line" }
+        if text.contains(/\b(breakdown|rankings?|rank by)\b/) { return "breakdown" }
+        if text.contains(
+            /\b(planner|to[ -]?dos?|task list|editable checklist|shopping list|grocery list|daily plan|weekly plan|study plan|meal plan|workout plan|plan (my |our |the )?(day|week|weekend|today|tomorrow)|organize (my |these )?tasks)\b/
+        ),
+            !text.contains(/\b(app|software|source code|sync|calendar event|remind me|in herm tasks)\b/)
+        {
+            return "planner"
+        }
+        if text.contains(/\b(timeline|milestones|roadmap)\b/) { return "timeline" }
+        if text.contains(/\b(dependency graph|dependency map|show dependencies)\b/) { return "graph" }
+        if text.contains(/\b(checklist|packing list|step[ -]by[ -]step plan)\b/) { return "checklist" }
+        if text.contains(/\b(test results|ci results|runbook)\b/) { return "workflow" }
+        if text.contains(/\b(review findings|code review|audit findings)\b/) { return "findings" }
+        if text.contains(/\b(faq|frequently asked questions)\b/) { return "faq" }
+        if text.contains(/\b(key metrics|kpis)\b/) { return "metrics" }
+        if text.contains(/\b(chart|plot) (the|these|this|my|our)\b|\bas a chart\b/) { return "dataset.chart" }
+        if text.contains(/\b(compare|comparison|trade[ -]?offs?|pros and cons|versus|vs)\b/) { return "comparison" }
+        return nil
+    }
 
     /// Envelope, composition rules and the local block catalog. Session records come from `sessionReference`.
     static let reference = {
@@ -234,7 +326,7 @@ enum RichFeatureRegistry {
         Example HTML tool: a savings calculator needs editable balance, contribution, rate and years with a recalculating result.
         Envelope: {"version":1,"id":"stable-short-id","title":"Title","fallback":"Readable explanation","kind":"native","blocks":[...]}. Use version 2 for new components, datasets or revisionOf. Native surfaces omit html. HTML uses kind "html", complete inline HTML/CSS/JS in html, and omits blocks. Include a useful fallback. HTML is offline and has no host bridge, credentials, storage, files, tools, downloads, popups or device access. Never request secrets.
         V2 blocks have stable id, type and typed payload. Legacy blocks still work. V2 datasets: [{"id":"sales","columns":[{"id":"month","title":"Month","type":"text"},{"id":"sales","title":"Sales","type":"number","unit":"units"}],"rows":[{"id":"jan","values":["January","12"]}]}]. Table payload: {"dataset":"sales"}; chart payload: {"dataset":"sales","label":"month","series":["sales"],"style":"bar"}. Columns use text, number or ISO8601 date; dataset cells, metric values, comparison values and tree values are strings. Share datasets to link selection. Optional metadata example: \(metadataExample). assumptions accepts a string or an array of strings; source and observedAt are strings, fictional is a boolean. Supply only known metadata. Only use revisionOf when the user supplies an exact artifact reference; copy it unchanged.
-        Compose task-focused views: planning and runbooks use workflow + checklist; debugging and code review use findings + code; research uses sources + comparison; budgets use metrics + shared table/chart; onboarding uses tree + code; suggested shell actions use command blocks for install, migrate, test and start-server steps; release reviews use workflow + findings. Ask for missing requirements with form. Use only the blocks that help the current task, not every component. Workflows and findings are supplied snapshots, never verified runtime records. Non-proposed workflow states require evidence from the input. Use readable headings, short detail, and one primary working surface; avoid decorative dashboards. In HTML use the injected --herm-* theme variables, visible input labels, keyboard-accessible controls, responsive layouts and reduced-motion support. Use color for data identity and meaningful state, pair it with labels or symbols, and keep explanatory text readable.
+        Use planner for local schedules and editable lists. Leave actual task changes and reminders to their tools. Runbooks use workflow + checklist; debugging and code review use findings + code; research uses sources + comparison; budgets use metrics + shared table/chart; onboarding uses tree + code; suggested shell actions use command blocks for install, migrate, test and start-server steps; release reviews use workflow + findings. Ask for missing requirements with form. Use only the blocks that help the current task, not every component. Workflows and findings are supplied snapshots, never verified runtime records. Non-proposed workflow states require evidence from the input. Use readable headings, short detail, and one primary working surface; avoid decorative dashboards. In HTML use the injected --herm-* theme variables, visible input labels, keyboard-accessible controls, responsive layouts and reduced-motion support. Use color for data identity and meaningful state, pair it with labels or symbols, and keep explanatory text readable.
         Limits: 1 MiB per surface, 100 blocks, 1000 rows/items/points, 20 table columns. Available blocks:
         \(catalog(descriptors(in: RichGenerationContext())))
         """
@@ -267,8 +359,12 @@ enum RichFeatureRegistry {
     }
 
     private static func catalog(_ descriptors: [RichFeatureDescriptor]) -> String {
-        descriptors.map { "\($0.id) (v\($0.version)): \($0.guidance). Example: \($0.example)" }
-            .joined(separator: "\n")
+        descriptors.map { descriptor in
+            let dataset = descriptor.exampleDataset.map { " Dataset: " + $0 } ?? ""
+            return "\(descriptor.id) (v\(descriptor.version)): \(descriptor.guidance). Example: \(descriptor.example)"
+                + dataset
+        }
+        .joined(separator: "\n")
     }
 
     static let datasetExample =
@@ -281,7 +377,9 @@ enum RichFeatureRegistry {
         let blocks =
             descriptor.id == "section"
             ? descriptor.example + "," + local.first { $0.id == "metrics" }!.example : descriptor.example
-        let datasets = descriptor.id.hasPrefix("dataset.") ? ",\"datasets\":[" + datasetExample + "]" : ""
+        let datasets =
+            descriptor.id.hasPrefix("dataset.")
+            ? ",\"datasets\":[" + (descriptor.exampleDataset ?? datasetExample) + "]" : ""
         return
             "{\"version\":\(descriptor.version),\"id\":\"example\",\"title\":\"Example\",\"fallback\":\"Example result\",\"kind\":\"native\",\"blocks\":[\(blocks)]\(datasets)}"
     }
