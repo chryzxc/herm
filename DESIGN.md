@@ -6547,6 +6547,22 @@ toolbar at every width; More retains console-context actions. Herm opens additio
 pages as Browser tabs rather than a separate agent-tab switcher.
 WebKit batches console errors while keeping the latest 50 lines available to attach.
 
+**Browser review pins.** In Chromium and WebKit, Annotate adds up to eight
+numbered pins per page. A trusted click opens the themed note editor. Return
+adds a pin, Shift-Return inserts a newline and Command-click pins without a note.
+Escape dismisses the note or exits annotation mode, keeping collected pins.
+Choose a marker or the floating Review pins button to open the native popover.
+Each row supports editing, inclusion and removal. Add to draft appends one
+removable context and available crops to the current composer, preserving its
+contents and leaving unchecked pins available. Only the user sends the draft.
+
+Pins stay in memory. Navigation, reload and changes of owner invalidate pending
+captures and unstaged pins. The bridge accepts only the current document ID
+from the isolated main frame. Capture one visible crop at a time, capped at
+640 pixels on the longest side. Show a text-only pin when capture is unavailable
+or the selection includes form fields. Position markers together on scroll and
+resize, with no idle timer. Editing notes updates the tray independently of the page.
+
 The Browser toolbar uses 28pt controls and a compact themed address field. It
 first collapses viewport labels; phone-width
 panels give the address a full-width row above navigation and viewport actions.

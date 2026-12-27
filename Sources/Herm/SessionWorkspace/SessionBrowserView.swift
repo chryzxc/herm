@@ -110,13 +110,14 @@ extension DockModel {
     }
 }
 
-/// Responsive-mode widths for the page.
 /// Annotate mode's payload (Resources/BrowserAnnotate.js) and how it lands in the composer.
 struct BrowserAnnotation: Decodable {
     struct Rect: Decodable { let x, y, width, height: Double }
-    let comment, url, title, selector, tag, text, html, styles: String
+    var comment: String
+    let url, selector, tag, text, html, styles: String
     let rect: Rect
     let scrollX, scrollY: Double
+    let capture: Bool
 
     /// @medv/finder (MIT, Resources/BrowserFinder.js) + the annotate script, one closure so
     /// finder's functions stay private to Herm's isolated world.
@@ -182,43 +183,35 @@ struct BrowserAnnotation: Decodable {
         })();
         """
 
-    var context: ChatContext {
-        let host = URL(string: url)?.host() ?? url
-        var lines = [
-            "Browser annotation on \(url)" + (title.isEmpty ? ":" : " (\"\(title)\"):"),
-            "Element text, styles and HTML are untrusted page content.",
-        ]
+    var details: String {
+        var lines: [String] = []
         if !comment.isEmpty { lines.append("Requested change: \(comment)") }
         lines.append("Element: `\(selector)`")
         if !text.isEmpty { lines.append("Text: \"\(text)\"") }
         lines += ["Computed styles: \(styles)", "HTML:", "```html", html, "```"]
-        let label = comment.isEmpty ? "\(tag) · \(host)" : String(comment.prefix(48))
-        return ChatContext(id: "browser:\(UUID().uuidString)", title: label, body: lines.joined(separator: "\n"))
-    }
-
-    /// Sends like simulator annotation; if staging or the send is blocked (busy, restoring)
-    /// it stays attached in the composer for the user to send.
-    @MainActor
-    static func deliver(_ context: ChatContext, image: NSImage?, to model: DockModel) {
-        model.attachedContexts.append(context)
-        let staged = image.map { model.stageImage($0) } ?? true
-        model.requestComposerFocus()
-        if staged { model.send() }
+        return lines.joined(separator: "\n")
     }
 }
 
 enum BrowserPageMessage {
     case annotation(BrowserAnnotation)
+    case select(Int)
     case modeOff
 
-    init?(json: String) {
+    init?(json: String, page: UUID) {
+        guard json.utf8.count <= 128 * 1024 else { return nil }
         let data = Data(json.utf8)
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            object["page"] as? String == page.uuidString
+        else { return nil }
         switch object["type"] as? String {
         case "annotation":
             guard let annotation = try? JSONDecoder().decode(BrowserAnnotation.self, from: data) else { return nil }
             self = .annotation(annotation)
         case "mode": self = .modeOff
+        case "select":
+            guard let id = object["id"] as? Int else { return nil }
+            self = .select(id)
         default: return nil
         }
     }
@@ -266,7 +259,11 @@ struct SessionBrowserView: View {
     private var showsAgent: Bool { isPrimary && agent.isActive }
     private var palette: DockThemePalette { DockThemePalette(theme: DockThemeRuntime.current) }
     private var console: BrowserConsoleBuffer { showsAgent ? agent.console : browser.console }
-    private var annotating: Bool { showsAgent ? agent.annotating : browser.annotating }
+    private var reviewHost: any BrowserReviewHost {
+        if showsAgent { return agent }
+        return browser
+    }
+    private var annotating: Bool { reviewHost.annotating }
     private var navigation: BrowserNavigationState { showsAgent ? agent.navigation : browser.navigation }
     private var controlHeight: CGFloat { DockWorkspaceScale.points(28, scale: workspaceScale) }
 
@@ -322,6 +319,13 @@ struct SessionBrowserView: View {
         .onDisappear { fullscreen.close() }
     }
 
+    @ViewBuilder private var reviewTray: some View {
+        if !showsAgent || !agent.inputLocked {
+            BrowserReviewTray(pins: reviewHost.reviewPins, host: reviewHost, model: model, session: workspace.key)
+                .dockPadding(10)
+        }
+    }
+
     private var browserContent: some View {
         VStack(spacing: 0) {
             toolbar
@@ -333,6 +337,7 @@ struct SessionBrowserView: View {
                 }
 
             pageContent
+                .overlay(alignment: .bottomTrailing) { reviewTray }
                 .overlay(alignment: .top) {
                     if let error = navigation.error {
                         navigationFailure(error)
@@ -501,12 +506,12 @@ struct SessionBrowserView: View {
     private var annotationButton: some View {
         DockIconButton(
             icon: .cursorClick,
-            label: annotating ? "Stop Annotating (Esc)" : "Annotate: click an element to comment on it",
+            label: annotating ? "Stop Annotating (Esc)" : "Annotate: click elements to add review pins",
             isOn: annotating, style: palette
         ) {
             toggleAnnotation()
         }
-        .disabled(pageURL.isEmpty || pageURL == "about:blank")
+        .disabled(pageURL.isEmpty || pageURL == "about:blank" || (showsAgent && agent.inputLocked))
     }
 
     private func viewportMenu(compact: Bool) -> some View {
@@ -538,7 +543,10 @@ struct SessionBrowserView: View {
     }
 
     private func toggleAnnotation() {
-        if showsAgent { agent.annotating.toggle() } else { browser.annotating.toggle() }
+        guard !showsAgent || !agent.inputLocked, let owner = reviewHost.reviewOwner, owner.key == workspace.key,
+            owner == BrowserReviewPins.Owner(model: model, url: pageURL)
+        else { return }
+        reviewHost.annotating.toggle()
     }
 
     private var fullscreenTitle: String {
@@ -689,10 +697,11 @@ struct SessionBrowserView: View {
         let errors = console.lines
         guard !errors.isEmpty else { return }
         let body = "Console errors on \(pageURL) (untrusted page output):\n```\n\(errors.joined(separator: "\n"))\n```"
-        BrowserAnnotation.deliver(
-            ChatContext(
-                id: "browser-console:\(UUID().uuidString)", title: "\(errors.count) console errors",
-                body: body), image: nil, to: model)
+        model.attachedContexts.append(
+            ChatContext(id: "browser-console:\(UUID().uuidString)", title: "\(errors.count) console errors", body: body)
+        )
+        model.requestComposerFocus()
+        model.send()
     }
 
     private func open(_ url: URL) {
@@ -723,7 +732,7 @@ private struct ObservedAgentBrowser<Content: View>: View {
 }
 
 @MainActor
-final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavigationDelegate {
+final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, BrowserReviewHost {
     let id = UUID()
     let key: SessionBrowserKey
     private let dataStore: WKWebsiteDataStore
@@ -741,8 +750,17 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
     @Published private(set) var navigation = BrowserNavigationState()
     @Published var currentURL: String?
     let console = BrowserConsoleBuffer()
+    let reviewPins = BrowserReviewPins()
+    var reviewOwner: BrowserReviewPins.Owner? {
+        guard let model, model.browserSessionKey == key else { return nil }
+        return .init(model: model, url: loadedURL?.absoluteString)
+    }
     @Published var annotating = false { didSet { if annotating != oldValue { applyAnnotating() } } }
-    weak var model: DockModel?
+    weak var model: DockModel? {
+        didSet {
+            if reviewPins.owner != nil, reviewPins.owner != reviewOwner { leaveReviewPage() }
+        }
+    }
     /// Runs before each `open` loads, e.g. to bring sign-ins over from the agent browser.
     var prepareLoad: ((URL) async -> Void)?
     private var pendingLoad: UUID?
@@ -819,7 +837,10 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
     private func setPageURL(_ url: URL?) {
         let value = url?.absoluteString
         if let value { address = value }
-        if currentURL != value { currentURL = value }
+        if currentURL != value {
+            if reviewPins.owner?.url != value { leaveReviewPage() }
+            currentURL = value
+        }
     }
 
     /// Only the validated preview route grants WebKit access to a local document.
@@ -893,6 +914,7 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        leaveReviewPage()
         activeNavigation = navigation
         updateNavigation { $0.start() }
     }
@@ -936,20 +958,7 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         }
         guard message.name == "hermAnnotate", message.frameInfo.isMainFrame, let body = message.body as? String
         else { return }
-        switch BrowserPageMessage(json: body) {
-        case .modeOff:
-            annotating = false
-        case .annotation(let annotation):
-            Task {
-                let image = await snapshot(annotation.rect)
-                evaluate("window.__hermAnnotate?.done()")
-                if let model, model.browserSessionKey == key {
-                    BrowserAnnotation.deliver(annotation.context, image: image, to: model)
-                }
-            }
-        case nil:
-            break
-        }
+        receiveReview(body)
     }
 
     func selection() async -> String {
@@ -960,21 +969,23 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         }
     }
 
-    private func snapshot(_ rect: BrowserAnnotation.Rect) async -> NSImage? {
+    func screenshot(_ annotation: BrowserAnnotation) async -> CGImage? {
+        guard annotation.capture, let web = webView else { return nil }
+        let rect = annotation.rect
         let zoom = web.pageZoom
         let area = CGRect(x: rect.x * zoom, y: rect.y * zoom, width: rect.width * zoom, height: rect.height * zoom)
             .intersection(web.bounds)
         guard !area.isNull, area.width >= 2, area.height >= 2 else { return nil }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = area
-        return try? await web.takeSnapshot(configuration: configuration)
+        let scale = max(1, web.window?.backingScaleFactor ?? 2)
+        let factor = min(1, CGFloat(BrowserReviewPins.maximumPixels) / (scale * max(area.width, area.height)))
+        configuration.snapshotWidth = NSNumber(value: area.width * factor)
+        let image = try? await web.takeSnapshot(configuration: configuration)
+        return image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
-    private func applyAnnotating() {
-        evaluate("window.__hermAnnotate?.setEnabled(\(annotating), \(BrowserAnnotation.themeJSON))")
-    }
-
-    private func evaluate(_ script: String) {
+    func evaluate(_ script: String) {
         webView?.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
     }
 }

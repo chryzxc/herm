@@ -1,15 +1,17 @@
 // Herm annotate mode: hover highlights an element, click opens a comment box,
-// submit posts the element + comment to Herm. Runs in an isolated world (WebKit
+// Add pin posts the element + comment to the local review tray. Runs in an isolated world (WebKit
 // content world / CDP isolated world), so page scripts can't call it or post
 // through its channel. `finder` (@medv/finder) is prepended by Herm.
 (() => {
   if (window.__hermAnnotate) return;
   const post = (msg) => {
-    const s = JSON.stringify(msg);
+    const s = JSON.stringify({ ...msg, page });
     if (window.webkit?.messageHandlers?.hermAnnotate) window.webkit.messageHandlers.hermAnnotate.postMessage(s);
     else if (typeof window.hermAnnotate === 'function') window.hermAnnotate(s);
   };
-  let enabled = false, picked = null, host = null, ui = null;
+  let enabled = false, picked = null, host = null, ui = null, page = '', limit = 0;
+  let pending = null, placement = null;
+  const markers = new Map();
 
   function mount() {
     if (host) return;
@@ -36,10 +38,12 @@
       button:hover{color:var(--text);background:var(--field)}
       button[type=submit]{background:var(--accent);color:var(--on-accent)}
       button[type=submit]:hover{filter:brightness(1.08);background:var(--accent);color:var(--on-accent)}
+      .pin{position:fixed;pointer-events:auto;min-width:24px;height:24px;line-height:22px;padding:0 5px;background:var(--accent);border:1px solid var(--surface);border-radius:12px;color:var(--on-accent);box-shadow:0 1px 4px var(--border)}
+      .pin:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     </style><div class="box"></div><div class="tag"></div>
-    <form class="note" hidden><div class="el"></div><textarea rows="1" placeholder="Describe the change…"></textarea>
-    <div class="row"><span class="hint"><kbd>↵</kbd> send · <kbd>⇧↵</kbd> newline · <kbd>esc</kbd></span>
-    <button type="button" class="cancel">Cancel</button><button type="submit">Send</button></div></form>`;
+    <form class="note" hidden><div class="el"></div><textarea rows="1" maxlength="4000" placeholder="Describe the change…"></textarea>
+    <div class="row"><span class="hint"><kbd>↵</kbd> pin · <kbd>⇧↵</kbd> newline · <kbd>esc</kbd></span>
+    <button type="button" class="cancel">Cancel</button><button type="submit">Add pin</button></div></form>`;
     ui = { box: root.querySelector('.box'), tag: root.querySelector('.tag'), note: root.querySelector('.note'), el: root.querySelector('.el') };
     ui.text = ui.note.querySelector('textarea');
     ui.note.addEventListener('submit', (e) => { e.preventDefault(); if (e.isTrusted) submit(ui.text.value); });
@@ -55,8 +59,8 @@
   }
 
   function label(el) {
-    const cls = [...el.classList].slice(0, 2).map((c) => '.' + c).join('');
-    return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + cls;
+    const cls = [el.classList[0], el.classList[1]].filter(Boolean).map((c) => '.' + c.slice(0,64)).join('');
+    return el.tagName.toLowerCase() + (el.id ? '#' + el.id.slice(0,64) : '') + cls;
   }
 
   function highlight(el) {
@@ -70,7 +74,7 @@
   const target = (e) => { const el = e.composedPath()[0]; return el instanceof Element ? el : null; };
 
   function onMove(e) {
-    if (!e.isTrusted || !enabled || picked || inside(e)) return;
+    if (!e.isTrusted || !enabled || pending || picked || inside(e)) return;
     const el = target(e);
     if (el) highlight(el);
   }
@@ -79,6 +83,8 @@
     if (!e.isTrusted || !enabled || inside(e)) return;
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     if (e.type !== 'click') return;
+    if (pending) return;
+    if (markers.size >= limit) return post({ type: 'select', id: markers.keys().next().value });
     if (picked) return reset();
     const el = target(e);
     if (!el) return;
@@ -115,21 +121,120 @@
       .map((k) => `${k}: ${cs.getPropertyValue(k)}`).join('; ');
   }
 
+  // Bound the scan even on a very large selection. Never include form values.
+  function selectionData(el) {
+    const sensitive = 'input,textarea,select,[contenteditable],iframe';
+    const skip = { capture: false, text: '' };
+    if (el.closest(sensitive)) return skip;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let text = '';
+    for (let i = 0; i < 128; i++) {
+      const node = walker.nextNode();
+      if (!node) return { capture: true, text: text.trim() };
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.matches(sensitive)) return skip;
+      } else if (text.length < 400 && !node.parentElement.closest('script,style,noscript')) {
+        text += node.data.slice(0, 400 - text.length);
+      }
+    }
+    return skip;
+  }
+
   function submit(comment) {
     const el = picked;
-    if (!el) return;
+    if (!el || pending || !enabled || !el.isConnected) return;
     let selector = '';
-    try { selector = finder(el, { timeoutMs: 200 }); } catch { selector = label(el); }
+    try {
+      selector = finder(el, { timeoutMs: 16, seedMinLength: 1, maxNumberOfPathChecks: 64, attr: () => false });
+    } catch { selector = label(el); }
     const r = el.getBoundingClientRect();
+    if (location.href.length > 8192) {
+      ui.note.hidden = false;
+      ui.el.textContent = 'This address is too long to pin.';
+      place(r);
+      return;
+    }
+    // Capture only the selected tag's layout attributes, never a whole DOM subtree or form values.
+    const { capture, text } = selectionData(el);
+    const tag = document.implementation.createHTMLDocument().createElement(el.localName);
+    for (const key of ['id','class','role','type']) {
+      if (el.hasAttribute(key)) tag.setAttribute(key, el.getAttribute(key).slice(0,256));
+    }
     const payload = {
-      type: 'annotation', comment: String(comment).slice(0, 4000), url: location.href, title: document.title,
-      selector, tag: label(el), text: (el.innerText || '').trim().slice(0, 400),
-      html: el.outerHTML.slice(0, 3000), styles: styles(el),
-      rect: { x: r.left, y: r.top, width: r.width, height: r.height }, scrollX, scrollY,
+      type: 'annotation', comment: String(comment).slice(0, 4000), url: location.href, capture,
+      selector: selector.slice(0,1024), tag: label(el).slice(0,160), text,
+      html: tag.outerHTML.slice(0,1024), styles: styles(el).slice(0,1024),
+      rect: { x: Math.max(0,r.left), y: Math.max(0,r.top),
+        width: Math.min(innerWidth,r.right)-Math.max(0,r.left),
+        height: Math.min(innerHeight,r.bottom)-Math.max(0,r.top) }, scrollX, scrollY,
     };
     // Hide our UI so Herm's screenshot shows the page; Herm calls done() after.
+    const request = pending = { page, el };
     host.style.display = 'none';
-    requestAnimationFrame(() => requestAnimationFrame(() => post(payload)));
+    const send = () => {
+      if (request === pending && page === request.page) {
+        request.posted = true;
+        post(payload);
+      }
+    };
+    // WebKit can deliver a trusted click while its window is occluded and animation frames are suspended.
+    if (document.hidden) send();
+    else requestAnimationFrame(() => requestAnimationFrame(send));
+  }
+
+  function placePins() {
+    placement = null;
+    if (!enabled || pending) return;
+    const positions = Array.from(markers.values(), ({ el, button }) => [button, el.getBoundingClientRect()]);
+    const occupied = [];
+    for (const [button, r] of positions) {
+      button.hidden = !r.width || !r.height || r.bottom < 0 || r.right < 0 || r.left > innerWidth || r.top > innerHeight;
+      if (button.hidden) continue;
+      const top = Math.max(2, Math.min(innerHeight - 26, r.top - 12));
+      let left = Math.max(2, Math.min(innerWidth - 26, r.right - 12));
+      const offset = left > innerWidth / 2 ? -26 : 26;
+      // Two notes on the same element must both be clickable.
+      while (occupied.some(p => Math.abs(p.left - left) < 25 && Math.abs(p.top - top) < 25)) left += offset;
+      left = Math.max(2, Math.min(innerWidth - 26, left));
+      occupied.push({ top, left });
+      button.style.left = left + 'px';
+      button.style.top = top + 'px';
+    }
+  }
+
+  function schedulePins() {
+    if (!enabled || !markers.size || pending || placement !== null) return;
+    placement = requestAnimationFrame(placePins);
+  }
+
+  function keep(epoch, ids) {
+    if (page !== epoch) return;
+    for (const [id, marker] of markers) {
+      if (ids.includes(id)) continue;
+      marker.button.remove();
+      markers.delete(id);
+    }
+  }
+
+  function done(epoch, id) {
+    if (page !== epoch || !pending) return;
+    const el = pending.el;
+    pending = null;
+    if (id != null) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'pin';
+      button.textContent = String(id);
+      button.setAttribute('aria-label', 'Review pin ' + id);
+      button.addEventListener('click', (e) => {
+        if (e.isTrusted && enabled && !pending) post({ type: 'select', id });
+      });
+      markers.set(id, { el, button });
+      ui.note.before(button);
+    }
+    reset();
+    host.style.display = enabled ? '' : 'none';
+    if (enabled && markers.size) placePins();
   }
 
   function reset() {
@@ -140,25 +245,42 @@
   }
 
   function onKey(e) {
-    if (e.isTrusted && enabled && e.key === 'Escape' && !inside(e)) { setEnabled(false); post({ type: 'mode', enabled: false }); }
+    if (!e.isTrusted || !enabled || e.key !== 'Escape' || inside(e)) return;
+    setEnabled(false, null, page, limit, !!pending?.posted);
+    post({ type: 'mode', enabled: false });
   }
 
   // Herm supplies every theme color as a CSS custom property on the host.
-  function setEnabled(on, theme) {
+  function setEnabled(on, theme, epoch = page, maximum = limit, capturing = false) {
+    if (page !== epoch) {
+      keep(page, []);
+      pending = null;
+      page = epoch;
+      reset();
+    }
+    limit = maximum;
     enabled = !!on;
+    if (!enabled && !capturing) pending = null;
     if (enabled) mount(); else reset();
     if (host && theme) for (const [k, v] of Object.entries(theme)) host.style.setProperty('--' + k, v);
-    if (host) host.style.display = enabled ? '' : 'none';
+    if (host) host.style.display = enabled && !pending ? '' : 'none';
+    if (placement !== null) {
+      cancelAnimationFrame(placement);
+      placement = null;
+    }
+    if (enabled && markers.size) placePins();
   }
 
   for (const t of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick', 'contextmenu', 'auxclick'])
     addEventListener(t, onBlock, true);
   addEventListener('mousemove', onMove, true);
   addEventListener('keydown', onKey, true);
+  addEventListener('scroll', schedulePins, { capture: true, passive: true });
+  addEventListener('resize', schedulePins, { passive: true });
 
   window.__hermAnnotate = {
     setEnabled,
-    done() { if (host) host.style.display = enabled ? '' : 'none'; reset(); },
+    done, keep,
     selection: () => String(getSelection() || '').slice(0, 4000),
   };
 })();
