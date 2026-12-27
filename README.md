@@ -58,6 +58,12 @@ Hover over the side notch or top island to see which sessions need a decision, w
 
 [See the side notch in Tasks and Quota](docs/workspace.md#the-notch) · [Watch the side notch](docs/media/notch-side.mp4) · [Set up Voice mode](docs/voice-native.md) · [Customize the companion](docs/guide.md#hermes-companion)
 
+Select a finished chat to inspect a generated chart in the notch. Pick a point to read its exact values or switch to **Table** to see the same data six rows at a time.
+
+| Inspect a value | Read a table |
+| --- | --- |
+| ![Trail visits in the notch with Monday selected at 117 visits and a Sunday peak of 318](docs/media/notch-result-chart.webp) | ![Table preview of the first six days of trail visits with controls to page through the rows](docs/media/notch-result-table.webp) |
+
 ## Chats and inspector tabs
 
 Open an HTML file in the inspector to see the rendered page. Choose **Source** to inspect the markup or edit it in Files. The offline preview supports inline styles, scripts and embedded images. It cannot load neighboring files or network resources. Local HTML previews support up to 2 MiB. The gateway limit is 256 KiB. Local PDFs, office documents and media use macOS Quick Look. Gateway tabs can display images and PDFs directly from the remote file.

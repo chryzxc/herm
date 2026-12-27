@@ -87,7 +87,10 @@ struct ArtifactService {
             newest: capturesNewest ? messages.last.flatMap(RowMarker.init) : nil, reachedPreviousTail: boundary != nil)
     }
 
-    static func extract(session: HermesSession, messages: [[String: Any]]) -> [ArtifactRecord] {
+    static func extract(
+        session: HermesSession, messages: [[String: Any]], includeInteractive: Bool = true,
+        assistantDocument: (String) -> RichDocument = { RichDocument($0) }
+    ) -> [ArtifactRecord] {
         let fallback = session.lastUpdatedAt ?? session.startedAt ?? .now
         var found: [String: ArtifactRecord] = [:]
 
@@ -109,11 +112,12 @@ struct ArtifactService {
             let text = messageText(message)
 
             if role == "assistant" {
-                let document = RichDocument(text)
+                let document = assistantDocument(text)
                 for segment in document.segments {
                     switch segment {
                     case .markdown(let markdown): collectText(markdown, push)
                     case .surface(let surface, let source):
+                        guard includeInteractive else { continue }
                         let rowID =
                             TranscriptHistoryPaging.rowID(message, key: "row_id")
                             ?? TranscriptHistoryPaging.rowID(message)

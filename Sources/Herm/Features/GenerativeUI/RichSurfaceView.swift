@@ -476,14 +476,7 @@ private struct RichLegacyChartView: View {
     let blockID: String
     @ObservedObject var state: RichArtifactPresentationState
     var body: some View {
-        let dataset = RichDataset(
-            id: blockID,
-            columns: [
-                .init(id: "label", title: "Category", type: .text), .init(id: "value", title: "Value", type: .number),
-            ],
-            rows: (block.points ?? []).enumerated().map {
-                .init(id: String($0.offset), values: [$0.element.label, String($0.element.value)])
-            })
+        let dataset = RichDataset.legacyChart(id: blockID, points: block.points ?? [])
         RichDatasetChartView(
             dataset: dataset,
             configuration: .init(dataset: blockID, label: "label", series: ["value"], style: block.style ?? "bar"),

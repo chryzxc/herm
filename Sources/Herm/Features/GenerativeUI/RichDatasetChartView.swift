@@ -5,27 +5,52 @@ struct RichDatasetChartView: View {
     let dataset: RichDataset
     let configuration: RichDatasetChart
     @ObservedObject var state: RichArtifactPresentationState
+
+    var body: some View {
+        RichDatasetPlot(
+            dataset: dataset, configuration: configuration,
+            selectedID: state.selection(RichSelectionIdentity.dataset(dataset.id)))
+    }
+
+    nonisolated static func axisLabels(_ labels: [String], thinned: Bool, compact: Bool = false) -> [String] {
+        guard compact || (thinned && labels.count > 12) else { return labels }
+        let limit = compact ? 5 : 8
+        let step = max(1, (labels.count + limit - 1) / limit)
+        return labels.enumerated().filter { $0.offset % step == 0 }.map(\.element)
+    }
+}
+
+/// The caller owns selection. A result peek never opens the artifact's presentation store.
+struct RichDatasetPlot: View {
+    let dataset: RichDataset
+    let configuration: RichDatasetChart
+    @Binding var selectedID: String
+    var compact = false
     @State private var selectedLabel: String?
     @Environment(\.richGlance) private var glance
     private var labelIndex: Int { dataset.columns.firstIndex { $0.id == configuration.label } ?? 0 }
     private var selectedRow: RichDataset.Row? {
-        dataset.rows.first { $0.id == state.snapshot.selected[RichSelectionIdentity.dataset(dataset.id)] }
+        dataset.rows.first { $0.id == selectedID }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            GeometryReader { geometry in
-                ScrollView(.horizontal) {
-                    // A glance can't scroll sideways, so its marks share the visible width instead.
-                    chart.frame(
-                        width: glance
-                            ? geometry.size.width
-                            : max(geometry.size.width, CGFloat(dataset.rows.count) * 72 + 40)
-                    )
-                    .dockPadding(.top, 4)
-                    .dockPadding(.bottom, 12)
-                }
-                .scrollIndicators(.never)
-            }.frame(height: 200)
+            if compact {
+                chart.dockPadding(.top, 4)
+            } else {
+                GeometryReader { geometry in
+                    ScrollView(.horizontal) {
+                        // A glance can't scroll sideways, so its marks share the visible width instead.
+                        chart.frame(
+                            width: glance
+                                ? geometry.size.width
+                                : max(geometry.size.width, CGFloat(dataset.rows.count) * 72 + 40)
+                        )
+                        .dockPadding(.top, 4)
+                        .dockPadding(.bottom, 12)
+                    }
+                    .scrollIndicators(.never)
+                }.frame(height: 200)
+            }
             if dataset.rows.isEmpty {
                 Text("No data supplied.").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
             } else if glance {
@@ -40,7 +65,7 @@ struct RichDatasetChartView: View {
         HStack(alignment: .center, spacing: 12) {
             if configuration.series.count > 1 { legend } else { Spacer(minLength: 0) }
             DockOptionPicker(
-                label: "Inspect", selection: state.selection(RichSelectionIdentity.dataset(dataset.id)),
+                label: "Inspect", selection: $selectedID,
                 options: [("", "Choose a row")] + dataset.rows.map { ($0.id, $0.values[labelIndex]) }
             )
             .fixedSize()
@@ -76,17 +101,13 @@ struct RichDatasetChartView: View {
 
     /// Every category, or about eight evenly spaced ones when a glance squeezes many into its width.
     private var axisLabels: [String] {
-        Self.axisLabels(dataset.rows.map { $0.values[labelIndex] }, thinned: glance)
-    }
-
-    static func axisLabels(_ labels: [String], thinned: Bool) -> [String] {
-        guard thinned, labels.count > 12 else { return labels }
-        let step = (labels.count + 7) / 8
-        return labels.enumerated().filter { $0.offset % step == 0 }.map(\.element)
+        RichDatasetChartView.axisLabels(dataset.rows.map { $0.values[labelIndex] }, thinned: glance, compact: compact)
     }
 
     /// One series with few bars reads better with values on the marks than against the axis.
-    private var annotatesBars: Bool { configuration.series.count == 1 && dataset.rows.count <= 12 }
+    private var annotatesBars: Bool {
+        configuration.series.count == 1 && dataset.rows.count <= (compact ? 7 : 12)
+    }
 
     private var chart: some View {
         Chart {
@@ -125,9 +146,11 @@ struct RichDatasetChartView: View {
                                 .foregroundStyle(by: .value("Series", series))
                                 .position(by: .value("Series", series))
                                 .cornerRadius(3)
+                                .opacity(compact && row.id != selectedID ? 0.62 : 1)
                                 .annotation(position: .top, spacing: 3) {
-                                    if annotatesBars {
+                                    if annotatesBars && (!compact || row.values[index].count <= 4) {
                                         Text(row.values[index]).dockFont(.metadata).monospacedDigit()
+                                            .fontWeight(compact && row.id == selectedID ? .semibold : nil)
                                             .foregroundStyle(Color.dockSecondaryText)
                                     }
                                 }
@@ -136,7 +159,8 @@ struct RichDatasetChartView: View {
                     }
                 }
             }
-            if !glance, let selectedRow {
+            // A vertical rule through a compact bar would obscure its value label.
+            if !glance || (compact && configuration.style != "bar"), let selectedRow {
                 RuleMark(x: .value("Selected", selectedRow.values[labelIndex]))
                     .foregroundStyle(Color.dockSecondaryText)
             }
@@ -153,7 +177,7 @@ struct RichDatasetChartView: View {
             AxisMarks(values: axisLabels) { value in
                 AxisValueLabel {
                     if let label = value.as(String.self) {
-                        Text(label).lineLimit(2).multilineTextAlignment(.center).frame(width: 68)
+                        Text(label).lineLimit(2).multilineTextAlignment(.center).frame(width: compact ? 44 : 68)
                             .fixedSize(horizontal: false, vertical: true).foregroundStyle(Color.dockMetadataText)
                     }
                 }
@@ -165,10 +189,10 @@ struct RichDatasetChartView: View {
                 AxisValueLabel().foregroundStyle(Color.dockMetadataText)
             }
         }
-        .frame(height: 184)
+        .frame(height: compact ? 108 : 184)
         .onChange(of: selectedLabel) { _, value in
             if let row = dataset.rows.first(where: { $0.values[labelIndex] == value }) {
-                state.snapshot.selected[RichSelectionIdentity.dataset(dataset.id)] = row.id
+                selectedID = row.id
             }
         }
     }
