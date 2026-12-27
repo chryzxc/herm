@@ -780,6 +780,53 @@ struct ComposerQueueOrderingTests {
         #expect(model.messages.last { $0.role == .user }?.images.count == 1)
     }
 
+    @Test func editedQueuedReviewUsesItsFinalImagesForSubmissionAndEcho() async throws {
+        let client = ComposerQueueRPCClient()
+        let model = model(client)
+        defer { model.shutdown() }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func attachment(_ name: String) throws -> ImageAttachment {
+            let file = folder.appendingPathComponent(name)
+            try Data([1, 2, 3]).write(to: file)
+            return ImageAttachment(image: NSImage(size: NSSize(width: 2, height: 2)), fileURL: file)
+        }
+        let first = try attachment("first.png")
+        let second = try attachment("second.png")
+        let prior = try attachment("prior.png")
+        var review = ChatContext(
+            id: "browser-review:example", title: "2 browser pins",
+            body: "Pin 1\nRequested change: Leave Image 2 alone\nPin 4")
+        review.browserReviewImages = [1: first.id, 4: second.id]
+        let draft = "My own text says Image 3."
+        model.status = .working
+        model.isSending = true
+        model.pendingImages = [prior, first, second]
+        model.attachedContexts = [review]
+        model.draft = draft
+        model.queueDraft()
+        let queued = try #require(model.currentSessionQueuedPrompts.first)
+        model.pendingImages = [try attachment("other.png")]
+        model.editQueuedPrompt(queued.id)
+        model.removePendingImage(prior)
+        model.removePendingImage(first)
+        // Reattaching a file with the same basename must not resurrect the deleted association.
+        model.pendingImages.append(try attachment("first.png"))
+        model.queueDraft()
+        model.pendingImages = [try attachment("newer.png")]
+        model.draft = "Newer draft"
+        complete(model)
+        try await waitForSubmissions(1, client: client)
+        let expected = review.body + "\nPin 4 screenshot: Image 2\n\n" + draft
+        #expect(client.submitted == [expected])
+        #expect(model.messages.last { $0.role == .user }?.text == expected)
+        let images = client.requests.filter { $0.method == "image.attach_bytes" }
+        #expect(images.compactMap { $0.params["filename"] as? String } == ["other.png", "second.png", "first.png"])
+        #expect(model.draft == "Newer draft")
+        #expect(model.pendingImages.map(\.fileName) == ["newer.png"])
+    }
+
     @Test func immediateSendClearsAttachmentsBeforeUploadAndPreservesTheNextDraft() async throws {
         let client = ComposerQueueRPCClient()
         client.holdImageAttachment = true

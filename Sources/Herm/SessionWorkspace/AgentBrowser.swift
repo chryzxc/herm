@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ImageIO
 import SwiftUI
 import WebKit
 
@@ -8,7 +9,7 @@ import WebKit
 /// active tab into the Browser panel by CDP screencast, so you can watch Hermes work
 /// and take over with the mouse and keyboard.
 @MainActor
-final class AgentBrowser: ObservableObject {
+final class AgentBrowser: ObservableObject, BrowserReviewHost {
     /// Hermes' `browser.manage connect` is per profile, so each profile has one agent Chrome
     /// that its sessions share; Hermes' browser tools keep a session's work on its own tab.
     let profileID: String?
@@ -124,9 +125,14 @@ final class AgentBrowser: ObservableObject {
     }
     /// Hermes is mid-step: your input would race its clicks, so the canvas drops it.
     var inputLocked = false {
+        // Refresh the annotation controls only on a real handover, never on repeated activity updates.
+        willSet { if newValue != inputLocked { objectWillChange.send() } }
         didSet {
             guard inputLocked != oldValue else { return }
-            if inputLocked { pageEventUpdates.send(.cursor("default")) }
+            if inputLocked {
+                pageEventUpdates.send(.cursor("default"))
+                if annotating { annotating = false }
+            }
             applyPageInput()
         }
     }
@@ -160,6 +166,12 @@ final class AgentBrowser: ObservableObject {
     struct Dialog: Equatable {
         let type: String, message: String, defaultPrompt: String
     }
+    let reviewPins = BrowserReviewPins()
+    var reviewOwner: BrowserReviewPins.Owner? {
+        guard let model, owns(model), let key = model.browserSessionKey, let page = shownPage(session: key.sessionID)
+        else { return nil }
+        return .init(model: model, url: page.url)
+    }
     @Published var annotating = false { didSet { if annotating != oldValue { applyAnnotating() } } }
     /// 0 fits the panel; otherwise the emulated CSS width.
     @Published var presetWidth = 0 { didSet { if presetWidth != oldValue { scheduleViewport() } } }
@@ -169,6 +181,7 @@ final class AgentBrowser: ObservableObject {
                 ownerClient = model.sessionRPCClient
             }
             guard model !== oldValue else { return }
+            if reviewPins.owner != nil, reviewPins.owner != reviewOwner { leaveReviewPage() }
             activityCancellable?.cancel()
             if let model {
                 activityCancellable = model.$browserActivityID.combineLatest(model.$interruptState)
@@ -493,7 +506,7 @@ final class AgentBrowser: ObservableObject {
         pages = []
         console.clear()
         dialog = nil
-        annotating = false
+        leaveReviewPage()
     }
 
     typealias Endpoint = HermAgentBrowserStartup.Endpoint
@@ -554,6 +567,7 @@ final class AgentBrowser: ObservableObject {
     /// Shows `session`'s tab: the one it last showed, else the current one becomes its tab.
     func show(session: String) {
         if shownSession != session {
+            leaveReviewPage()
             updatePointer(nil)
             takenOverCallID = nil
             userHasControl = false
@@ -571,7 +585,10 @@ final class AgentBrowser: ObservableObject {
     /// Hermes deleted the session; its tab stays open in the shared browser.
     func forget(session: String) {
         tabs.removeValue(forKey: session)
-        if shownSession == session { shownSession = nil }
+        if shownSession == session {
+            leaveReviewPage()
+            shownSession = nil
+        }
     }
 
     private func launch() async throws -> Endpoint {
@@ -646,6 +663,7 @@ final class AgentBrowser: ObservableObject {
     /// Mirrors `targetID`: one flat CDP session at a time, with the annotate world and screencast.
     private func attach(_ targetID: String) async throws {
         guard let cdp else { return }
+        leaveReviewPage()
         pointerTracker?.stop()
         pointerTracker = nil
         if let old = sessionID {
@@ -835,7 +853,10 @@ final class AgentBrowser: ObservableObject {
             }
             if let index = pages.firstIndex(where: { $0.id == page.id }) {
                 // Chrome repeats targetInfoChanged for loads and favicon updates that change nothing listed.
-                if pages[index] != page { pages[index] = page }
+                if pages[index] != page {
+                    if page.id == activeTargetID && pages[index].url != page.url { leaveReviewPage() }
+                    pages[index] = page
+                }
             } else {
                 pages.append(page)
                 // Follow a tab Hermes opens for the chat on screen; another chat's stays in the tab strip.
@@ -902,6 +923,7 @@ final class AgentBrowser: ObservableObject {
             applyPageInput()
         case "Runtime.executionContextsCleared":
             annotateContextID = nil
+            leaveReviewPage()
             updatePointer(nil)
         case "Runtime.bindingCalled":
             // Annotation and manual input remain restricted to the top frame.
@@ -909,7 +931,7 @@ final class AgentBrowser: ObservableObject {
                 let payload = params["payload"] as? String
             else { return }
             switch params["name"] as? String {
-            case "hermAnnotate": receive(payload)
+            case "hermAnnotate": if !inputLocked { receiveReview(payload) }
             case "hermPage": if !inputLocked, let event = AgentPageEvent(json: payload) { pageEventUpdates.send(event) }
             default: break
             }
@@ -940,6 +962,7 @@ final class AgentBrowser: ObservableObject {
         pages.removeAll { $0.id == id }
         tabsToFollow.remove(id)
         guard id == activeTargetID else { return }
+        leaveReviewPage()
         pointerTracker?.stop()
         pointerTracker = nil
         updatePointer(nil)
@@ -955,10 +978,12 @@ final class AgentBrowser: ObservableObject {
     // Mutating a @Published struct publishes even when the event changes nothing.
     func receiveNavigation(_ method: String, params: [String: Any]) {
         if method == "Page.frameNavigated", let frame = params["frame"] as? [String: Any], frame["parentId"] == nil {
+            leaveReviewPage()
             updatePointer(nil)
         } else if method == "Page.navigatedWithinDocument", let mainFrameID,
             params["frameId"] as? String == mainFrameID
         {
+            leaveReviewPage()
             updatePointer(nil)
         }
         var next = navigation
@@ -1040,40 +1065,26 @@ final class AgentBrowser: ObservableObject {
 
     // MARK: Annotate
 
-    private func applyAnnotating() {
-        evaluate("window.__hermAnnotate?.setEnabled(\(annotating), \(BrowserAnnotation.themeJSON))")
-    }
-
-    private func receive(_ json: String) {
-        switch BrowserPageMessage(json: json) {
-        case .modeOff:
-            annotating = false
-        case .annotation(let annotation):
-            Task {
-                let image = await screenshot(annotation)
-                evaluate("window.__hermAnnotate?.done()")
-                if let model, owns(model) {
-                    BrowserAnnotation.deliver(annotation.context, image: image, to: model)
-                }
-            }
-        case nil:
-            break
-        }
-    }
-
-    private func screenshot(_ annotation: BrowserAnnotation) async -> NSImage? {
+    func screenshot(_ annotation: BrowserAnnotation) async -> CGImage? {
         let rect = annotation.rect
-        guard let cdp, let sid = sessionID, rect.width >= 2, rect.height >= 2 else { return nil }
+        guard annotation.capture, let cdp, let sid = sessionID, rect.width >= 2, rect.height >= 2 else { return nil }
+        let pixels = max(rect.width, rect.height) * screencastViewport.backingScale
+        let scale = min(1, Double(BrowserReviewPins.maximumPixels) / pixels)
         // `clip` is in document coordinates, so add the scroll offset.
         let clip: [String: Any] = [
             "x": rect.x + annotation.scrollX, "y": rect.y + annotation.scrollY,
-            "width": rect.width, "height": rect.height, "scale": 1,
+            "width": rect.width, "height": rect.height, "scale": scale,
         ]
         guard
             let result = try? await cdp.send("Page.captureScreenshot", ["format": "png", "clip": clip], session: sid),
-            let base64 = result["data"] as? String, let data = Data(base64Encoded: base64)
+            let base64 = result["data"] as? String
         else { return nil }
-        return NSImage(data: data)
+        return await Task.detached(priority: .userInitiated) { () -> CGImage? in
+            guard base64.utf8.count <= 4 * 1024 * 1024, let data = Data(base64Encoded: base64),
+                let source = CGImageSourceCreateWithData(data as CFData, nil)
+            else { return nil }
+            return AttachmentThumbnailLoader.thumbnail(from: source, maximumPixelSize: BrowserReviewPins.maximumPixels)
+        }.value
     }
 
     func selection() async -> String {
@@ -1126,7 +1137,7 @@ final class AgentBrowser: ObservableObject {
         self.key(base.merging(["type": "keyUp"]) { $1 })
     }
 
-    private func evaluate(_ expression: String) {
+    func evaluate(_ expression: String) {
         guard let cdp, let sid = sessionID, let context = annotateContextID else { return }
         cdp.fire("Runtime.evaluate", ["expression": expression, "contextId": context], session: sid)
     }

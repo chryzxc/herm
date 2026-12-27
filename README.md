@@ -112,7 +112,11 @@ Open a bot’s main chat for a one-on-one conversation, or bring several bots in
 
 ## Browser and devices
 
-Share a Chromium browser with the agent. Follow its cursor, take over to explore, then annotate an element and send it back to the conversation.
+Share a Chromium browser with the agent. Follow its cursor and take over to explore.
+
+Choose **Annotate** to pin notes to up to eight elements on the page. Open **Review pins** to edit notes and choose which ones to add to your chat draft. Herm includes cropped screenshots when available. You decide when to send.
+
+![Two numbered pins on a trail page, with the note for the Download GPX button open for editing before both pins go into a draft](docs/media/browser-review-pins.webp)
 
 [![Watch Herm and an agent share a browser beside a conversation](docs/media/browser-demo-poster.webp)](docs/media/browser-demo.mp4)
 

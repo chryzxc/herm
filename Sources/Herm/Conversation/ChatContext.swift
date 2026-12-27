@@ -14,6 +14,8 @@ struct ChatContext: Identifiable, Equatable, Codable, Sendable {
     var attachmentURL: URL? = nil
     var projectPath: String? = nil
     var sharedBrowserTab: SharedBrowserTab? = nil
+    /// Pin number to attachment identity. Image order can change until the send snapshot is taken.
+    var browserReviewImages: [Int: UUID]? = nil
 
     struct SharedBrowserTab: Equatable, Codable, Sendable {
         let owner: SessionBrowserKey
@@ -21,19 +23,41 @@ struct ChatContext: Identifiable, Equatable, Codable, Sendable {
         let targetID: String
     }
 
-    static func prompt(_ text: String, contexts: [ChatContext]) -> String {
+    static func prompt(_ text: String, contexts: [ChatContext], imageIDs: [UUID] = []) -> String {
         var rendered = text
         for context in contexts {
             if let token = context.inlineToken {
-                rendered = rendered.replacingOccurrences(of: token, with: context.body)
+                rendered = rendered.replacingOccurrences(of: token, with: context.promptBody(imageIDs: imageIDs))
             }
         }
         let blocks = contexts.filter { $0.inlineToken == nil }
         // A note introduces the message it forwards; other context leads the prompt.
         return
-            (blocks.filter { $0.kind != .forwarded }.map(\.body) + [rendered]
+            (blocks.filter { $0.kind != .forwarded }.map { $0.promptBody(imageIDs: imageIDs) } + [rendered]
             + blocks.filter { $0.kind == .forwarded }.map(\.body))
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    private func promptBody(imageIDs: [UUID]) -> String {
+        guard let browserReviewImages, !imageIDs.isEmpty else { return body }
+        let references = browserReviewImages.sorted { $0.key < $1.key }.compactMap { pin, id -> String? in
+            guard let index = imageIDs.firstIndex(of: id), imageIDs.lastIndex(of: id) == index else { return nil }
+            return "Pin \(pin) screenshot: Image \(index + 1)"
+        }
+        return ([body] + references).joined(separator: "\n")
+    }
+
+    /// Restoring or saving a draft creates new attachment identities in the same order.
+    func rebindingBrowserImages(from old: [UUID], to new: [UUID]) -> Self {
+        guard let browserReviewImages else { return self }
+        var copy = self
+        copy.browserReviewImages = browserReviewImages.compactMapValues { id in
+            guard old.count == new.count, let index = old.firstIndex(of: id), old.lastIndex(of: id) == index else {
+                return nil
+            }
+            return new[index]
+        }
+        return copy
     }
 
     init(forwarding message: ChatMessage) {
