@@ -38,6 +38,10 @@ Click **1 active** to center the only working or blocked bot. With several activ
 choose one from the count menu or step through them with the arrows.
 **Work** shows current assignments, open Kanban lanes and recent activity. Select a lane to inspect its tasks.
 
+| Office overview | At the desks |
+| --- | --- |
+| ![Office floor plan with work areas, meeting rooms and the garden](docs/media/office-overview.webp) | ![Bots working at their desks beside the Office café](docs/media/office-workers.webp) |
+
 In **Chats**, open a bot’s main chat, expand **Sessions** for its loaded conversations, or select a group chat.
 Search by bot, session title, group or member. Use **Load older sessions** to search further back.
 Opening a bot chat or session also selects it in the gateway’s workspace. **All gateways** provides a read-only overview.
@@ -45,6 +49,8 @@ Opening a bot chat or session also selects it in the gateway’s workspace. **Al
 ## Workspace status bar
 
 Turn on **Settings → Status bar** to see task counts, upcoming events and peak gateway usage. The gear menu’s **Enabled only** filter shows your current choices. On a local gateway, enable **Git branch**, **Changed files** or **Behind upstream** to open Source Control from the bar. Hover for details, including staged and untracked counts. In a narrow window, **+N** opens the remaining items.
+
+![Workspace status bar with an attention request, two unpushed commits, four changed files and the overflow menu](docs/media/status-bar.webp)
 
 ## The notch
 
@@ -59,6 +65,17 @@ Hover over the side notch or top island to see which sessions need a decision, w
 [See the side notch in Tasks and Quota](docs/workspace.md#the-notch) · [Watch the side notch](docs/media/notch-side.mp4) · [Set up Voice mode](docs/voice-native.md) · [Customize the companion](docs/guide.md#hermes-companion)
 
 ## Chats and inspector tabs
+
+<details>
+<summary>See Inbox, session history, individual steps and Artifacts</summary>
+
+| Find a reply in Inbox | Return to an earlier session |
+| --- | --- |
+| ![Inbox with the agent filter set to All](docs/media/workspace-inbox.webp) | ![Sessions grouped by day in the sidebar](docs/media/workspace-sessions.webp) |
+| **Inspect the steps in a reply** | **Reopen a file in Artifacts** |
+| ![Eight timed steps above the offline map results](docs/media/workspace-steps.webp) | ![Artifacts beside the chat that produced field-notes.md](docs/media/workspace-artifacts.webp) |
+
+</details>
 
 Open an HTML file in the inspector to see the rendered page. Choose **Source** to inspect the markup or edit it in Files. The offline preview supports inline styles, scripts and embedded images. It cannot load neighboring files or network resources. Local HTML previews support up to 2 MiB. The gateway limit is 256 KiB. Local PDFs, office documents and media use macOS Quick Look. Gateway tabs can display images and PDFs directly from the remote file.
 
@@ -96,13 +113,39 @@ Select an object in **Canvas** to edit it or ask Herm for a change. In a generat
 
 [Chat layouts](docs/guide.md#chat-views) · [Message pins](docs/message-pins.md) · [Bots and group chats](docs/guide.md#bots) · [Generated replies demo](docs/media/genui-demo.mp4)
 
+### Visual replies
+
+Ask Herm to compare options, outline dependencies or summarize a test run. These examples show [native generated replies](docs/generative-ui.md) with sample trail data.
+
+| Compare downloads | Inspect checks and findings |
+| --- | --- |
+| ![Three map packs compared by download size, coverage and use, with size bars below](docs/media/generated-comparison.webp) | ![A failed offline launch test, the affected line and a suggested fix](docs/media/generated-workflow.webp) |
+
+<details>
+<summary>See a dependency graph and dated release steps</summary>
+
+![A three-step graph with a failed launch check above a selectable release timeline](docs/media/generated-graph.webp)
+
+</details>
+
 ## Bots and voice
+
+Open **Agents & Groups → …** to compare agents, their models and their available tools. Select a card to open that agent’s main chat.
+
+![Four agent cards with different roles, models, fallback settings and tool counts](docs/media/agents-grid.webp)
 
 Open a bot’s main chat for a one-on-one conversation, or bring several bots into a group and use `@` to address a member. In **Voice mode**, you can interrupt a spoken reply, steer the conversation and follow along with captions.
 
 | [Watch a group chat](docs/media/bots-demo.mp4) | [Choose a voice](docs/voice-native.md#choose-a-voice) |
 | --- | --- |
 | [![Several bots replying in a group chat](docs/media/bots-demo-poster.webp)](docs/media/bots-demo.mp4) | ![Voice mode with live captions](docs/media/voice-speaking.webp) |
+
+<details>
+<summary>Follow a handoff between bots</summary>
+
+![A bot handing off work in a conversation](docs/media/bot-handoff.webp)
+
+</details>
 
 ## Browser and devices
 
@@ -113,7 +156,11 @@ Share a Chromium browser with the agent. Follow its cursor, take over to explore
 Open **iOS Simulator** or **Android Emulator** to test an app and attach screenshots, annotations or logs. See [device setup](docs/direct-simulators.md) for the required tools and bridge.
 
 <details>
-<summary>See a simulator annotation and a source control review</summary>
+<summary>See the device tabs and a source control review</summary>
+
+The Android Emulator tab shows a sample trail app frame. The tools beside the device include annotation, diagnostics, Back and Home.
+
+<img src="docs/media/android-emulator.webp" width="360" alt="Android Emulator tab showing a sample list of saved trails and the device toolbar">
 
 ![Annotating a control in the iOS Simulator tab](docs/media/workspace-annotate-ios.webp)
 
@@ -157,6 +204,17 @@ Hover over toolbar icons for their action names. In Issues, the paired bubbles o
 **Activity** shows recorded work and usage. Compare daily costs or switch to tokens and API calls. For remaining provider allowance, open **Quota**.
 
 ![Activity showing the yearly usage grid, daily cost and token totals](docs/media/page-activity.webp)
+
+<details>
+<summary>See the day’s agenda and check progress in the side notch</summary>
+
+![Calendar Agenda listing tasks and scheduled checks for the day](docs/media/workspace-agenda.webp)
+
+| Side notch with work in progress | Provider reset times |
+| --- | --- |
+| ![Running sessions and Quick Message in the side notch](docs/media/notch-side-tasks.webp) | ![Provider allowances and reset times in the side notch](docs/media/notch-side-quota.webp) |
+
+</details>
 
 ## Appearance
 
