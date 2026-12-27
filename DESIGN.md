@@ -2125,6 +2125,19 @@ and triggered by selection, opening, refresh, reconnect or existing events, with
 Saved session metadata does not prove current execution state. Unknown or disconnected state
 is marked stale; references absent from the bounded recent inventory remain repairable.
 
+**Visual results.** With Generative UI enabled, opening a finished chat in Result Peek
+can show one validated native chart or table alongside its caption and source notes.
+Chart and Table share the selected row. Mark selection and labeled previous/next controls
+expose exact values with units. Tables page through six source rows at a time.
+Keep the existing scrolling body and fixed actions. Selection belongs to the displayed read.
+Only a successful update replaces it. Copy, translation and comparison use the text excerpt.
+
+Project the saved reply off the main thread during the existing read. Keep at most one
+passive dataset from a reply of up to 64 KiB. Plot up to 48 distinct categories and four
+series with at most 64 values. Show denser or ambiguous data as a table. Unsupported
+content and oversized replies keep the readable excerpt. Never mount generated actions,
+web views or network-backed content, retain raw generated artifacts or start polling.
+
 **Result comparison.** An explicit successful update retains the previous read in memory.
 Compare shows added/removed text and output references from these two reads. It does not claim
 an exact historical turn match when reply identity is absent, or unchanged file contents from

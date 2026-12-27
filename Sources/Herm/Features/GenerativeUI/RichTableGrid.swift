@@ -36,13 +36,14 @@ struct RichMarkdownTableView: View {
     }
 }
 
-private struct RichTableGrid: View {
+struct RichTableGrid: View {
     let dataset: RichDataset
     @Binding var query: String
     @Binding var sortColumn: Int?
     @Binding var descending: Bool
     var selection: Binding<String>?
     var markdown: RichMarkdownTable?
+    var compactRows = false
     @Environment(\.markdownOpenURL) private var openLink
     /// Voice previews are read-only: no filter, sorting, selection or nested scrolling.
     @Environment(\.richGlance) private var glance
@@ -184,7 +185,7 @@ private struct RichTableGrid: View {
     private func grid(_ rows: [RichDataset.Row], rowOffset: Int?) -> some View {
         Grid(
             alignment: .leadingFirstTextBaseline, horizontalSpacing: DockSpacing.section,
-            verticalSpacing: DockSpacing.control
+            verticalSpacing: compactRows ? DockSpacing.micro : DockSpacing.control
         ) {
             GridRow {
                 if rowOffset != nil { Text("#").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText) }
@@ -216,8 +217,8 @@ private struct RichTableGrid: View {
                 Text("No matching rows").foregroundStyle(Color.dockSecondaryText)
             }
         }
-        .dockPadding(DockSpacing.group)
-        .dockPadding([.bottom, .trailing], DockSpacing.control)
+        .dockPadding(compactRows ? DockSpacing.control : DockSpacing.group)
+        .dockPadding([.bottom, .trailing], compactRows ? DockSpacing.micro : DockSpacing.control)
     }
 
     // Let descriptive text use the available reading width while numbers and short labels hug their content.
@@ -295,6 +296,7 @@ private struct RichTableGrid: View {
                 .accessibilityLabel("\(column.title): \(value)")
         } else {
             Text(value).monospacedDigit()
+                .accessibilityLabel("\(column.title): \(value)\(column.unit.map { " " + $0 } ?? "")")
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: index == expandingColumn ? .infinity : nil, alignment: alignment(column, index: index))

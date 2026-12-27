@@ -33,8 +33,10 @@ struct RichSurface: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    var plainText: String {
-        var parts = [title, fallback]
+    var plainText: String { plainText(includingTitle: true) }
+
+    func plainText(includingTitle: Bool) -> String {
+        var parts = includingTitle ? [title, fallback] : [fallback]
         if metadata?.fictional == true { parts.append("Fictional data") }
         if let assumptions = metadata?.assumptions { parts.append("Assumptions: " + assumptions) }
         if let source = metadata?.source { parts.append("Source: " + source) }
@@ -264,11 +266,13 @@ struct RichDocument: Equatable, Sendable {
         }
     }
 
-    var plainText: String {
+    var plainText: String { plainText(forSurface: \.plainText) }
+
+    func plainText(forSurface render: (RichSurface) -> String) -> String {
         segments.compactMap { segment in
             switch segment {
             case .markdown(let text): return text
-            case .surface(let surface, _): return surface.plainText
+            case .surface(let surface, _): return render(surface)
             case .unavailable(let text, _): return text
             case .pending: return nil
             case .diagram(let source): return "```mermaid\n" + source + "\n```"

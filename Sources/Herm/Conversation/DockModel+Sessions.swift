@@ -90,9 +90,11 @@ extension DockModel {
     func resultPeek(for session: HermesSession) async throws -> EdgeResultContent? {
         let started = Date()
         defer { DebugLog.write("workflow: result.read_ms=\(Int(Date().timeIntervalSince(started) * 1000))") }
+        // Result Peek needs file references only. Never request inline attachment bytes for the chart.
         let result = try await interruptRPC.sessionMessages(
-            sessionID: session.id, profileID: session.profileID, latest: true)
-        return try EdgeResultContent.parse(result, session: session)
+            sessionID: session.id, profileID: session.profileID, latest: true, inlineImages: false)
+        let snapshot = UncheckedTranscriptValue(value: result)
+        return try await EdgeResultContent.prepare(snapshot, session: session)
     }
 
     func markQuickResultReviewed(_ snapshot: HermesSession) {

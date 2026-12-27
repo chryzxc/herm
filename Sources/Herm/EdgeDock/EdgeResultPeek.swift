@@ -10,15 +10,27 @@ struct EdgeResultTarget: Identifiable {
     }
 }
 
-struct EdgeResultContent: Equatable {
+struct EdgeResultContent: Equatable, Sendable {
     let text: String
     let artifacts: [ArtifactRecord]
     var loadedAt = Date()
     var revisionID: String? = nil
+    var preview: RichResultPreview?
+
+    /// Consume the immutable gateway response on the cooperative pool. Only the
+    /// bounded excerpt, file references and passive dataset return to the panel.
+    nonisolated static func prepare(
+        _ snapshot: UncheckedTranscriptValue<[String: Any]>, session: HermesSession
+    ) async throws -> Self? {
+        try Task.checkCancellation()
+        let content = try parse(snapshot.value, session: session, includePreview: true)
+        try Task.checkCancellation()
+        return content
+    }
 
     /// Read the most recent saved answer and only files from its own user turn.
     /// Never substitute the session-list preview or ask the agent for a summary.
-    static func parse(_ result: [String: Any], session: HermesSession) throws -> Self? {
+    static func parse(_ result: [String: Any], session: HermesSession, includePreview: Bool = false) throws -> Self? {
         if let owner = result["session_id"] as? String, owner != session.id {
             throw HermesGateway.GatewayError.malformedResponse
         }
@@ -31,11 +43,24 @@ struct EdgeResultContent: Equatable {
             throw HermesGateway.GatewayError.malformedResponse
         }
         let start = messages.lastIndex { $0["role"] as? String == "user" } ?? messages.startIndex
-        let turn = Array(messages.dropFirst(start))
-        let replies = turn.filter {
-            $0["role"] as? String == "assistant" && ($0["tool_calls"] as? [Any] ?? []).isEmpty
+        let turn = messages.dropFirst(start).compactMap { row -> [String: Any]? in
+            guard row["display_kind"] as? String != "hidden" else { return nil }
+            guard row["role"] as? String == "assistant", let visible = row["display_content"] as? String else {
+                return row
+            }
+            var display = row
+            display["content"] = visible
+            return display
         }
-        guard let reply = replies.last else { return nil }
+        let reply = turn.last {
+            guard $0["role"] as? String == "assistant" else { return false }
+            if let encoded = $0["tool_calls"] as? String, !encoded.isEmpty {
+                let calls = try? JSONSerialization.jsonObject(with: Data(encoded.utf8))
+                return (calls as? [Any])?.isEmpty == true
+            }
+            return ($0["tool_calls"] as? [Any] ?? []).isEmpty
+        }
+        guard let reply else { return nil }
         let text: String
         if let value = reply["content"] as? String ?? reply["text"] as? String {
             text = value
@@ -45,15 +70,25 @@ struct EdgeResultContent: Equatable {
         } else {
             text = ""
         }
-        let artifacts = ArtifactService.extract(session: session, messages: turn)
+        let source = GenerativeUIIntegration.displayUserText(text)
+        let document = RichDocument(source)
+        let artifacts = ArtifactService.extract(session: session, messages: turn, includeInteractive: false) { raw in
+            // Earlier tool preambles may contain links, but their generated blocks aren't the saved answer.
+            let visible = GenerativeUIIntegration.displayUserText(raw)
+            return visible == source ? document : RichDocument(visible, decodeClosedSurface: { _ in .pending })
+        }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !artifacts.isEmpty else {
             return nil
         }
+        let preview =
+            includePreview && source.utf8.count <= RichResultPreview.byteLimit
+            ? RichResultPreview.make(document) : nil
         return Self(
-            text: String(GenerativeUIIntegration.plainText(text).prefix(12_000)),
+            text: String(document.plainText.prefix(12_000)),
             artifacts: Array(artifacts.prefix(12)),
             revisionID: (TranscriptHistoryPaging.rowID(reply, key: "row_id") ?? TranscriptHistoryPaging.rowID(reply))
-                .map(String.init) ?? (reply["id"] as? String))
+                .map(String.init) ?? (reply["id"] as? String),
+            preview: preview)
     }
 }
 
@@ -67,6 +102,7 @@ struct EdgeResultPeek: View {
     var refresh: () -> Void = {}
     var hasNewerResult = false
     @Binding var showingComparison: Bool
+    @AppStorage(GenerativeUIIntegration.preferenceKey) private var visualReplies = true
     @State private var content: EdgeResultContent?
     @State private var error: String?
     @State private var isLoading = true
@@ -134,8 +170,14 @@ struct EdgeResultPeek: View {
                         EdgeResultComparison(
                             previous: previousContent, current: content, comparison: comparison)
                     } else if let content {
-                        if !content.text.isEmpty {
-                            MarkdownMessageView(markdown: content.text, bodySize: 12)
+                        let preview = visualReplies ? content.preview : nil
+                        if let preview {
+                            RichResultPreviewView(preview: preview).id(content.loadedAt)
+                        }
+                        let excerpt = preview?.caption ?? content.text
+                        if !excerpt.isEmpty {
+                            MarkdownMessageView(markdown: excerpt, bodySize: 12)
+                                .equatable()
                                 .textSelection(.enabled)
                         }
                         if let error {
@@ -206,6 +248,7 @@ struct EdgeResultPeek: View {
                 if let loaded {
                     localComparison = await ObservedRequestChanges.shared.current(
                         for: target.session, replyID: loaded.revisionID)
+                    guard !Task.isCancelled else { return }
                     reviewed()
                 }
             } catch {

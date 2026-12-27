@@ -129,6 +129,8 @@ Choose **Quick message** in either Tasks view to start a new session without ope
 
 Choose a finished session row to peek at its **Latest completed reply** inside the notch. Copy an excerpt, open or reveal generated files, reply to that session, or open it in the workspace. Reading leaves the selected workspace chat alone. A deliberate selection marks the matching completion reviewed after its content loads; hovering does not. New results offer **Update** while the displayed excerpt remains stable.
 
+When the reply includes a generated chart, select a mark or use **Previous point** and **Next point** to inspect its values. Switch to **Table** to find that same row. Longer tables show six rows per page. Dense charts and repeated labels open as tables. Large or unsupported replies keep their text excerpt. Turn off **Settings → Chat → Replies → Generative UI** for text excerpts only.
+
 The notch shortcut opens keyboard interaction: arrows select a session and Return inspects it;
 Escape backs out and then dismisses. **More → Saved actions** prepares editable starter or custom
 instructions without sending. **Working sets → Checkpoint** saves a note and exact quick-draft

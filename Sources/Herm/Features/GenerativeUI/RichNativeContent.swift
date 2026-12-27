@@ -16,6 +16,17 @@ struct RichDataset: Codable, Equatable, Sendable, Identifiable {
     let columns: [Column]
     let rows: [Row]
 
+    static func legacyChart(id: String, points: [RichPoint]) -> Self {
+        RichDataset(
+            id: id,
+            columns: [
+                .init(id: "label", title: "Category", type: .text), .init(id: "value", title: "Value", type: .number),
+            ],
+            rows: points.enumerated().map {
+                .init(id: String($0.offset), values: [$0.element.label, String($0.element.value)])
+            })
+    }
+
     static func displayTable(id: String, columns: [String], rows: [[String]]) -> Self {
         RichDataset(
             id: id,
