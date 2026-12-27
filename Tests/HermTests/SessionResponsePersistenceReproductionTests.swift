@@ -1163,10 +1163,15 @@ struct SessionResponsePersistenceReproductionTests {
         first.pendingImages = [
             ImageAttachment(image: NSImage(size: NSSize(width: 2, height: 2)), fileURL: imageURL)
         ]
+        let originalImage = try #require(first.pendingImages.first)
+        var review = ChatContext(id: "browser-review:example", title: "1 browser pin", body: "Pin 2")
+        review.browserReviewImages = [2: originalImage.id]
+        first.attachedContexts = [review]
         first.send()
         try await waitFor { first.pendingSessionSends.first?.phase == .uncertain && !first.isSending }
         let pending = try #require(first.pendingSessionSends.first)
         let sentText = try #require(pending.submittedText)
+        #expect(sentText.contains("Pin 2 screenshot: Image 1"))
         expect(firstRPC.requests.first { $0.method == "prompt.submit" }?.params["voice_turn"] as? Bool == true)
         first.shutdown()
         try FileManager.default.removeItem(at: imageURL)
@@ -1180,6 +1185,10 @@ struct SessionResponsePersistenceReproductionTests {
         #expect(await restarted.resumeSession(session("origin"), reportFailure: true))
         let owner = restarted.composerDraftKey
         expect(restarted.pendingSessionSends.first?.deliveryStatus == .unconfirmed)
+        let restored = try #require(restarted.pendingSessionSends.first?.snapshot)
+        let restoredImage = try #require(restored.images.first)
+        #expect(restoredImage.id != originalImage.id)
+        #expect(restored.contexts.first?.browserReviewImages?[2] == restoredImage.id)
         expect(restarted.messages.first?.id == pending.message.id)
         expect(restarted.messages.first?.hasImages == true)
         await restarted.refreshCurrentSession()
@@ -1207,6 +1216,7 @@ struct SessionResponsePersistenceReproductionTests {
             expect(submissions.count == 1)
             expect(submissions.first?.params["session_id"] as? String == "origin")
             expect(submissions.first?.params["voice_turn"] as? Bool == true)
+            #expect((submissions.first?.params["text"] as? String)?.contains("Pin 2 screenshot: Image 1") == true)
             let attachment = rpc.requests.first { $0.method == "image.attach_bytes" }
             expect(attachment?.params["content_base64"] as? String == imageBytes.base64EncodedString())
         }

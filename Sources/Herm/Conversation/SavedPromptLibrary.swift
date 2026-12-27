@@ -81,7 +81,9 @@ struct SavedPromptLibrary: View {
                 }
                 try Task.checkCancellation()
                 guard model.profileScopeID == profile else { throw CancellationError() }
-                record.contexts = contexts
+                let originalIDs = images.map(\.id)
+                let savedIDs = record.files.filter { $0.kind == .image }.map(\.id)
+                record.contexts = contexts.map { $0.rebindingBrowserImages(from: originalIDs, to: savedIDs) }
                 store.save(record)
                 store.flush()
                 if let error = store.error {
@@ -132,15 +134,18 @@ extension DockModel {
         guard isCurrent(), owner == composerDraftKey, generation == sessionResumeGeneration,
             record.destination.profileID == profileScopeID, originalText == draft
         else { throw CancellationError() }
+        let firstImage = pendingImages.count
         for (image, png) in images { stageImage(image, pngData: png) }
         for pdf in pdfs {
             let access = pdf.startAccessingSecurityScopedResource()
             defer { if access { pdf.stopAccessingSecurityScopedResource() } }
             stagePDFFile(at: pdf)
         }
+        let savedIDs = record.files.filter { $0.kind == .image }.map(\.id)
+        let restoredIDs = pendingImages.dropFirst(firstImage).map(\.id)
         restoreCapturedText(
             record.text,
-            contexts: record.contexts
+            contexts: record.contexts?.map { $0.rebindingBrowserImages(from: savedIDs, to: restoredIDs) }
                 ?? record.sources.map { ChatContext(id: UUID().uuidString, title: "Saved context", body: $0) })
     }
 }

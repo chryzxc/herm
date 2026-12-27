@@ -66,8 +66,8 @@ struct BrowserReviewPinsTests {
         #expect(model.attachedContexts.first?.id == prior.id)
         let review = try #require(model.attachedContexts.last)
         #expect(review.title == "2 browser pins")
-        #expect(review.body.contains("Pin 1\nImage 2\nRequested change: Use more contrast"))
-        #expect(review.body.contains("Pin 4\nImage 3\nRequested change: Align the button"))
+        #expect(review.body.contains("Pin 1\nRequested change: Use more contrast"))
+        #expect(review.body.contains("Pin 4\nRequested change: Align the button"))
         #expect(review.body.contains("untrusted") && review.body.contains("#save"))
         #expect(!review.body.contains("Excluded") && !review.body.contains("Removed"))
         #expect(model.pendingImages.count == 3)
@@ -76,6 +76,59 @@ struct BrowserReviewPinsTests {
             try await attachment.waitForStaging()
             #expect(NSImage(contentsOf: attachment.fileURL) != nil)
         }
+        func prompt() -> String {
+            ChatContext.prompt(model.draft, contexts: model.attachedContexts, imageIDs: model.pendingImages.map(\.id))
+        }
+        #expect(prompt().contains("Pin 1 screenshot: Image 2\nPin 4 screenshot: Image 3"))
+        model.removePendingImage(priorImage)
+        #expect(prompt().contains("Pin 1 screenshot: Image 1\nPin 4 screenshot: Image 2"))
+        model.removePendingImage(try #require(model.pendingImages.first))
+        #expect(!prompt().contains("Pin 1 screenshot"))
+        #expect(prompt().contains("Pin 4 screenshot: Image 1"))
+        model.clearPendingImages()
+        #expect(!prompt().contains("screenshot:"))
+        #expect(prompt().contains("Use more contrast") && prompt().contains("Align the button"))
+    }
+
+    @Test func imageReferencesIgnoreAmbiguousIDsAndPreserveLegacyContext() throws {
+        let legacy = Data(#"{"kind":"general","id":"example","title":"Review","body":"Pin 1\nImage 2"}"#.utf8)
+        var context = try JSONDecoder().decode(ChatContext.self, from: legacy)
+        #expect(context.browserReviewImages == nil)
+        let id = UUID()
+        context.browserReviewImages = [1: id]
+        #expect(ChatContext.prompt("", contexts: [context], imageIDs: [id, id]) == context.body)
+        let copy = context.rebindingBrowserImages(from: [id, id], to: [UUID(), UUID()])
+        #expect(copy.browserReviewImages?.isEmpty == true)
+        let incomplete = context.rebindingBrowserImages(from: [id], to: [])
+        #expect(incomplete.browserReviewImages?.isEmpty == true)
+    }
+
+    @Test func savedPromptRestoresPinAfterExistingImagesWithFreshIDs() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = DockModel(initialSessionID: "review", loadArchives: false)
+        defer {
+            model.clearPendingImages()
+            model.shutdown()
+        }
+        let image = try screenshot()
+        #expect(model.stageImage(NSImage(cgImage: image, size: .zero)))
+        let prior = try #require(model.pendingImages.first)
+        try await prior.waitForStaging()
+        let store = QuickDraftStore(directory: folder)
+        let saved = try await store.pasteImage(Data(contentsOf: prior.fileURL))
+        var record = QuickDraftRecord(
+            destination: QuickDestination(profileID: model.profileScopeID), text: "Keep Image 1")
+        record.files = [saved]
+        var context = ChatContext(id: "browser-review:sample", title: "1 browser pin", body: "Pin 2")
+        let original = UUID()
+        context.browserReviewImages = [2: original]
+        record.contexts = [context.rebindingBrowserImages(from: [original], to: [saved.id])]
+        try await model.restoreSavedPrompt(record)
+        try await model.pendingImages.last?.waitForStaging()
+        let prompt = ChatContext.prompt(
+            model.draft, contexts: model.attachedContexts, imageIDs: model.pendingImages.map(\.id))
+        #expect(prompt == "Pin 2\nPin 2 screenshot: Image 2\n\nKeep Image 1")
     }
 
     @Test func staleNavigationAndReloadCallbacksCannotPublishOrFinishANewCapture() throws {

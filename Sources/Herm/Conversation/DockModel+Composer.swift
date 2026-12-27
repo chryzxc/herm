@@ -85,10 +85,12 @@ extension DockModel {
         }
 
         let text: String
+        let imageIDs = attachedImages.map(\.id)
         let isAttachmentOnly = prompt.isEmpty && contexts.isEmpty
         if !isAttachmentOnly {
             let quoted = quote?.composing(prompt)
-            text = ChatContext.prompt(ComposerCompletion.pathifyingBareRefs(quoted ?? prompt), contexts: contexts)
+            text = ChatContext.prompt(
+                ComposerCompletion.pathifyingBareRefs(quoted ?? prompt), contexts: contexts, imageIDs: imageIDs)
         } else if !attachedPDFs.isEmpty {
             text = attachedImages.isEmpty && attachedPDFs.count == 1 ? "[document]" : "[attachments]"
         } else {
@@ -160,7 +162,9 @@ extension DockModel {
                 isAttachmentOnly
                 ? ""
                 : ChatContext.prompt(
-                    ComposerCompletion.pathifyingBareRefs(quote?.composing(prompt) ?? prompt), contexts: visibleContexts
+                    ComposerCompletion.pathifyingBareRefs(quote?.composing(prompt) ?? prompt),
+                    contexts: visibleContexts,
+                    imageIDs: imageIDs
                 )
             let attachmentLabels =
                 contexts.compactMap { context in context.attachmentURL.map { "[File: \($0.lastPathComponent)]" } }
@@ -277,6 +281,7 @@ extension DockModel {
                             id: sendID, messageID: pending.message.id, timestamp: pending.message.timestamp,
                             text: snapshot.text, displayText: pending.message.text, quote: snapshot.replyQuote,
                             imageURLs: attachedImages.map(\.fileURL), pdfURLs: attachedPDFs, contexts: contexts,
+                            imageIDs: contexts.contains { $0.browserReviewImages != nil } ? imageIDs : nil,
                             mentionProfiles: mentionProfiles, baselineRowID: pending.baselineRowID,
                             voiceTurn: isVoiceTurn, attemptID: attemptID
                         ),

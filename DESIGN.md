@@ -6555,6 +6555,10 @@ Choose a marker or the floating Review pins button to open the native popover.
 Each row supports editing, inclusion and removal. Add to draft appends one
 removable context and available crops to the current composer, preserving its
 contents and leaving unchecked pins available. Only the user sends the draft.
+Keep each crop linked to its pin by attachment ID. Resolve image numbers from
+the final attachment order for both the outgoing message and the transcript.
+Removing a crop keeps its note and drops the image reference. Restore the same
+associations when a saved prompt or interrupted send creates new attachments.
 
 Pins stay in memory. Navigation, reload and changes of owner invalidate pending
 captures and unstaged pins. The bridge accepts only the current document ID

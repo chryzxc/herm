@@ -14,6 +14,7 @@ struct SessionSendRecovery: Sendable {
         var imageURLs: [URL]
         var pdfURLs: [URL]
         var contexts: [ChatContext]
+        var imageIDs: [UUID]? = nil
         let mentionProfiles: [String]
         let baselineRowID: Int?
         var submittedText: String?
@@ -26,10 +27,15 @@ struct SessionSendRecovery: Sendable {
 
         @MainActor func pending(for owner: SessionComposerDraft.Key) -> SessionPendingSend {
             let images = imageURLs.map { ImageAttachment(image: NSImage(byReferencing: $0), fileURL: $0) }
+            let restored =
+                imageIDs.map { original in
+                    let new = images.map(\.id)
+                    return contexts.map { $0.rebindingBrowserImages(from: original, to: new) }
+                } ?? contexts
             return SessionPendingSend(
                 id: id, owner: owner,
                 snapshot: SessionComposerDraft(
-                    text: text, images: images, pdfURLs: pdfURLs, contexts: contexts, replyQuote: quote,
+                    text: text, images: images, pdfURLs: pdfURLs, contexts: restored, replyQuote: quote,
                     attachmentError: nil, pdfError: nil),
                 message: ChatMessage(
                     id: messageID, role: .user, text: displayText, timestamp: timestamp,
