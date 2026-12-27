@@ -108,14 +108,11 @@ struct SessionInspector: View {
     private var displayedSection: Section {
         // A tab that stopped being available (Source Control after unlinking the project) falls back too.
         if usesGatewayTools { return selectedSection.gatewayFallback(in: openSections) ?? selectedSection }
-        if !visibleSections.contains(selectedSection) {
-            return selectedSection.localFallback(in: openSections) ?? selectedSection
-        }
-        return selectedSection
+        return selectedSection.localFallback(in: openSections) ?? selectedSection
     }
     /// Sessions whose Browser tab is open. The browser belongs to the session it was
     /// opened in (by Hermes or a chat link) and stays out of every other session.
-    @AppStorage("sessionInspector.browserSessions") private var browserSessionsRaw = ""
+    @AppStorage(SessionBrowserKey.openSessionsKey) private var browserSessionsRaw = ""
     @State private var isShowingNewTab = false
     @State private var toolQuery = ""
     @State private var managingTools = false
@@ -474,6 +471,8 @@ struct SessionInspector: View {
                 selectedPluginIDs[pluginWorkspace] = pluginSelection
                 selectedExtraID = nil
             }
+            // Keep the tab a fallback shows, so listing the missing one later doesn't switch to it.
+            if !usesGatewayTools { selectedSection = displayedSection }
             restoredWorkspace = workspace
             restoredBrowserKey = browserKey
             restoringPresentation = false
@@ -727,22 +726,16 @@ struct SessionInspector: View {
 
     private var shownWorkspaceSection: Section? {
         let shown =
-            hostVisible && selectedSection.isWorkspace && openSections.contains(selectedSection)
+            hostVisible && displayedSection.isWorkspace && openSections.contains(displayedSection)
             && showsBaseContent
-        return shown ? selectedSection : nil
+        return shown ? displayedSection : nil
     }
 
-    private var browserSessions: [String] { browserSessionsRaw.split(separator: "|").map(String.init) }
-
-    private var isBrowserOpenHere: Bool {
-        browserKey.map { browserSessions.contains($0.profileDirectory) } ?? false
-    }
+    private var isBrowserOpenHere: Bool { browserKey?.isOpen(in: browserSessionsRaw) ?? false }
 
     private func setBrowserOpenHere(_ open: Bool) {
-        guard let id = browserKey?.profileDirectory else { return }
-        var ids = browserSessions.filter { $0 != id }
-        if open { ids.append(id) }
-        browserSessionsRaw = ids.suffix(50).joined(separator: "|")  // ponytail: drops the oldest past 50 sessions
+        guard let browserKey else { return }
+        browserSessionsRaw = browserKey.settingOpen(open, in: browserSessionsRaw)
     }
 
     /// Tabs the user hasn't closed; closed ones come back through the + menu.
@@ -1217,7 +1210,7 @@ struct SessionInspector: View {
     private var inspectorContent: some View {
         switch displayedSection {
         case .talk, .pullRequests, .issues:
-            workspaceContent(selectedSection)
+            workspaceContent(displayedSection)
         case .agentScreen:
             if hostVisible, showsBaseContent, openSections.contains(.agentScreen), let gateway = model.gateway,
                 let session = model.workflowSession
@@ -1228,11 +1221,11 @@ struct SessionInspector: View {
             }
         case .iosSimulator, .androidEmulator:
             SessionSimulatorView(
-                platform: selectedSection == .iosSimulator ? .ios : .android,
+                platform: displayedSection == .iosSimulator ? .ios : .android,
                 sessionKey: WorkspaceIdentity.session(model),
                 isActive: hostVisible && showsBaseContent
             )
-            .id(WorkspaceIdentity.session(model) + selectedSection.rawValue)
+            .id(WorkspaceIdentity.session(model) + displayedSection.rawValue)
         case .github:
             if let item = gitHub.item(for: WorkspaceIdentity.session(model)), let reference = item.reference {
                 if reference.kind == .pullRequest {

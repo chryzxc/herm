@@ -11,6 +11,19 @@ struct SessionBrowserKey: Hashable, Codable, Sendable {
     /// The agent Chrome's profile, shared by the Hermes profile's sessions.
     static func browserDirectory(profileID: String?) -> String { hash([profileID]) }
 
+    /// Sessions whose Browser tab is open, as `profileDirectory` values joined by "|".
+    static let openSessionsKey = "sessionInspector.browserSessions"
+
+    func isOpen(in raw: String) -> Bool {
+        raw.split(separator: "|").contains { $0 == profileDirectory }
+    }
+
+    func settingOpen(_ open: Bool, in raw: String) -> String {
+        var ids = raw.split(separator: "|").map(String.init).filter { $0 != profileDirectory }
+        if open { ids.append(profileDirectory) }
+        return ids.suffix(50).joined(separator: "|")  // ponytail: drops the oldest past 50 sessions
+    }
+
     private static func hash(_ identity: [String?]) -> String {
         SHA256.hash(data: try! JSONEncoder().encode(identity)).map { String(format: "%02x", $0) }.joined()
     }

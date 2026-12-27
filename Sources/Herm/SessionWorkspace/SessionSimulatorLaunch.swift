@@ -79,12 +79,12 @@ final class SessionSimulatorLaunchStore: ObservableObject {
         }
     }
 
-    func present(_ receipt: SessionSimulatorLaunch, session: String, callID: String) {
+    func present(_ receipt: SessionSimulatorLaunch, session: String, callID: String, reveals: Bool = true) {
         let key = session + ":" + receipt.platform
         guard requests[key]?.callID != callID else { return }
         if requests.count >= 64 { requests.removeAll() }
         let request = Request(session: session, callID: callID, receipt: receipt)
         requests[key] = request
-        latest = request
+        if reveals { latest = request }
     }
 }

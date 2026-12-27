@@ -407,6 +407,8 @@ extension DockModel {
         }
         if let eventSessionID {
             updateSessionActivityLabel(sessionID: eventSessionID, type: type, payload: noticePayload)
+            listAgentTab(
+                type: type, params: params, sessionID: eventSessionID, isSelected: matchesSelection == true)
         }
         // `sessions.changed` is a notification, not a new session snapshot.
         // Re-read the authoritative index after a turn completes so titles,

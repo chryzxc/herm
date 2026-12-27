@@ -6675,7 +6675,11 @@ while its reset is pending. The agent canvas mirrors the page's cursor shape and
 Chrome paints them where the screencast can't see. Frame capture follows the visibility of its canvas, not app activation. Hiding the canvas does not close the page or interrupt browser tools. When Hermes starts browsing or
 shows a page, the inspector expands to the Browser tab; Settings → Browser →
 Use Herm's browser (a switch, on by default) turns that off and sends shown
-pages to the default browser.
+pages to the default browser. Either way, the Browser tab is already listed in
+the chat whose agent browsed, including background chats, when its inspector opens.
+The same holds for simulators launched, Canvas artwork saved, and tabs requested by
+an agent: listing a tab never expands the inspector or takes focus.
+A Browser or Canvas tab the user closes stays closed until the agent's next turn.
 With the Herm agent plugin enabled, the switch also blocks recognized terminal
 browser launches and desktop control calls targeting external browsers. The
 agent reports unavailable browser tooling rather than showing a substitute UI.

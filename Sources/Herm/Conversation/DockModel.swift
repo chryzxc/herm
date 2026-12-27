@@ -686,6 +686,8 @@ final class DockModel: ObservableObject {
     let interruptRPC: HermesControlRPC
     let eventRouter = HermesEventRouter()
     var sessionEventOwnersChanged: (() -> Void)?
+    /// Tabs listed for agents this turn, by chat, so one the user closes stays closed until the next turn.
+    var agentTabsListedThisTurn: [String: Set<SessionInspector.Section>] = [:]
     @Published var sessionID: String? {
         didSet {
             sessionEventOwnersChanged?()

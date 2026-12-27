@@ -45,6 +45,15 @@ final class WorkspacePresentationStore {
     func save(_ value: InspectorPresentation, identity: String) {
         if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key(identity)) }
     }
+    /// Opens a tab in a chat's saved layout, which its inspector restores on mount.
+    func list(_ section: SessionInspector.Section, identity: String) {
+        var layout = load(identity) ?? InspectorPresentation(closed: SessionInspector.Section.allClosed)
+        layout.closed = layout.closed.split(separator: "|").filter { $0 != section.rawValue }.joined(separator: "|")
+        var onDemand = layout.simulatorSections ?? []
+        if section.isOnDemand, !onDemand.contains(section.rawValue) { onDemand.append(section.rawValue) }
+        layout.simulatorSections = onDemand
+        save(layout, identity: identity)
+    }
     func browserIdentity(_ browser: SessionBrowserKey) -> String {
         WorkspaceIdentity.session(profileID: browser.profileID, sessionID: browser.sessionID)
             + ":browser:" + browser.profileDirectory
