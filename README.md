@@ -25,7 +25,7 @@
 2. Download **Herm.dmg** from [Releases](https://github.com/chryzxc/herm/releases/latest), open it and drag Herm into Applications.
 3. Open Herm and follow the welcome guide to check your connection, choose a bot and customize the notch. To connect another backend, open **Settings → Gateway → Add gateway**. [Compare local, remote, SSH and Cloud connections](docs/guide.md#local-vs-remote-backends).
 
-Open **Settings → Updates** to check Herm and Hermes Agent separately. Nightly updates show the installed and available commits even when the version stays the same. **Save DMG** downloads another channel without changing the running app.
+Open **Settings → Updates** to check Herm and Hermes Agent separately. Settings and the Updates popover highlight **Current build**. Nightly updates show the installed and available commits even when the version stays the same. Hover over the small line below for details about the other channel. Its download icon saves the DMG without changing the running app.
 
 Double-tap **⌘** to open or close the workspace. Press **⌥ Space** for a quick message or **⌥ ⇧ Space** to talk. Change shortcuts in **Settings → General**.
 
