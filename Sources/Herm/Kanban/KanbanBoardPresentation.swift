@@ -114,6 +114,11 @@ struct KanbanBoardPresentation {
     }
 
     static func lane(for rawStatus: String) -> KanbanLane {
+        knownLane(for: rawStatus) ?? .todo
+    }
+
+    /// A linked card can report a newer status than the lanes on this board.
+    static func knownLane(for rawStatus: String) -> KanbanLane? {
         let status = normalized(rawStatus).replacingOccurrences(of: "-", with: "_")
             .replacingOccurrences(of: " ", with: "_")
         if ["done", "completed", "complete", "archived"].contains(status) { return .done }
@@ -125,7 +130,7 @@ struct KanbanBoardPresentation {
         case "running", "active", "in_progress", "inprogress", "working": KanbanLane.running
         case "review": KanbanLane.review
         case "scheduled": KanbanLane.scheduled
-        default: KanbanLane.todo
+        default: nil
         }
     }
 

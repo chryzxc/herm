@@ -4249,6 +4249,17 @@ titles, statuses, and available downstream results even outside the filtered lis
 Use the current attempt's timestamp, heartbeat, and task retry details when Hermes
 reports them. Use the board-scoped attachment list supplied with the card detail.
 
+**Dependencies** maps only the open card's direct links. Arrows run from
+**Waits on** through **This task** to **Needed by**, top to bottom in a narrow
+inspector. Pair status icons with text and expose the relationship, title,
+ID, status and selection to VoiceOver. Select any card to preview its full
+title and available event note, copy its ID or expand a reported downstream
+result. Keep the open card's outcome with its run handoff. Offer **Open
+task** only for a loaded match on the same gateway and board. Keep unknown
+links identifiable by ID and mark missing status as unavailable. Page the
+two sides independently, two cards at a time. Draw static connectors and
+resolve the visible IDs from existing inventory without fetching other cards.
+
 Triage and Todo put preparation actions together in Overview. Edit instructions
 or change the Bot before choosing **Move to Ready**. Blocked cards place the
 same preparation actions beside their explanation, with **Retry task** as a

@@ -554,65 +554,24 @@ extension WorkspaceActivitySidebar {
     func kanbanDependencies(_ detail: KanbanTaskDetail) -> some View {
         if !detail.parents.isEmpty || !detail.children.isEmpty {
             kanbanInspectorSection("Dependencies") {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(detail.parents, id: \.self) {
-                        kanbanDependencyRow($0, detail: detail, relation: "Waits on")
-                    }
-                    ForEach(detail.children, id: \.self) {
-                        kanbanDependencyRow($0, detail: detail, relation: "Unblocks")
-                    }
-                }
-            }
-        }
-    }
-
-    func kanbanDependencyRow(_ id: String, detail: KanbanTaskDetail, relation: String) -> some View {
-        let related = detail.linkedTasks[id]
-        let inBoard = control.kanbanTasks.first { $0.id == id && $0.boardSlug == detail.boardSlug }
-        let inAll = control.globalKanbanTasks.first { $0.id == id && $0.boardSlug == detail.boardSlug }
-        let linked = inspectedGatewayTask != nil ? inAll : inBoard ?? inAll
-        let title = related?.title ?? linked?.title ?? id
-        let status = related?.status ?? linked?.status
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(relation)
-                .dockFont(.metadata)
-                .foregroundStyle(Color.dockMetadataText)
-                .frame(width: 64, alignment: .leading)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if let linked {
-                        Button(title, icon: .arrowRight) {
-                            if selectedMode == .kanban, inBoard == nil {
-                                control.requestedKanbanTask = linked
-                            } else {
-                                selectKanbanTask(linked)
-                            }
-                        }
-                        .buttonStyle(.dockLink)
-                        .multilineTextAlignment(.leading)
+                let scope = KanbanDependencyPage.Scope(control)
+                KanbanDependencyMap(
+                    detail: detail, scope: scope,
+                    board: inspectedGatewayTask == nil ? control.kanbanTasks : [],
+                    aggregate: control.globalKanbanTasks
+                ) { target in
+                    guard scope == KanbanDependencyPage.Scope(control),
+                        control.kanbanDetailTaskIdentity
+                            == KanbanTaskIdentity(boardSlug: detail.boardSlug, taskID: detail.id)
+                    else { return }
+                    if selectedMode == .kanban, !target.inBoard {
+                        control.requestedKanbanTask = target.task
                     } else {
-                        Text(verbatim: title)
-                        kanbanCopyButton(id, help: "Copy linked task ID")
+                        selectKanbanTask(target.task)
                     }
                 }
-                if let result = related?.result, !result.isEmpty {
-                    DisclosureGroup("Latest result") {
-                        Text(verbatim: result).textSelection(.enabled)
-                    }
-                }
-            }
-            .dockFont(.metadata)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let status {
-                kanbanMetadataPill(
-                    KanbanInspectorPresentation.eventStatusTitle(status),
-                    tint: KanbanBoardPresentation.lane(for: status).color
-                )
-                .fixedSize()
             }
         }
-        .dockPadding(.vertical, 6)
-        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
     }
 
     // MARK: Sessions

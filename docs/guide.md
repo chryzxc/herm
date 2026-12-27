@@ -1492,7 +1492,10 @@ Search the loaded tasks by title, description, ID, assignee, board slug, gateway
 Tasks and Kanban share the same inspector. Overview shows the reason a card is blocked when Hermes provides one and links to Activity. Activity opens the event and comment timeline above worker runs. Run dates, steps, and errors appear when Hermes reports them.
 On wide windows, details open in a compact pane with an adjustable divider. Click anywhere on a disclosure header to expand or collapse it.
 Use **Activity** to read the recorded blocker, post a comment without starting the card, or expand the event and run histories. A separate chat reply isn’t copied into Kanban. An unavailable history is labeled separately from a card with no recorded events. Long descriptions and comments preview in place and expand without leaving the card.
-**Needs attention** shows card-level Hermes diagnostics. Dependencies show linked titles, statuses, and available downstream results. **Activity** separates comments from worker events and shows recorded status transitions and attempt references. Overview shows current-run timing, retry details, and attachments when the gateway supplies them.
+**Needs attention** shows card-level Hermes diagnostics. **Activity** separates comments from worker events and shows recorded status transitions and attempt references. Overview shows current-run timing, retry details, and attachments when the gateway supplies them.
+
+In **Dependencies**, read the arrows from **Waits on** to **This task** to **Needed by**. A narrow inspector stacks the cards vertically. Use the page arrows to see more links in either direction. Select any card to read its full title and latest available event note or copy its ID. Downstream cards can include a **Latest result**. **Open task** appears for linked cards loaded on the same gateway and board. If only the ID is known, the status reads **Status unavailable**.
+
 Dragging a card smoothly fades its source and highlights valid destination lanes, respecting motion preferences.
 
 - **Send to chat** in a Kanban card’s menu lists the bots on the card’s gateway. Pick one, then its main chat, a new session, or an existing one. The removable chip includes the original task ID and board so the chat can look up the full current record.

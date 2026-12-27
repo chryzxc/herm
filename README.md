@@ -142,6 +142,10 @@ Turn a suggestion from **Tasks → To plan** into a task when you’re ready. As
 
 Open a Kanban card to read or copy the full description in **Overview**, reply and follow runs in **Activity**, or check the board, branch, model and timing in **Details**. Use the pencil to edit, the chat icon to attach the card, and the status dropdown to move it between available lanes. You can switch tabs without losing an unsent comment. Completed cards show lead time from creation to completion when both dates are available.
 
+In **Tasks** or **Kanban**, follow the arrows in **Dependencies** to see what a card waits on and which tasks need it. Select a linked card to preview its details, then choose **Open task** when available.
+
+<img src="docs/media/kanban-dependencies.webp" width="700" alt="Publish guide waits on Approve copy and Test routes. The selected prerequisite shows its latest update and the Open task link.">
+
 Hover over toolbar icons for their action names. In Issues, the paired bubbles open the issue chat menu and the single bubble attaches the issue to a chat. Calendar uses the same attachment icon. The copy icon beside a commit, message, trace field or automation output confirms with a checkmark.
 
 **Calendar** puts scheduled runs and active Kanban work beside optional Mac events and reminders. Select a day to plan it in chat.
