@@ -103,18 +103,38 @@ struct TurnActivityVisualTests {
         let workers = (0..<4).map {
             HermesSubagent(id: "\($0)", goal: "Lane", status: $0 == 3 ? "completed" : "running", startedAt: base)
         }
-        let host = NSHostingView(rootView: SubagentWorkerList(workers: workers).frame(width: 600))
+        // Exercise both preferences in this view only, independent of the runner's accessibility settings.
+        func cards(reduceMotion: Bool) -> some View {
+            SubagentWorkerList(workers: workers)
+                .frame(width: 600)
+                .environment(\.dockHostVisible, true)
+                .environment(\._accessibilityReduceMotion, reduceMotion)
+        }
+        let host = NSHostingView(rootView: cards(reduceMotion: false))
         host.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
-        window.orderFrontRegardless()
+        window.orderBack(nil)
         defer { window.orderOut(nil) }
-        host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        let faces = loops(in: host)
-        #expect(faces.count == 3)
+        // The inner face hosts can finish layout on a later run-loop turn.
+        func settledFaces(expecting count: Int) -> [BotExpressionLoopView] {
+            let deadline = ContinuousClock.now + .seconds(2)
+            repeat {
+                host.layoutSubtreeIfNeeded()
+                let faces = loops(in: host)
+                if faces.count == count { return faces }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            } while ContinuousClock.now < deadline
+            return loops(in: host)
+        }
+        let faces = settledFaces(expecting: 3)
+        try #require(faces.count == 3)
         let strips = faces.compactMap { $0.sprite.contents as AnyObject? }
         #expect(strips.count == 3 && strips.allSatisfy { $0 === strips[0] })
+
+        host.rootView = cards(reduceMotion: true)
+        let still = settledFaces(expecting: 0)
+        #expect(still.isEmpty)
     }
 
     @Test func recordedFaceMovesAndLoopsWithoutAJump() throws {
