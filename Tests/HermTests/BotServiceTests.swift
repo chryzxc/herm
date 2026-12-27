@@ -375,6 +375,11 @@ struct BotServiceTests {
 
     @Test(arguments: [true, false])
     func generatedPNGsHonorAccessoryOption(includeAccessories: Bool) async throws {
+        let suite = "BotServiceTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearances = BotAppearanceStore(defaults: defaults)
+        appearances["pilot"] = .herm  // Wave wears the beret. The other profile inherits Blink.
         let client = BotFixtureClient(result: [
             "profiles": [
                 ["name": "pilot", "ui_meta": ["hermes-bots": ["hermFaceAccessory": "beret"]]],
@@ -384,7 +389,7 @@ struct BotServiceTests {
         let model = BotModeModel()
         model.bind(to: client, capabilityAvailable: true)
         await model.refreshNow(force: true)
-        _ = await model.populateAvatars(includeAccessories: includeAccessories)
+        _ = await model.populateAvatars(includeAccessories: includeAccessories, appearances: appearances)
 
         let writes = zip(client.methods, client.paramsList).filter { $0.0 == "profiles.set_asset" }
         #expect(writes.count == 2)
@@ -401,7 +406,8 @@ struct BotServiceTests {
             let png = try #require((params["data"] as? String).flatMap(BotService.decodeDataURL))
             let accessory: HermFaceAccessory = includeAccessories && id == "pilot" ? .beret : .none
             let image = try #require(NSBitmapImageRep(data: png))
-            let expectedPNG = try #require(BotFaceMark.png(id: id, accessory: accessory))
+            let appearance: BotAppearance = id == "pilot" ? .herm : .scout
+            let expectedPNG = try #require(BotFaceMark.png(id: id, accessory: accessory, appearance: appearance))
             let expected = try #require(NSBitmapImageRep(data: expectedPNG))
             // The beret covers transparent pixels along this row on the Pilot fixture.
             for x in [56, 96, 104] {
@@ -1286,9 +1292,11 @@ struct BotServiceTests {
         #expect(!BotAvatarView.matchesHermFace(png, id: "zephyr"))
     }
 
-    @Test(arguments: BotAppearance.allCases)
-    func savedFacesInEveryAppearanceStillAllowLiveRedrawing(appearance: BotAppearance) throws {
-        let png = try #require(BotFaceMark.png(id: "pilot", appearance: appearance))
+    @Test(arguments: BotAppearance.allCases, [HermFaceAccessory.none, .roundGlasses])
+    func savedFacesInEveryAppearanceStillAllowLiveRedrawing(
+        appearance: BotAppearance, accessory: HermFaceAccessory
+    ) throws {
+        let png = try #require(BotFaceMark.png(id: "pilot", accessory: accessory, appearance: appearance))
         #expect(BotAvatarView.matchesHermFace(png, id: "pilot"))
         #expect(!BotAvatarView.matchesHermFace(png, id: "zephyr"))
     }

@@ -239,6 +239,10 @@ Hover over toolbar icons for their action names. In Issues, the paired bubbles o
 
 Choose a skin in **Settings → Appearance**. See the workspace in [dark and light Glass](docs/workspace.md) or compare [Brutalist and Cartoon](docs/skins.md#paper-and-print) with [Storm](docs/media/skins/storm.webp). **Compact** density reduces spacing while keeping text at the same size. You can also [import a T3Code palette](docs/guide.md#appearance).
 
+**Blink** is the default Herm Face. Choose **Blink**, **Wave** or **Plush** in **Settings → Appearance** to update faces across Herm, including running subagents. Custom agent appearances and uploaded portraits stay in place.
+
+If you used Classic as your shared appearance, Herm switches to Blink once on upgrade. Choose **Wave** to get the original face back. Hover over its info icon to see where to choose accessories.
+
 | Cartoon | Brutalist | Storm |
 | --- | --- | --- |
 | [![Cartoon with ink outlines](docs/media/skins/cartoon.webp)](docs/media/skins/cartoon.webp) | [![Brutalist with yellow accents](docs/media/skins/brutalist.webp)](docs/media/skins/brutalist.webp) | [![Storm with a dark blue workspace](docs/media/skins/storm.webp)](docs/media/skins/storm.webp) |

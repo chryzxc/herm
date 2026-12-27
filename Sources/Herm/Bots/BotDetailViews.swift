@@ -198,7 +198,7 @@ struct BotProfileEditorSheet: View {
                 if usesHermFace {
                     BotFaceMark(
                         id: preview.faceSeed, size: 96, animated: true, mood: .idle, accessory: selectedAccessory,
-                        previewAppearance: effectiveAppearance)
+                        source: .preview(effectiveAppearance))
                 } else {
                     BotAvatarView(bot: preview, imageData: displayedAvatar, size: 96, animated: false, mood: .idle)
                 }

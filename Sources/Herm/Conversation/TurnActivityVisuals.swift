@@ -279,10 +279,10 @@ struct TurnCurrentStep: View {
     }
 }
 
-/// A worker's Bot when it runs as one, otherwise the default black face every unnamed
-/// subagent shares. Moves only while the worker runs.
+/// Workers without a roster avatar share a face seed and follow the selected appearance.
+/// Only running workers animate.
 struct SubagentAvatar: View {
-    /// Draws Blink's graphite circle.
+    /// Keeps one recorded expression per appearance, with a different phase per worker.
     static let defaultFaceSeed = "subagent-25"
 
     let worker: HermesSubagent
@@ -292,6 +292,7 @@ struct SubagentAvatar: View {
     var size: CGFloat = 26
     /// Off where the status is already written beside the avatar.
     var showsStatus = true
+    var appearanceStore = BotAppearanceStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockWorkspaceScale) private var workspaceScale
 
@@ -329,9 +330,11 @@ struct SubagentAvatar: View {
         let mood: BotMood = isRunning ? .tool : .idle
         return BotFaceMark(
             id: worker.id, size: points, animated: isRunning, mood: mood, showsToolRing: false,
-            previewAppearance: .scout, faceSeed: Self.defaultFaceSeed
+            source: .profile(worker.profileID), faceSeed: Self.defaultFaceSeed, appearanceStore: appearanceStore
         )
-        .botStatusMotion(BotStatusMotion(mood: mood), size: points, profileID: worker.id, mood: mood)
+        .botStatusMotion(
+            BotStatusMotion(mood: mood), size: points, profileID: worker.profileID, mood: mood, beatID: worker.id
+        )
         .overlay {
             if isRunning {
                 DockLayerMotion(kind: .botToolRing(avatarSize: points), color: .dockAccent)

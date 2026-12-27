@@ -9,18 +9,34 @@ struct BotAppearanceTests {
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let store = BotAppearanceStore(defaults: defaults)
-        #expect(store.standard == .herm)
-        #expect(BotAppearance.allCases.first == .herm)
+        #expect(store.standard == .scout)
+        #expect(BotAppearance.allCases.map(\.title) == ["Blink", "Wave", "Plush"])
         defaults.set("display", forKey: "herm.botEyeStyle")
-        #expect(BotAppearanceStore(defaults: defaults).standard == .herm)
-        store.standard = .scout
+        #expect(BotAppearanceStore(defaults: defaults).standard == .scout)
+        store.standard = .herm
         store["sample"] = .puff
         let restored = BotAppearanceStore(defaults: defaults)
-        #expect(restored.standard == .scout)
+        #expect(restored.standard == .herm)
         #expect(restored["sample"] == .puff)
         #expect(restored["other"] == nil)
         restored["sample"] = nil
         #expect(BotAppearanceStore(defaults: defaults)["sample"] == nil)
+    }
+
+    @MainActor @Test(arguments: [#""herm""#, #"{"style":"classic"}"#])
+    func oldClassicDefaultMovesToBlinkOnce(standard: String) throws {
+        let name = "bot-appearance-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let json = #"{"standard":\#(standard),"overrides":{"first":"herm","second":"puff"}}"#
+        defaults.set(Data(json.utf8), forKey: "herm.botAppearance")
+
+        let store = BotAppearanceStore(defaults: defaults)
+        #expect(store.standard == .scout)
+        #expect(store["first"] == .herm)
+        #expect(store["second"] == .puff)
+        store.standard = .herm
+        #expect(BotAppearanceStore(defaults: defaults).standard == .herm)
     }
 
     @Test func oldDisplayChoicesSelectTheFlatFace() throws {
@@ -33,7 +49,7 @@ struct BotAppearanceTests {
         #expect(old == .herm)
     }
 
-    @MainActor @Test func classicFollowsThePointerOnlyDuringItsGreeting() {
+    @MainActor @Test func waveFollowsThePointerOnlyDuringItsGreeting() {
         let point = BotPointerTracking<EmptyView>.direction(CGPoint(x: 90, y: -4), size: 48)
         #expect(point == CGSize(width: 1, height: -1))
         let pointer = BotPointer(target: point, head: point, weight: 1)
@@ -41,7 +57,6 @@ struct BotAppearanceTests {
             let turn = preset.gesture(mood: .idle, pose: .rest, pointer: pointer)
             #expect(turn.yaw > 0 && turn.pitch < 0 && !preset.spins)
         }
-        #expect(BotAppearance.herm.title == "Classic")
         let greeting = BotAppearance.herm.gesture(mood: .happy, pose: .rest, pointer: pointer)
         #expect(greeting.gaze.width > 0 && greeting.gaze.height < 0)
         #expect(greeting.yaw > 0 && greeting.yaw < 0.3)

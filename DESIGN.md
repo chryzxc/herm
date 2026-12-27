@@ -491,8 +491,9 @@ controls do not compress. Existing skin-specific feedback curves remain in use.
   A stopped worker leaves the folded list immediately. In the expanded list its elapsed
   time stays at the reported duration or the difference between confirmed timestamps.
   Hide the time when neither is available.
-  A worker running as a Bot shows that Bot's avatar; any other gets the default black
-  Blink face. The Subagents tab shows the same avatars, which move only while the worker runs. In the chat their
+  A worker running as a Bot shows that Bot's avatar. Other workers share a face
+  seed and follow the selected appearance. The Subagents tab shows the same
+  avatars, which move only while the worker runs. In the chat their
   expressions play from a recorded loop, since many can run at once, so they do not follow the pointer.
   The working ring marks a running worker and a corner badge
   names every other state. Each opens the worker's journal. Once every worker of a step finishes, its rows fold into
@@ -3072,23 +3073,33 @@ Older Hermes runtimes must show support as unavailable, never local-only pins.
 ### Settings workspace
 
 **Bot appearance** follows Density in the rail’s gear menu and in
-Settings → Appearance. Both show three labeled previews in one row.
-Classic comes first and is the default. A checkmark marks the saved choice. Hovering previews another preset without
+Settings → Appearance. The same picker appears in Agents & Groups and
+in the profile editor. Show Blink, Wave and Plush in one row, in that order.
+Blink is the default. On upgrade, switch the shared Classic setting to Blink
+once. Keep saved Blink, Plush and per-agent choices. Selecting Wave restores
+the former Classic appearance and persists across launches.
+Changing the shared preset updates visible Herm Faces immediately, including
+workers in conversation steps, the Subagents tab and voice. Only a profile ID
+can select a custom appearance. Worker IDs keep each animation in its own
+phase. Uploaded portraits stay in place.
+A checkmark marks the saved choice. Hovering previews another preset without
 changing the selection. A click selects the artwork and motion together.
 Blink draws paired white eyes on a softly shaded silhouette. It shares Plush’s
-rounded lighting, Classic’s Glass reflections and the Clay skin’s fleece finish.
+rounded lighting, Wave’s Glass reflections and the Clay skin’s fleece finish.
 The eyes rest upright at the center of every shape. They tilt with turns
 and dip on tapered shapes as they approach the edge. Eyes lead each turn and occasionally shift
 while the head holds still. This preset hides accessories and their picker
 without changing the saved profile accessory.
 Plush has a fleece finish and round white eyes with moving dark pupils.
-Classic keeps the original shape and eyes. Idle avatars smile, look toward
+Wave keeps the original shape and eyes. Idle avatars smile, look toward
 the pointer and wave once. A sustained hover can then start a full turn.
-The Classic tile previews the open-eyed smile and wave. Blink and Plush
+The Wave tile previews the open-eyed smile and wave. An orange info icon beside
+its label shares the tile’s hit target. Centered hover help and the accessibility
+hint explain how to choose accessories in the profile editor. Blink and Plush
 follow the pointer over the face and glance around while idle. Reduce Motion
 and hidden hosts pause motion. Visible faces keep moving during live resizing. Saved PNGs and uploads stay intact.
-Both pickers show only the three presets. Classic previews an orange tile, Blink a
-blue circle and Plush a violet cloud on full-color skins. Activity and hover
+On full-color skins, Blink previews a blue circle, Wave an orange tile
+and Plush a violet cloud. Activity and hover
 gestures run automatically when motion is enabled.
 
 Shared configuration reads and saves use the selected gateway and profile.
@@ -4834,10 +4845,10 @@ Office panel and the pull request chat have no tabs beside them, so there the ch
 
 **Herm Faces.** The vertical ellipsis beside Bots search opens Generate Herm Faces
 for the gateway shown in the menu. Each PNG uses the bot's own Agent appearance,
-else the selected default, and still animates live in any appearance. Live Herm Faces without a saved accessory choice
+else the selected default, and still animates live in any appearance. Wave and Plush faces without a saved accessory choice
 show an accessory seeded by profile ID immediately, without regenerating the image
 or writing profile metadata on startup. Include Accessories starts checked and uses
-each bot’s saved accessory in the generated PNG. For bots without a saved choice,
+each bot’s saved accessory in Wave and Plush PNGs. For bots without a saved choice,
 generation assigns an accessory seeded by profile ID and saves it to the profile.
 An explicit None stays plain. Turning Include Accessories off generates a base
 face and hides accessories on the affected live faces. Generating with it on
@@ -4854,7 +4865,8 @@ across skins. Adding choices does not change seeded defaults.
 Save Changes stores the choice in the profile’s roster metadata.
 Custom appearance on this Mac starts from the shared settings and saves an
 independent copy by profile ID after a successful edit. Turning it off and
-saving restores the shared appearance. An explicit profile accessory applies to all three presets. The Name field
+saving restores the shared appearance. Wave and Plush show profile accessories.
+Blink hides them and preserves the saved choice. The Name field
 sets the display name in Herm without changing the Hermes profile ID or existing
 chats. The centered avatar and accessory preview is the first control in Identity.
 Typing a name reshapes the live Herm Face preview. Saving uses the same seed in

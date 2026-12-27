@@ -2,13 +2,13 @@ import SwiftUI
 
 /// Local rendering preferences. Saved images always use the original seeded traits.
 enum BotAppearance: String, Codable, CaseIterable, Sendable {
-    case herm, scout, puff
+    case scout, herm, puff
 
     var title: String {
         switch self {
         case .scout: "Blink"
+        case .herm: "Wave"
         case .puff: "Plush"
-        case .herm: "Classic"
         }
     }
 
@@ -21,7 +21,7 @@ enum BotAppearance: String, Codable, CaseIterable, Sendable {
     private enum LegacyKey: CodingKey { case style, eyes }
     init(from decoder: Decoder) throws {
         if let saved = try? decoder.singleValueContainer().decode(String.self) {
-            self = Self(rawValue: saved) ?? .herm
+            self = Self(rawValue: saved) ?? .scout
         } else {
             let old = try decoder.container(keyedBy: LegacyKey.self)
             let style = try old.decodeIfPresent(String.self, forKey: .style)
@@ -138,27 +138,44 @@ final class BotAppearanceStore: ObservableObject {
     private let defaults: UserDefaults
     private static let key = "herm.botAppearance"
     private struct Preferences: Codable {
-        var standard = BotAppearance.herm
+        var version: Int? = 2
+        var standard = BotAppearance.scout
         var overrides: [String: BotAppearance] = [:]
     }
     @Published private var preferences: Preferences {
-        didSet { defaults.set(try? JSONEncoder().encode(preferences), forKey: Self.key) }
+        didSet { persist() }
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.key),
+        guard let data = defaults.data(forKey: Self.key),
             let saved = try? JSONDecoder().decode(Preferences.self, from: data)
-        {
-            preferences = saved
-        } else {
+        else {
             preferences = Preferences()
+            return
         }
+        if saved.version == nil {
+            // Older saves wrote Classic even when only a profile override changed.
+            // Mark the upgrade so choosing Wave later survives the next launch.
+            preferences = Preferences(
+                standard: saved.standard == .herm ? .scout : saved.standard, overrides: saved.overrides)
+            persist()
+        } else {
+            preferences = saved
+        }
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: Self.key) }
     }
 
     var standard: BotAppearance {
         get { preferences.standard }
         set { preferences.standard = newValue }
+    }
+
+    func appearance(for profileID: String?) -> BotAppearance {
+        profileID.flatMap { self[$0] } ?? standard
     }
 
     subscript(profileID: String) -> BotAppearance? {

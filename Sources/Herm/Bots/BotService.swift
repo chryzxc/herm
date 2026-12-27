@@ -1375,7 +1375,9 @@ final class BotModeModel: ObservableObject {
     /// Fills missing avatars, or with `all` re-renders every Bot's Herm face
     /// (uploads included). Faces derive from the profile ID, so rerunning is
     /// safe and refreshes saved faces to the current design.
-    func populateAvatars(all: Bool = false, includeAccessories: Bool? = nil) async -> String {
+    func populateAvatars(
+        all: Bool = false, includeAccessories: Bool? = nil, appearances: BotAppearanceStore = .shared
+    ) async -> String {
         guard capabilityAvailable, let service else { return "Bot Mode is unavailable." }
         let targets = all ? inventory.bots : inventory.bots.filter { !$0.hasAvatar && !$0.hasCustomAvatar }
         if targets.isEmpty { return all ? "There are no Bots to update." : "Every Bot already has an avatar." }
@@ -1396,7 +1398,7 @@ final class BotModeModel: ObservableObject {
                     }
                 }
                 // Save the face the agent shows: its own appearance, else the selected default.
-                let appearance = BotAppearanceStore.shared[bot.id] ?? BotAppearanceStore.shared.standard
+                let appearance = appearances.appearance(for: bot.id)
                 guard let png = BotFaceMark.png(id: bot.id, accessory: accessory, appearance: appearance) else {
                     failure = "Could not render the avatar for \(bot.name)."
                     continue

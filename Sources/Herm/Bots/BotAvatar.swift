@@ -158,7 +158,7 @@ struct BotAvatarView: View {
     var body: some View {
         let herm = Self.showsHermFace(imageData, id: bot.id)
         let status = status
-        let appearance = appearanceStore[bot.id] ?? appearanceStore.standard
+        let appearance = appearanceStore.appearance(for: bot.id)
         let tracks = herm && appearance.tracksPointer(in: status)
         let hover = animated && !bot.isHidden
         let face = BotAvatarPresentation.face(
@@ -257,7 +257,7 @@ struct BotAvatarView: View {
         } else {
             BotFaceMark(
                 id: bot.faceSeed, size: points, animated: animated, mood: mood, showsToolRing: showsToolRing,
-                accessory: appearance.accessory(for: bot), profileID: bot.id)
+                accessory: appearance.accessory(for: bot), source: .profile(bot.id))
         }
     }
 
@@ -297,7 +297,9 @@ struct BotAvatarView: View {
             _ design: HermFaceGenes.Design, includingPlain: Bool = true, appearances: [BotAppearance] = [.herm]
         ) -> Bool {
             appearances.contains { appearance in
-                HermFaceAccessory.allCases.contains { accessory in
+                // Blink is checked first and renders the same PNG for every accessory.
+                let accessories = appearance == .scout ? [.none] : HermFaceAccessory.allCases
+                return accessories.contains { accessory in
                     (includingPlain || accessory != .none)
                         && matchesRender(
                             BotFaceMark.still(id: id, design: design, accessory: accessory, appearance: appearance)
@@ -358,11 +360,12 @@ struct BotStillFace: View {
                 .frame(width: size * 1.4, height: size * 1.4)
                 .frame(width: size, height: size)
         } else {
-            BotFaceMark(id: bot.faceSeed, size: size, accessory: appearance.accessory(for: bot), profileID: bot.id)
+            BotFaceMark(
+                id: bot.faceSeed, size: size, accessory: appearance.accessory(for: bot), source: .profile(bot.id))
         }
     }
 
-    private var appearance: BotAppearance { appearances[bot.id] ?? appearances.standard }
+    private var appearance: BotAppearance { appearances.appearance(for: bot.id) }
 
     private struct Key: Hashable {
         let seed: String
@@ -509,7 +512,7 @@ struct BotWorkingAvatarView: View {
 
     var body: some View {
         let points = DockWorkspaceScale.points(size, scale: workspaceScale)
-        let appearance = appearanceStore[bot.id] ?? appearanceStore.standard
+        let appearance = appearanceStore.appearance(for: bot.id)
         let working = BotStatusMotion(mood: activity.mood) == .working
         BotWorkingAvatarLayer(
             avatar: BotAvatarView(
@@ -902,6 +905,14 @@ enum ThoughtBubbleTiming {
 /// reports (see `HermFace.swift`). `animated` runs the clock while the state
 /// moves; leave it off for still renders.
 struct BotFaceMark: View {
+    enum AppearanceSource {
+        /// The face ID is the profile ID unless a caller supplies a separate identity.
+        case automatic
+        /// A worker ID or display name must never select an unrelated profile's appearance.
+        case profile(String?)
+        case preview(BotAppearance)
+    }
+
     let id: String
     var size: CGFloat = 160
     var animated = false
@@ -912,11 +923,10 @@ struct BotFaceMark: View {
     var theme: DockThemeID?
     var showsToolRing = true
     var accessory: HermFaceAccessory = .none
-    var profileID: String?
-    var previewAppearance: BotAppearance?
+    var source: AppearanceSource = .automatic
     /// Draws another identity's traits while `id` keeps its own motion phase.
     var faceSeed: String?
-    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
+    @ObservedObject var appearanceStore = BotAppearanceStore.shared
     @ObservedObject private var themeStore = DockThemeStore.shared
     @DockChromeTheme private var chrome
     @Environment(\.botExpressionLoops) private var loops
@@ -925,8 +935,16 @@ struct BotFaceMark: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var scheme
 
+    private var resolvedAppearance: BotAppearance {
+        switch source {
+        case .automatic: appearanceStore.appearance(for: id)
+        case .profile(let profileID): appearanceStore.appearance(for: profileID)
+        case .preview(let preset): preset
+        }
+    }
+
     var body: some View {
-        let appearance = previewAppearance ?? appearanceStore[profileID ?? id] ?? appearanceStore.standard
+        let appearance = resolvedAppearance
         // The skin colors the face; the chrome under it inks the outline (a preview's own skin inks itself).
         let ink = theme ?? chrome
         let theme = theme ?? themeStore.selectedThemeID

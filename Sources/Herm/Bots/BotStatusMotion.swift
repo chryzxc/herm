@@ -60,7 +60,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
     let cue: Int
     let turnSlot: Int?
     var profileID: String?
-    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
+    @ObservedObject var appearanceStore = BotAppearanceStore.shared
 
     func makeNSView(context: Context) -> Host { Host(size: size) }
 
@@ -74,7 +74,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
         let enabled =
             environment.dockHostVisible
             && !environment.accessibilityReduceMotion
-        let appearance = profileID.flatMap { appearanceStore[$0] } ?? appearanceStore.standard
+        let appearance = appearanceStore.appearance(for: profileID)
         let turns = appearance.spins && DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion)
         view.apply(
             enabled ? motion : .resting, cue: cue, turnSlot: turns ? turnSlot : nil,
@@ -276,7 +276,7 @@ struct BotWorkingAvatarLayer: NSViewRepresentable {
                 .environment(\.dockBotIndicatorFrame, nil)
                 .environment(\.dockBotIndicatorLive, false)
                 .environment(\.self, environment))
-        let appearance = appearanceStore[avatar.bot.id] ?? appearanceStore.standard
+        let appearance = appearanceStore.appearance(for: avatar.bot.id)
         view.applyWorking(enabled: engaged, activity: activity, id: avatar.bot.id, intensity: appearance.motion)
     }
 
@@ -313,11 +313,14 @@ extension View {
     }
 
     func botStatusMotion(
-        _ motion: BotStatusMotion, size: CGFloat, live: Bool = false, profileID: String? = nil, mood: BotMood = .tool
+        _ motion: BotStatusMotion, size: CGFloat, live: Bool = false, profileID: String? = nil, mood: BotMood = .tool,
+        beatID: String? = nil
     )
         -> some View
     {
-        modifier(BotStatusMotionModifier(motion: motion, size: size, live: live, profileID: profileID, mood: mood))
+        modifier(
+            BotStatusMotionModifier(
+                motion: motion, size: size, live: live, profileID: profileID, mood: mood, beatID: beatID ?? profileID))
     }
 }
 
@@ -327,6 +330,7 @@ private struct BotStatusMotionModifier: ViewModifier {
     let live: Bool
     let profileID: String?
     let mood: BotMood
+    let beatID: String?
     @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
@@ -337,12 +341,12 @@ private struct BotStatusMotionModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let intensity = (profileID.flatMap { appearanceStore[$0] } ?? appearanceStore.standard).motion
+        let intensity = appearanceStore.appearance(for: profileID).motion
         Group {
             if motion.loops(live: live) {
                 BotStatusArtwork(
                     content: content, size: size, motion: moves ? motion : .resting, intensity: intensity,
-                    accent: profileID.flatMap { BotGesture.beat(for: mood, id: $0) }
+                    accent: beatID.flatMap { BotGesture.beat(for: mood, id: $0) }
                 )
                 .botFaceFrame(size)
                 .id(size)

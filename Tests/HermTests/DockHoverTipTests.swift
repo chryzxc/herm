@@ -153,6 +153,40 @@ struct DockHoverTipTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func waveHintCentersBelowTheTileWithoutInterceptingClicks(dark: Bool) throws {
+        _ = DockThemeStore.shared
+        let oldTheme = DockThemeRuntime.current
+        DockThemeRuntime.current = .glass
+        DockThemeRuntime.revision &+= 1
+        let window = makeWindow()
+        let presenter = DockHoverTipPresenter()
+        defer {
+            presenter.dismiss()
+            window.orderOut(nil)
+            DockThemeRuntime.current = oldTheme
+            DockThemeRuntime.revision &+= 1
+        }
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.setContentSize(NSSize(width: 288, height: 100))
+        window.contentView = NSHostingView(
+            rootView: BotAppearancePicker(selection: .constant(.scout)).dockThemedRoot())
+        window.contentView?.layoutSubtreeIfNeeded()
+        let tile = DockHoverTipAnchorView(frame: CGRect(x: 98, y: 6, width: 92, height: 88))
+        window.contentView?.addSubview(tile)
+        tile.text = BotAppearancePicker.waveHint
+        tile.preview = BotAppearancePicker.wavePreview
+        presenter.show(tile)
+        let panel = try #require(presenter.panel)
+        let frame = window.convertToScreen(tile.convert(tile.visibleAnchorRect, to: nil))
+        #expect(abs(panel.frame.midX - frame.midX) <= 1)
+        #expect(panel.frame.maxY <= frame.minY - tile.gap)
+        #expect(panel.ignoresMouseEvents && !panel.canBecomeKey)
+        let style = dark ? "dark" : "light"
+        try writeSnapshot(of: window, named: "wave-picker-\(style).png")
+        try writeSnapshot(of: panel, named: "wave-accessories-\(style).png")
+    }
+
     @Test func changingHelpAndMovingBetweenWindowsReusesThePanel() throws {
         let first = makeWindow()
         let second = makeWindow()

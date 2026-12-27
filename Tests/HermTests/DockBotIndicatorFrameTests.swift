@@ -152,6 +152,11 @@ struct DockBotIndicatorFrameTests {
 
     @MainActor @Test func mountedGreetingAndNotchFinishFacingForward() async throws {
         _ = NSApplication.shared
+        let suite = "DockBotIndicatorFrameTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearances = BotAppearanceStore(defaults: defaults)
+        appearances.standard = .herm  // Only Wave does a full turn.
         let previous = DockThemeRuntime.current
         DockThemeRuntime.current = .glass
         defer { DockThemeRuntime.current = previous }
@@ -167,8 +172,11 @@ struct DockBotIndicatorFrameTests {
             HStack {
                 probe(0).modifier(BotGreeting(eligible: true, hovered: hovered, id: "sample"))
                 ForEach(1...2, id: \.self) { index in
-                    BotNotchFaceMotion(face: AnyView(probe(index)), size: 22, mood: .tool, cue: 0, turnSlot: 0)
-                        .frame(width: 22, height: 22)
+                    BotNotchFaceMotion(
+                        face: AnyView(probe(index)), size: 22, mood: .tool, cue: 0, turnSlot: 0,
+                        appearanceStore: appearances
+                    )
+                    .frame(width: 22, height: 22)
                 }
             }
             .environment(\.dockHostVisible, true)

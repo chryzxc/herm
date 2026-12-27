@@ -95,11 +95,12 @@ struct TurnActivityVisualTests {
         #expect(SubagentWorkerList.tally([bare, full]).contains("1 "))
     }
 
+    private func loops(in view: NSView) -> [BotExpressionLoopView] {
+        if let face = view as? BotExpressionLoopView { return [face] }
+        return view.subviews.flatMap { loops(in: $0) }
+    }
+
     @Test func runningCardsShareOneRecordedMovingFace() throws {
-        func loops(in view: NSView) -> [BotExpressionLoopView] {
-            if let face = view as? BotExpressionLoopView { return [face] }
-            return view.subviews.flatMap { loops(in: $0) }
-        }
         let workers = (0..<4).map {
             HermesSubagent(id: "\($0)", goal: "Lane", status: $0 == 3 ? "completed" : "running", startedAt: base)
         }
@@ -135,6 +136,43 @@ struct TurnActivityVisualTests {
         host.rootView = cards(reduceMotion: true)
         let still = settledFaces(expecting: 0)
         #expect(still.isEmpty)
+    }
+
+    @Test func runningWorkerFollowsAppearanceChangesWithoutRestarting() async throws {
+        let suite = "TurnActivityVisualTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearances = BotAppearanceStore(defaults: defaults)
+        let worker = HermesSubagent(id: "sample", goal: "Review", status: "running")
+        appearances[worker.id] = .scout  // A different profile happens to share the worker ID.
+        let host = NSHostingView(
+            rootView: SubagentAvatar(worker: worker, state: .running, appearanceStore: appearances)
+                .environment(\.botExpressionLoops, true)
+                .environment(\._accessibilityReduceMotion, false)
+                .environment(\.dockHostVisible, true)
+                .environment(\.dockChromeThemeOverride, .glass)
+                .environment(\.colorScheme, .dark)
+                .environment(\.displayScale, 2))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 60, height: 60),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        for preset in [BotAppearance.scout, .herm, .puff, .scout] {
+            appearances.standard = preset
+            let strip = BotExpressionStrip(
+                seed: SubagentAvatar.defaultFaceSeed, appearance: preset, accessory: .none, mood: .tool,
+                theme: DockThemeStore.shared.selectedThemeID, ink: .glass, scheme: .dark, size: 26, scale: 2)
+            let expected = try #require(strip.image)
+            for _ in 0..<40 {
+                host.layoutSubtreeIfNeeded()
+                if loops(in: host).first?.sprite.contents as AnyObject? === expected { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(loops(in: host).first?.sprite.contents as AnyObject? === expected, "Expected \(preset.title)")
+        }
     }
 
     @Test func recordedFaceMovesAndLoopsWithoutAJump() throws {
@@ -236,7 +274,7 @@ struct TurnActivityVisualTests {
         #expect(shared.running.map(\.id) == ["proc_1"])
     }
 
-    @Test func unnamedWorkersShareTheBlackDefaultFace() {
+    @Test func sharedWorkerSeedKeepsBlinksGraphiteCircle() {
         // Blink draws graphite only for this pair of traits.
         let genes = HermFaceGenes(id: SubagentAvatar.defaultFaceSeed)
         #expect(genes.body == .orb)

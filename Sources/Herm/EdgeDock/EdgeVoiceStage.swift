@@ -764,7 +764,7 @@ struct EdgeVoiceHelperFaces: View {
         if !agents.isEmpty {
             HStack(spacing: 2) {
                 ForEach(agents.prefix(4)) { agent in
-                    BotFaceMark(id: agent.name ?? agent.id, size: 13, theme: .glass)
+                    BotFaceMark(id: agent.name ?? agent.id, size: 13, theme: .glass, source: .profile(agent.profileID))
                         .frame(width: 18, height: 18)
                         .help(agent.latestActivity ?? agent.goal)
                 }
