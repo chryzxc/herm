@@ -1,4 +1,4 @@
-# Herm
+# Herm — Native macOS app for Hermes Agent
 
 [![CI](https://github.com/chryzxc/herm/actions/workflows/ci.yml/badge.svg)](https://github.com/chryzxc/herm/actions/workflows/ci.yml)
 [![Stable release](https://img.shields.io/github/v/release/chryzxc/herm)](https://github.com/chryzxc/herm/releases/latest)
@@ -6,20 +6,24 @@
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138)](#development)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**Herm is a native macOS workspace for [Hermes Agent](https://github.com/NousResearch/hermes-agent).** Start a conversation from the screen edge, return to your work, and let the notch tell you when a run needs approval or has a result to review.
+**Herm is an open-source desktop client for [Hermes Agent](https://github.com/NousResearch/hermes-agent) on Mac.** Start a chat by voice or text from the menu bar, then return to your work. The notch shows you when an agent needs approval or has a result to review.
+
+Built with SwiftUI, Herm gives you a native GUI for local and remote agents. [Compare chats side by side](#chats-and-inspector-tabs), [review GitHub pull requests](#github) or [schedule recurring tasks](#tasks-calendar-and-automation) from the same workspace.
 
 [Download for Mac](https://github.com/chryzxc/herm/releases/latest) · [Nightly build](https://github.com/chryzxc/herm/releases/tag/nightly) · [User guide](docs/guide.md) · [All 26 skins](docs/skins.md)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/media/skins/glass.webp">
-  <img src="docs/media/workspace-glass-dark.webp" alt="Herm in Glass with Agents &amp; Groups on the left, an offline map comparison in chat and two parallel workers in Timeline">
+  <img src="docs/media/workspace-glass-dark.webp" alt="Herm on macOS showing Hermes Agent chats in the sidebar, an offline map comparison and two parallel workers in Timeline">
 </picture>
 
 [Dark Glass](docs/media/workspace-glass-dark.webp) · [Light Glass](docs/media/skins/glass.webp) · [Explore the workspace](docs/workspace.md)
 
 *The screenshots use fictional sessions and sample data. This tour follows the development build. Stable releases and earlier recordings may look different.*
 
-## Getting started
+<a id="getting-started"></a>
+
+## Install Herm for Hermes Agent on macOS
 
 1. On **macOS 14 or later**, [install Hermes Agent](https://github.com/NousResearch/hermes-agent) and check that `hermes` runs in Terminal for a local setup.
 2. Download **Herm.dmg** from [Releases](https://github.com/chryzxc/herm/releases/latest), open it and drag Herm into Applications.

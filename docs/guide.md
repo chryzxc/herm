@@ -1,6 +1,6 @@
-# Herm user guide
+# Herm user guide for Hermes Agent on macOS
 
-[Back to Herm](../README.md) · [Skin gallery](skins.md)
+[Download Herm for Mac](https://github.com/chryzxc/herm/releases/latest) · [Installation](#getting-started) · [Workspace tour](workspace.md) · [Skin gallery](skins.md) · [Back to Herm](../README.md)
 
 Screenshots use fictional data. Some recordings show earlier versions. Available controls depend on the connected Hermes Agent gateway.
 
@@ -2055,7 +2055,7 @@ local checks, and advancing the reviewed baseline after fixes and tests.
 ## Requirements
 
 - macOS 14 or later (built and tested on Apple Silicon)
-- Swift 6 toolchain (Xcode 16 or later)
+- Swift 6 toolchain (Xcode 16 or later) only if you build Herm from source
 - [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed, with the `hermes` executable on your `PATH`
 - Optional: Google Chrome, Brave, Edge or Chromium, for the agentic browser
 - Optional: Xcode with iOS runtimes and `idb-companion`, or the Android SDK Emulator with an AVD, plus the [simulator bridge](direct-simulators.md), for simulator tabs
@@ -2065,15 +2065,10 @@ local checks, and advancing the reviewed baseline after fixes and tests.
 ## Getting started
 
 1. **Install Hermes Agent** by following the [Hermes setup guide](https://github.com/NousResearch/hermes-agent), then check that `hermes` runs in your terminal.
-2. **Clone Herm and run it:**
-
-   ```sh
-   git clone https://github.com/chryzxc/herm.git
-   cd herm
-   swift run
-   ```
-
+2. [Download **Herm.dmg**](https://github.com/chryzxc/herm/releases/latest), open the disk image and drag Herm into Applications. Launch Herm and follow the welcome guide to connect to Hermes Agent.
 3. **Find the notch** on the edge of your screen. Hover over it, click it, or double-tap ⌘ to open the workspace.
+
+To connect to another machine or Hermes Cloud, [compare gateway options](#local-vs-remote-backends). To run the SwiftUI app from source, see [Development](#development).
 
 The notch appears while Herm loads local workspace preferences and activity archives.
 If workspace preferences cannot be read or decoded, Herm leaves the original file untouched;
@@ -2176,6 +2171,12 @@ Herm doesn't yet support everything Hermes can do. Some features require additio
 Project management and bot **@mention autocomplete** are already implemented; runtime-dependent features remain unavailable on installations that do not expose their required methods. The remaining limitations are not a promise of future feature parity. The feature descriptions above reflect the current frontend.
 
 ## Development
+
+```sh
+git clone https://github.com/chryzxc/herm.git
+cd herm
+swift run
+```
 
 Window toolbar icons remain clickable without dragging the window; drag the blank title row to move it.
 
