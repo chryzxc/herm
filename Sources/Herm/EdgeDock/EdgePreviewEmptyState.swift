@@ -20,6 +20,7 @@ struct EdgePreviewEmptyState: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: 260)
         .dockPadding(.horizontal, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .dockPadding(.vertical, 12)
+        .frame(maxWidth: .infinity)
     }
 }

@@ -29,7 +29,7 @@ struct EdgeRoutinePreview: View {
                     Button("Back", action: back).buttonStyle(.dockCompact)
                 }.dockPadding(.horizontal, 10).frame(width: geometry.size.width, height: 40)
                 Divider().overlay(Color.dockBorderLight)
-                ScrollView {
+                EdgePreviewScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         VStack(alignment: .leading, spacing: 8) {
                             fact(

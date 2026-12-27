@@ -68,7 +68,7 @@ struct EdgeRecallView: View {
                 if search.loading { DockLoadingIndicator().controlSize(.mini) }
             }.dockPadding(10).frame(height: 48)
             Divider().overlay(Color.dockBorderLight)
-            ScrollView {
+            EdgePreviewScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let error = search.error {
                         Text(error).foregroundStyle(Color.dockWarning)

@@ -402,6 +402,37 @@ struct EdgeNotchTests {
         #expect(state.openSize == EdgeNotchState.expandedSize)
     }
 
+    @MainActor @Test func previewFitsContentAndCapsOverflowOnEveryEdge() {
+        let state = EdgeNotchState()
+        state.expanded = true
+        for side in [EdgeDockSide.left, .right, .top] {
+            state.side = side
+            let maximum =
+                side == .top
+                ? EdgeNotchState.islandSize.height + state.notchSize.height
+                : EdgeNotchState.expandedSize.height
+            state.previewHeight = EdgePreviewHeight.Value(shell: maximum, viewport: maximum - 110, content: 45.5).fitted
+            #expect(state.openSize.height == 156)
+            state.showingDigest = true
+            state.previewHeight = 800
+            #expect(state.openSize.height == maximum)
+            state.previewHeight = 180
+            #expect(state.openSize.height == 180)
+            state.showingDigest = false
+            state.tasks = [
+                EdgeNotchTask(
+                    id: "task", title: "Task", phase: .working, statusLabel: "", detail: nil, updatedAt: nil,
+                    isCurrent: true, isStatusCurrent: true, session: nil)
+            ]
+            state.announcesTasks = true
+            state.showingAnnouncement = true
+            #expect(state.glimpsing)
+            state.glimpseHeight = 800
+            #expect(state.openSize.height == maximum)
+            state.showingAnnouncement = false
+        }
+    }
+
     @MainActor @Test func topIslandWrapsTheNotchAndOpensBelowIt() {
         let state = EdgeNotchState()
         state.side = .top

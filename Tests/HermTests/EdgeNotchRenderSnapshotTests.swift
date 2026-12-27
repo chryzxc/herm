@@ -59,6 +59,7 @@ struct EdgeNotchRenderSnapshotTests {
                 windows: [window("Daily", 8, 12)], safeDetail: nil),
         ]
         func render(_ name: String) async throws {
+            state.previewHeight = nil
             let size = state.panelSize
             let content = EdgeNotchView(
                 state: state, controlCenter: control, quickMessageModel: model,
@@ -78,8 +79,13 @@ struct EdgeNotchRenderSnapshotTests {
                 host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(100))
             }
-            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: rep)
+            let fitted = try #require(state.previewHeight)
+            #expect(state.panelSize.height == min(size.height, fitted))
+            var bounds = host.bounds
+            bounds.size.height = state.panelSize.height
+            if !host.isFlipped { bounds.origin.y = host.bounds.maxY - bounds.height }
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: bounds))
+            host.cacheDisplay(in: bounds, to: rep)
             let data = try #require(rep.representation(using: .png, properties: [:]))
             try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
         }
@@ -88,6 +94,11 @@ struct EdgeNotchRenderSnapshotTests {
         state.showsQuota = true
         try await render("quota-toolbar")
         state.showsQuota = false
+        let tasks = state.tasks
+        state.tasks = []
+        try await render("compact-status")
+        #expect(state.openSize.height < 220)
+        state.tasks = tasks
         state.notchSize.width = 280
         try await render("wide-camera-toolbar")
         state.side = .right

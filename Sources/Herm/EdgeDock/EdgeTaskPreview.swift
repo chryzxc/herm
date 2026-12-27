@@ -429,15 +429,15 @@ struct EdgeTaskPreview: View {
     var body: some View {
         // One pass per render; grouping keeps the pre-sorted order.
         let groups = Dictionary(grouping: tasks, by: \.section)
-        if glimpse { return AnyView(glimpseBody()) }
+        if glimpse { return AnyView(ScrollView { glimpseBody() }.scrollBounceBehavior(.basedOnSize)) }
         return AnyView(
             VStack(spacing: 0) {
                 Group {
                     if tasks.isEmpty && quotaChange == nil {
-                        emptyState
+                        EdgePreviewScrollView { emptyState }
                     } else {
                         ScrollViewReader { proxy in
-                            ScrollView {
+                            EdgePreviewScrollView {
                                 TimelineView(.periodic(from: .now, by: 60)) { timeline in
                                     // Eager stacks: lazy rows re-estimate heights while scrolling and the list jumps.
                                     VStack(alignment: .leading, spacing: 12) {
@@ -458,7 +458,6 @@ struct EdgeTaskPreview: View {
                                     .dockPadding(.vertical, 12)
                                 }
                             }
-                            .scrollIndicators(.never)
                             .onChange(of: focusedTask) { _, id in
                                 if let id {
                                     quickState?.previewInteraction.selected = id

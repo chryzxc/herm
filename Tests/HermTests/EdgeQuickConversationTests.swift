@@ -488,14 +488,20 @@ struct EdgeQuickConversationTests {
         for side in [EdgeDockSide.left, .right, .top] {
             state.side = side
             state.quickTarget = nil
+            state.previewHeight = nil
             state.quickDraftHeight = 160
             state.composing = true
             let clearance = side == .top ? state.notchSize.height : 0
             #expect(state.openSize.height == 160 + (side == .top ? 24 : 52) + clearance)
             state.quickDraftHeight += 40
             #expect(state.openSize.height == 200 + (side == .top ? 24 : 52) + clearance)
+            state.quickDraftHeight = 900
+            #expect(state.openSize.height == EdgeNotchState.quickMessageHeight + clearance)
             state.quickTarget = HermesSession(
                 id: "quick", title: "Quick", preview: "", startedAt: nil, messageCount: 1, source: "test")
+            state.previewHeight = 210
+            #expect(state.openSize.height == 210)
+            state.previewHeight = 900
             #expect(
                 state.openSize.height == EdgeNotchState.quickMessageHeight + (side == .top ? state.notchSize.height : 0)
             )

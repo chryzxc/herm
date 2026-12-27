@@ -57,7 +57,7 @@ struct EdgeSessionCapacity: View {
                 .dockButtonSize(.inline)
             }.dockPadding(10).frame(height: 40)
             Divider().overlay(Color.dockBorderLight)
-            ScrollView {
+            EdgePreviewScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let snapshot {
                         let provider = snapshot.modelID?.components(separatedBy: "|").first

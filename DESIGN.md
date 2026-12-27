@@ -1782,10 +1782,11 @@ bots keep the selected skin with Onyx ink. Left and right rails follow the skin.
 The expanded workspace’s black status band uses Onyx text and status colors
 with every workspace skin. Its headline remains full contrast when it has no action.
 
-**Preview.** Hover or new work morphs the rail into an attached preview. It is
-a fixed 368 × 360pt panel with stable inset content. The size never changes
-with content, so arriving tasks and refreshes do not resize it. The preview
-has three parts:
+**Preview.** Hover or new work morphs the rail into an attached preview. The shell
+fits its content up to 360pt high on either side and 300pt plus camera clearance
+on top. Side previews stay 368pt wide. Measure the toolbar, footer and insets
+along with the body so short lists leave no empty gap. Longer lists, details
+and announcements scroll within the cap. The preview has three parts:
 
 - A 40pt tab row with a Tasks / Quota segmented pill (shared selection
   on a raised well), and a trailing fixed slot led by a 28pt mic icon
@@ -1856,7 +1857,7 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   workspace rather than an unscoped quick answer. File-delivered questions are
   removed only after acknowledged submission and only while their contents
   still match the answered question.
-  A finished session row opens Result Peek inside the same fixed preview.
+  A finished session row opens Result Peek inside the same preview.
   Result Peek reads the latest saved reply on demand, with files from that
   reply's user turn. It never uses the index preview as output or asks Hermes
   to generate a summary. Reading does not switch the workspace session. A
@@ -1912,7 +1913,7 @@ with a result the user has not opened. The list has no cap; the body scrolls.
 - Quick message hides the Tasks/Quota tabs, Quiet, refresh, activity banners, and
   Open Herm footer while its standalone composer is visible. A quiet destination
   picker and icon-only Close action are the only header controls. The composer
-  sits directly under the destination in a new session. The shell fits the editor, attachments, and feedback. An existing session uses a 560pt panel with the composer anchored at the bottom (plus the top island's camera clearance).
+  sits directly under the destination in a new session. The shell fits the editor, attachments, and feedback. Quick messages grow up to 560pt plus camera clearance on top. Existing sessions keep the composer anchored below the scrolling conversation.
   Above it, `ConversationTranscriptView` renders Hermes-owned sent messages,
   streamed replies, activity, approval/clarification controls, and message actions.
   A disposable `DockModel` shares the gateway's event router and existing session

@@ -164,7 +164,7 @@ struct EdgeResultPeek: View {
             .dockPadding(10)
             .frame(height: 48)
             Divider().overlay(Color.dockBorderLight)
-            ScrollView {
+            EdgePreviewScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if showingComparison, let previousContent, let content, let comparison {
                         EdgeResultComparison(

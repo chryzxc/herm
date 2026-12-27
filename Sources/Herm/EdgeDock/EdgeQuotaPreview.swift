@@ -120,11 +120,10 @@ struct EdgeQuotaPreview: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Group {
+            EdgePreviewScrollView {
                 if let change {
                     EdgeQuotaChangeCard(change: change)
                         .id(change.current.updatedAt)
-                        .frame(maxHeight: .infinity, alignment: .top)
                 } else if quotas.isEmpty {
                     EdgePreviewEmptyState(
                         icon: .gauge, title: refreshing ? "Loading quota…" : "Quota unavailable",
@@ -132,10 +131,7 @@ struct EdgeQuotaPreview: View {
                             ? "Reading connected providers"
                             : "Open Quota to connect a provider or review its status.")
                 } else {
-                    ScrollView {
-                        if layout == .grid { grid } else { list }
-                    }
-                    .scrollIndicators(.never)
+                    if layout == .grid { grid } else { list }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

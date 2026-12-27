@@ -4,6 +4,10 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension EnvironmentValues {
+    @Entry var fitsTranscriptHeight = false
+}
+
 /// The production transcript container is also mounted by native scroll fixtures.
 struct ConversationTranscriptView: View, Equatable {
     let model: DockModel
@@ -20,6 +24,7 @@ struct ConversationTranscriptView: View, Equatable {
     @Binding var pinnedMessageJumpID: UUID?
     @Binding var selectedChatImage: ChatImagePreview?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.fitsTranscriptHeight) private var fitsTranscriptHeight
     @Environment(\.dockHostVisible) private var hostVisible
     @Environment(\.dockHostResizing) private var hostResizing
     @Environment(\.chatContextRouter) private var chatRouter
@@ -136,10 +141,10 @@ struct ConversationTranscriptView: View, Equatable {
                                         hermFaceID: conversationHermFaceID, isActive: hostVisible && animatesEmptyState
                                     )
                                     .frame(maxWidth: .infinity)
-                                    .frame(minHeight: max(300, viewport.size.height - 16))
+                                    .frame(minHeight: fitsTranscriptHeight ? 0 : max(300, viewport.size.height - 16))
                                 } else if emptyWithoutCards {
                                     ConversationLoadingState(
-                                        minHeight: max(300, viewport.size.height - 16))
+                                        minHeight: fitsTranscriptHeight ? 0 : max(300, viewport.size.height - 16))
                                 }
                                 let defaultBot = botMode.visibleBots.first(where: \.isDefault)
                                 ForEach(snapshot.rows, id: \.message.id) { descriptor in
@@ -220,6 +225,12 @@ struct ConversationTranscriptView: View, Equatable {
                                         range: snapshot.range, rows: rows))
                         }
                         .background {
+                            if fitsTranscriptHeight {
+                                GeometryReader { geometry in
+                                    Color.clear.preference(
+                                        key: EdgePreviewHeight.self, value: .init(content: geometry.size.height))
+                                }
+                            }
                             ConversationScrollEventObserver(
                                 controller: coordinator.controller,
                                 onScroll: { coordinator.userMoved($0, delta: $1) },

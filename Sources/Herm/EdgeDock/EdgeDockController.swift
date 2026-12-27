@@ -329,7 +329,7 @@ final class EdgeDockController: NSObject {
         state.$voiceHeight.removeDuplicates().debounce(for: .milliseconds(90), scheduler: RunLoop.main)
             .sink { [weak self] _ in if self?.state.voiceLive == true { self?.position(animated: true) } }
             .store(in: &subscriptions)
-        state.$showingAnnouncement.combineLatest(state.$glimpseHeight)
+        state.$showingAnnouncement.combineLatest(state.$glimpseHeight, state.$previewHeight)
             .removeDuplicates { $0 == $1 }
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in if self?.state.expanded == true { self?.position(animated: true) } }
@@ -2592,7 +2592,8 @@ final class EdgeNotchState: ObservableObject {
     /// including the current session when it has live activity.
     @Published var tasks: [EdgeNotchTask] = [] { didSet { rebuildTaskPreviewRows() } }
     @Published var kanbanUnavailable = false
-    /// Fixed so refreshes and task arrivals never resize the preview.
+    @Published var previewHeight: CGFloat?
+    /// Maximum size for the scrolling tabs and default size for details.
     static let expandedSize = CGSize(width: 368, height: 360)
     @Published var quickDraftHeight: CGFloat = 160
     var startsNewQuickSession: Bool { quickTarget == nil && quickCreatedSession == nil }
@@ -2687,28 +2688,26 @@ final class EdgeNotchState: ObservableObject {
             : CGSize(width: railWidth, height: collapsedRailHeight)
     }
     var openSize: CGSize {
+        let island = side == .top
+        let clearance = island ? notchSize.height : 0
+        let insets: CGFloat = island ? 24 : 52
+        let maximum = (island ? Self.islandSize.height : Self.expandedSize.height) + clearance
+        var width = island ? Self.islandSize.width : Self.expandedSize.width
+        let height: CGFloat
         if voiceLive {
-            // Matches the preview padding: 8 + 16 under the notch, 26 + 26 on an edge.
-            return side == .top
-                ? CGSize(width: EdgeVoiceIsland.width, height: notchSize.height + voiceHeight + 24)
-                : CGSize(width: Self.voiceSideWidth, height: voiceHeight + 52)
+            width = island ? EdgeVoiceIsland.width : Self.voiceSideWidth
+            height = voiceHeight + insets + clearance
+        } else if isComposingQuickMessage {
+            let limit = Self.quickMessageHeight + clearance
+            let fitted = startsNewQuickSession ? quickDraftHeight + insets + clearance : previewHeight ?? limit
+            return CGSize(width: width, height: min(fitted, limit))
+        } else if glimpsing {
+            if island { width = 460 }
+            height = glimpseHeight + insets + clearance
+        } else {
+            height = previewHeight ?? maximum
         }
-        if isComposingQuickMessage {
-            let verticalInsets: CGFloat = side == .top ? 24 : 52
-            let height = startsNewQuickSession ? quickDraftHeight + verticalInsets : Self.quickMessageHeight
-            return CGSize(
-                width: side == .top ? Self.islandSize.width : Self.expandedSize.width,
-                height: height + (side == .top ? notchSize.height : 0))
-        }
-        if glimpsing {
-            // Matches the preview padding below: 8 + 16 under the notch, 26 + 26 on an edge.
-            return side == .top
-                ? CGSize(width: 460, height: notchSize.height + glimpseHeight + 24)
-                : CGSize(width: Self.expandedSize.width, height: glimpseHeight + 52)
-        }
-        return side == .top
-            ? CGSize(width: Self.islandSize.width, height: Self.islandSize.height + notchSize.height)
-            : Self.expandedSize
+        return CGSize(width: width, height: min(height, maximum))
     }
     var isComposingQuickMessage: Bool {
         composing && !isReadingDetail && !showingDigest && (quickTarget == nil || quickReplyTask == nil)
@@ -2783,6 +2782,15 @@ struct EdgeNotchView: View {
                         .dockPadding(.horizontal, state.side == .top ? 34 : 8)
                         .dockPadding(.top, previewTopInset)
                         .dockPadding(.bottom, state.side == .top ? 16 : 26)
+                        .background {
+                            GeometryReader { geometry in
+                                Color.clear.preference(
+                                    key: EdgePreviewHeight.self, value: .init(shell: geometry.size.height))
+                            }
+                        }
+                        .onPreferenceChange(EdgePreviewHeight.self) { measurement in
+                            if state.previewHeight != measurement.fitted { state.previewHeight = measurement.fitted }
+                        }
                         .transition(
                             reduceMotion
                                 ? .opacity
@@ -2971,19 +2979,22 @@ struct EdgeNotchView: View {
 
     @ViewBuilder private var previewContent: some View {
         if state.voiceLive, let model = state.voicePreviewModel {
-            EdgeVoiceWidget(
-                model: model, mic: model.voiceMic, bots: model.botMode, shown: open, inNotch: true,
-                onMinimize: onMinimizeVoice
-            )
-            .id(ObjectIdentifier(model))
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.height
-            } action: { height in
-                // 8pt steps: caption reflows of a line or less don't move the window.
-                let stepped = (height / 8).rounded(.up) * 8
-                if state.voiceHeight != stepped { state.voiceHeight = stepped }
+            ScrollView {
+                EdgeVoiceWidget(
+                    model: model, mic: model.voiceMic, bots: model.botMode, shown: open, inNotch: true,
+                    onMinimize: onMinimizeVoice
+                )
+                .id(ObjectIdentifier(model))
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: { height in
+                    // 8pt steps: caption reflows of a line or less don't move the window.
+                    let stepped = (height / 8).rounded(.up) * 8
+                    if state.voiceHeight != stepped { state.voiceHeight = stepped }
+                }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .dockPadding(.top, isIsland ? state.notchSize.height : 0)
             .frame(maxHeight: .infinity, alignment: .top)
         } else {
@@ -3201,7 +3212,10 @@ struct EdgeNotchView: View {
     }
 
     private var gatewayUnavailable: some View {
-        DockEmptyState(title: "Gateway unavailable", detail: "Reconnect the gateway in Herm to continue.", icon: .globe)
+        EdgePreviewScrollView {
+            DockEmptyState(
+                title: "Gateway unavailable", detail: "Reconnect the gateway in Herm to continue.", icon: .globe)
+        }
     }
 
     private func resultPreview(_ target: EdgeResultTarget, model quickMessageModel: DockModel) -> some View {

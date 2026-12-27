@@ -25,7 +25,7 @@ struct EdgeSubagentSteering: View {
                 .dockButtonSize(.inline)
             }.dockPadding(10).frame(height: 40)
             Divider().overlay(Color.dockBorderLight)
-            ScrollView {
+            EdgePreviewScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("\(origin.profileID ?? "Launch profile") · \(origin.displayTitle)").dockFont(.metadata)
                         .foregroundStyle(Color.dockSecondaryText)

@@ -72,7 +72,7 @@ struct EdgeDigestView: View {
                 Spacer()
             }.dockPadding(.horizontal, 10).frame(height: 40)
             Divider().overlay(Color.dockBorderLight)
-            ScrollView {
+            EdgePreviewScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if coordinator.entries.isEmpty && coordinator.overflow == 0 {
                         DockEmptyState(

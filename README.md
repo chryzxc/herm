@@ -56,7 +56,7 @@ Turn on **Settings → Status bar** to see task counts, upcoming events and peak
 
 Use the bell in **Tasks** to start a quiet period. Choose **Review digest** from the bell menu to see updates by chat, profile and time. Select a completed chat to read its reply.
 
-Hover over the side notch or top island to see which sessions need a decision, which are running and which have replies you haven’t opened. Pick a session to answer it, or switch to **Quota** for provider limits and reset times. **Quick message** keeps your workspace draft intact.
+Hover over the side notch or top island to see which sessions need a decision, which are running and which have replies you haven’t opened. The preview fits its content and scrolls when it reaches its maximum height. Pick a session to answer it, or switch to **Quota** for provider limits and reset times. **Quick message** keeps your workspace draft intact.
 
 | Tasks | Quota |
 | --- | --- |

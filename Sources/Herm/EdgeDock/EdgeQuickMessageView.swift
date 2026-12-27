@@ -35,39 +35,47 @@ struct EdgeQuickMessageView: View {
     }
 
     var body: some View {
-        Group { if inline { inlineBody } else { panelBody } }
-            .task(
-                id:
-                    "\(state.captureRecord().destination.sessionKey)/\(state.quickTranscriptRevision)/\(state.quickSending)"
-            ) {
-                guard !inline, !state.quickSending else { return }
-                await chat.load(state.captureRecord().destination, runtime: model)
+        Group {
+            if inline {
+                inlineBody
+            } else if startsNewSession {
+                ScrollView { panelBody }.scrollBounceBehavior(.basedOnSize)
+            } else {
+                panelBody
             }
-            .onDisappear { chat.shutdown() }
-            .onAppear { focused = true }
-            .onChange(of: state.quickDraft) { _, text in
-                if !text.isEmpty { state.quickResult = nil }
-            }
-            .confirmationDialog("Have you checked the interrupted submission?", isPresented: $confirmingReview) {
-                Button("I checked; allow deliberate retry") { state.confirmQuickDraftReview() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(
-                    "Inspect the destination conversation first. If the message arrived, discard this draft. Clear any unconfirmed queued attachments in Hermes before retrying. A new session may be created if its earlier creation was uncertain. Nothing is resent automatically."
-                )
-            }
-            .onDrop(
-                of: [UTType.fileURL.identifier, UTType.url.identifier, UTType.text.identifier], isTargeted: nil,
-                perform: receiveDrop
+        }
+        .task(
+            id:
+                "\(state.captureRecord().destination.sessionKey)/\(state.quickTranscriptRevision)/\(state.quickSending)"
+        ) {
+            guard !inline, !state.quickSending else { return }
+            await chat.load(state.captureRecord().destination, runtime: model)
+        }
+        .onDisappear { chat.shutdown() }
+        .onAppear { focused = true }
+        .onChange(of: state.quickDraft) { _, text in
+            if !text.isEmpty { state.quickResult = nil }
+        }
+        .confirmationDialog("Have you checked the interrupted submission?", isPresented: $confirmingReview) {
+            Button("I checked; allow deliberate retry") { state.confirmQuickDraftReview() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "Inspect the destination conversation first. If the message arrived, discard this draft. Clear any unconfirmed queued attachments in Hermes before retrying. A new session may be created if its earlier creation was uncertain. Nothing is resent automatically."
             )
-            .confirmationDialog("Discard this quick draft?", isPresented: $confirmingDiscard) {
-                Button("Discard draft", role: .destructive) { discard() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(
-                    "This removes local text and draft-owned images. It does not cancel work already received by Hermes. Review an interrupted submission in its session first."
-                )
-            }
+        }
+        .onDrop(
+            of: [UTType.fileURL.identifier, UTType.url.identifier, UTType.text.identifier], isTargeted: nil,
+            perform: receiveDrop
+        )
+        .confirmationDialog("Discard this quick draft?", isPresented: $confirmingDiscard) {
+            Button("Discard draft", role: .destructive) { discard() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "This removes local text and draft-owned images. It does not cancel work already received by Hermes. Review an interrupted submission in its session first."
+            )
+        }
     }
 
     private var inlineBody: some View {
@@ -105,10 +113,12 @@ struct EdgeQuickMessageView: View {
                         )
                         .id(ObjectIdentifier(conversation))
                     } else {
-                        Color.clear
+                        Color.clear.frame(height: 0)
+                            .preference(key: EdgePreviewHeight.self, value: .init(content: 0))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .edgePreviewViewport()
             }
             if chat.loadFailed {
                 Button("Reload conversation") {
