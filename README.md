@@ -83,11 +83,16 @@ A finished response shows its message first, then one line with its steps, pull 
 | To do this | Open |
 | --- | --- |
 | Find out where a run spent its time | **Timeline** for tool calls and delegated work |
+| See which workers read or wrote the same path | **Subagents → Files** from an open work journal |
 | Check a file or send a line of feedback | **Explorer** for previews and revision notes |
 | Revisit a chart, table or interactive reply | **Artifacts** for [generated content](docs/generative-ui.md) |
 | Sketch a layout and pin feedback to the board | **Canvas** in a local chat |
 | Send command output back to the agent | **Terminal**, select the text and choose **Attach to chat** |
 | Inspect staged and working changes | **Show more → Source Control** |
+
+In **Subagents → Files**, select a path to see which workers touched it. Solid lines show reported writes and dashed lines show reads alone. Select a worker and choose **Open worker** to return to its journal.
+
+<img src="docs/media/worker-file-map.webp" width="560" alt="Files by worker with two writers and one reader connected to MapRow.swift">
 
 <details>
 <summary>See a Canvas artboard and a generated chart</summary>

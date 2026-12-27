@@ -6,7 +6,10 @@ final class SessionTraceModel: ObservableObject {
     @Published private(set) var turns: [SessionTraceTurn] = [] {
         didSet { journalRevision &+= 1 }
     }
-    @Published private(set) var journalWorkers: [HermesSubagent] = []
+    @Published private(set) var journalWorkers: [HermesSubagent] = [] {
+        didSet { workerRevision &+= 1 }
+    }
+    private(set) var workerRevision: UInt64 = 0
     @Published private(set) var journalActivity: [AgentActivity] = [] {
         didSet { journalRevision &+= 1 }
     }

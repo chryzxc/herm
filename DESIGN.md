@@ -3906,6 +3906,15 @@ speed (0.5–4×), the coverage slot, and the legend. Unnamed delegates are titl
 their goal's first line. Bots and temporary subagents get separate Activity lanes. Bots use `SessionBotParticipants` to include explicitly attributed replies and direct Bot calls across the selected requests; All activity shows unique profile identities from all loaded requests. Chat uses the same author lookup. Plain-text mentions do not establish participation. Transcript-only appearances carry unavailable timing; no inferred delegation links or execution intervals are drawn. Direct dispatches retain exact job/profile/session references.
 
 The on-demand Subagents tab uses one continuous canvas across skins. Separate roster and details with a single hairline. The tab supplies the title. Place the status filter and clock above workers, and Timeline and Expand beside Overview and Activity. Worker rows use the shared list selection treatment, with each worker’s stable identity accent confined to its icon. A worker with a matching profile in the session gateway’s Bot roster uses that Bot’s display name and avatar. The shared Overview and Activity header pairs the selected worker’s title with the matching Bot’s 36pt avatar. Wrap reported profile, model, route and role beneath the title. Use the shared provider mark for recognized model families and a CPU glyph otherwise. Each field exposes its label and full value on hover and to VoiceOver. Pair status glyphs with labels and a one-line result, activity or assignment preview. Run bars share a clock range across all workers, including filtered rows. Omit bars for missing or invalid intervals. Only connected running workers extend to the current time. At 720pt and above, show a scrolling roster beside the selected worker. Narrow layouts stack up to three rows above details. Overview leads with the assignment, followed by the result or latest action and up to three recent events. Align disclosure titles and body text on the same edge. Omit repeated assignment titles and keep worker metadata together. Activity search matches event titles, tools, context, inputs, results and outcomes. Activity shows the full event history along a vertical line with tool and file markers. Expand uses `DockExpandedPage` with a sheet fallback.
+Files in the Subagents journal replaces the roster and detail with a session-wide
+map. Use solid lines for reported writes and dashed lines for reads alone.
+Place shared writes first and keep exact paths distinct. Selection highlights
+related edges and names the access on each connected row, including reads
+followed by writes. Open worker returns to the journal. Keep the full path
+selectable. Each page draws up to four workers and four paths. Page the selected
+node’s connections separately. Prepare the index off the main actor only while
+visible, label truncated reports and never infer conflicts or inspect the checkout.
+
 The journal combines the parent trace with worker-owned lifecycle, progress
 and tool events, even when there is no parent Timeline placement. If Hermes
 supplies a linked child session, read its recent stored tools and worker updates for the selected

@@ -747,6 +747,14 @@ Other workers show their reported name, role, or model route with a worker icon.
 File actions show the same file-type icons as chat.
 **View in Timeline** is available for workers or events recorded in the trace.
 Journal history prepares in the background and stays in place during resize or refresh.
+
+In **Subagents → Files**, select a worker or path to highlight its connections.
+Solid lines mean a worker reported a write. Dashed lines mean it only reported
+reading the file. Select a connection below the map to follow it across pages.
+Choose **Open worker** for the assignment and recent activity. The map groups
+exact paths reported in this chat. Two reports of a write can refer to separate
+worktrees and do not prove a conflict. A partial map covers the first 16,384 reports.
+
 Tasks share the composer's status indicators and ordering: in-progress tasks first,
 pending next, and completed or cancelled tasks last. The active task remains visible
 in the Tasks summary and uses a highlighted row and progress indicator when expanded.
