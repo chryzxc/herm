@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SessionSubagentJournalRequest: Equatable {
     var workerID: String?
+    var showFiles = false
     let id = UUID()
 }
 
@@ -174,7 +175,9 @@ struct SessionSubagentJournal: View {
     @State private var selectedID: String?
     @State private var openEvent: String?
     @State private var query = ""
-    @State private var showsActivity = false
+    private enum Page { case overview, activity, files }
+    @State private var page = Page.overview
+    private var showsActivity: Bool { page == .activity }
     @State private var showsBrief = false
     @State private var showsResult = false
     @State private var archive: (key: SessionSubagentArchive.Key, result: Result<SessionSubagentArchive.Page, Error>)?
@@ -208,7 +211,7 @@ struct SessionSubagentJournal: View {
     }
 
     private var archiveRequest: ArchiveRequest? {
-        guard isVisible, trace.connected, let archiveKey else { return nil }
+        guard page != .files, isVisible, trace.connected, let archiveKey else { return nil }
         return ArchiveRequest(key: archiveKey, attempt: reloadArchive)
     }
     private var storedArchive: Result<SessionSubagentArchive.Page, Error>? {
@@ -216,7 +219,7 @@ struct SessionSubagentJournal: View {
     }
 
     private var historyKey: HistoryKey? {
-        guard isVisible, let selected else { return nil }
+        guard page != .files, isVisible, let selected else { return nil }
         return HistoryKey(
             owner: HistoryOwner(
                 session: WorkspaceIdentity.session(model), generation: model.sessionResumeGeneration,
@@ -234,7 +237,19 @@ struct SessionSubagentJournal: View {
 
     var body: some View {
         Group {
-            if let selected {
+            if page == .files {
+                VStack(spacing: 0) {
+                    controls()
+                        .dockPadding(.horizontal, DockSpacing.inspectorInset)
+                        .dockPadding(.top, DockSpacing.inspectorInset)
+                    SessionWorkerFileView(
+                        reports: trace.journalWorkers, revision: isVisible ? trace.workerRevision : nil,
+                        preferredWorker: selectedID, botMode: botMode, open: select
+                    )
+                    .id(WorkspaceIdentity.session(model))
+                    .id(model.sessionResumeGeneration)
+                }
+            } else if let selected {
                 journal(selected)
             } else if trace.isLoading {
                 DockLoadingState(title: "Loading subagents…").dockPadding(DockSpacing.inspectorInset)
@@ -251,6 +266,7 @@ struct SessionSubagentJournal: View {
         .background(Color.dockCanvas)
         .onChange(of: request, initial: true) { _, request in
             select(request.workerID)
+            if request.showFiles { page = .files }
         }
         .background { SessionTraceWindowVisibilityObserver(visibility: visibility) }
         .onChange(of: isVisible, initial: true) { _, visible in
@@ -302,7 +318,8 @@ struct SessionSubagentJournal: View {
     private func expanded(close: @escaping () -> Void) -> some View {
         DockExpandedPage(title: "Subagents", subtitle: "Work journal", close: close) {
             SessionSubagentJournal(
-                model: model, request: .init(workerID: selected?.id), botMode: botMode, allowsExpand: false,
+                model: model, request: .init(workerID: selected?.id, showFiles: page == .files), botMode: botMode,
+                allowsExpand: false,
                 onViewTimeline: { workerID, rowID in
                     close()
                     onViewTimeline(workerID, rowID)
@@ -322,7 +339,7 @@ struct SessionSubagentJournal: View {
     private func select(_ id: String?) {
         query = ""
         selectedID = id
-        showsActivity = false
+        page = .overview
         showsBrief = false
         showsResult = false
         openEvent = nil
@@ -357,6 +374,22 @@ struct SessionSubagentJournal: View {
         }
     }
 
+    private func controls(workerID: String? = nil, timeline row: SessionTraceRow? = nil) -> some View {
+        HStack(spacing: 8) {
+            DockSegmentedPicker(
+                selection: $page, options: [(.overview, "Overview"), (.activity, "Activity"), (.files, "Files")])
+            Spacer(minLength: 0)
+            if let row, let workerID {
+                journalIcon(.arrowUpRight, label: "View worker in Timeline") {
+                    onViewTimeline(workerID, row.id)
+                }
+            }
+            if allowsExpand {
+                journalIcon(.arrowsOutSimple, label: "Expand work journal", action: expand)
+            }
+        }
+    }
+
     private func details(
         _ worker: HermesSubagent, prepared: SessionSubagentJournalProjection.History?,
         group: SessionSubagentJournalProjection.Group
@@ -364,18 +397,7 @@ struct SessionSubagentJournal: View {
         let isRunning = SessionSubagentJournalProjection.Group(worker, connected: trace.connected) == .running
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    DockSegmentedPicker(selection: $showsActivity, options: [(false, "Overview"), (true, "Activity")])
-                    Spacer(minLength: 0)
-                    if let row = prepared?.workerRow {
-                        journalIcon(.arrowUpRight, label: "View worker in Timeline") {
-                            onViewTimeline(worker.id, row.id)
-                        }
-                    }
-                    if allowsExpand {
-                        journalIcon(.arrowsOutSimple, label: "Expand work journal", action: expand)
-                    }
-                }
+                controls(workerID: worker.id, timeline: prepared?.workerRow)
                 if let botMode, let profile = worker.profileID {
                     DockObservedPane(model: botMode) { roster in
                         let bot = roster.botsByID[profile]
@@ -438,7 +460,7 @@ struct SessionSubagentJournal: View {
                         HStack {
                             Text("Recent activity").dockFont(.body, weight: .semibold)
                             Spacer()
-                            Button("View all") { showsActivity = true }.buttonStyle(.dockLink)
+                            Button("View all") { page = .activity }.buttonStyle(.dockLink)
                         }
                         .dockPadding(.bottom, 6)
                         ForEach(recent) { event in
