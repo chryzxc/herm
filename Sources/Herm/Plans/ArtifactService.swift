@@ -9,8 +9,15 @@ struct ArtifactService {
     private static func regex(_ pattern: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
     }
+    /// Hermes' MEDIA_DELIVERY_EXTS plus m4v. Like Hermes, an unquoted path may contain
+    /// spaces and ends at its first deliverable extension.
+    private static let mediaExtensions =
+        "png|jpe?g|gif|webp|bmp|tiff|svg|mp4|m4v|mov|avi|mkv|webm|3gp|mp3|m2a|wav|ogg|opus|m4a|flac"
+        + "|pdf|docx?|odt|rtf|txt|md|epub|xlsx?|ods|csv|tsv|json|xml|ya?ml|kmz|kml|geojson|gpx|pptx?|odp|key"
+        + "|zip|tar|gz|tgz|bz2|xz|7z|rar|apk|ipa|html?"
     private static let mediaPattern = regex(
-        #"(?m:^[ \t]*MEDIA:[ \t]*((?:~/|/)(?:(?!MEDIA:)[^\r\n])+?\.html?)[ \t]*\r?$)|"#
+        #"(?m:^[ \t]*[`"']?MEDIA:[ \t]*((?:~/|/)(?:(?!MEDIA:)[^\r\n])+?\.(?:"# + mediaExtensions
+            + #"))(?=[`"'*_,;:.)\]}]*(?:\s|$|MEDIA:)))|"#
             + #"[`"']?MEDIA:\s*(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)"#)
     private static let markdownImagePattern = regex(#"!\[[^\]]*\]\(([^)\s]+)\)"#)
     private static let markdownLinkPattern = regex(#"\[[^\]]+\]\(([^)\s]+)\)"#)
@@ -273,16 +280,7 @@ struct ArtifactService {
             let group = match.range(at: 1).location == NSNotFound ? 2 : 1
             guard let range = Range(match.range(at: group), in: text) else { return nil }
             let raw = String(text[range])
-            if group == 1, let first = raw.split(whereSeparator: { $0.isWhitespace }).first {
-                let legacy = String(first).replacingOccurrences(
-                    of: #"[`"'*_]{1,3}$"#, with: "", options: .regularExpression)
-                let path = normalize(legacy)
-                if test(fileExtension, path) || path.lowercased().hasSuffix(".htm")
-                    || isVideo(URL(fileURLWithPath: path))
-                {
-                    return legacy
-                }
-            }
+            if group == 1 { return raw }
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             if let quote = trimmed.first, "\"'`".contains(quote), trimmed.count > 1, trimmed.last == quote {
                 return String(trimmed.dropFirst().dropLast())

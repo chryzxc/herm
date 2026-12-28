@@ -118,11 +118,12 @@ enum ChatMediaSegment: Equatable, Sendable {
                 let image = trimmed.range(of: #"^!\[[^\]]*\]\(([^)\s]+)\)$"#, options: .regularExpression)
             {
                 flush()
-                segments.append(
-                    .media(
-                        String(trimmed[image]).replacingOccurrences(
-                            of: #"^!\[[^\]]*\]\("#, with: "", options: .regularExpression
-                        ).dropLast().description))
+                let destination = String(trimmed[image]).replacingOccurrences(
+                    of: #"^!\[[^\]]*\]\("#, with: "", options: .regularExpression
+                ).dropLast().description
+                // Markdown writes spaces in a bare path as %20; the file on disk has the space.
+                let isPath = destination.hasPrefix("/") || destination.hasPrefix("~/")
+                segments.append(.media(isPath ? destination.removingPercentEncoding ?? destination : destination))
             } else if trimmed.drop(while: { "`\"'".contains($0) }).hasPrefix("MEDIA:"),
                 let path = ArtifactService.mediaValues(trimmed).first, !path.isEmpty
             {

@@ -296,9 +296,9 @@ struct ChatMediaSegmentTests {
         for ext in ["mp4", "m4v", "mov", "webm", "mkv", "avi"] {
             #expect(
                 ArtifactService.mediaValues("MEDIA:/fixture/demo.\(ext), see notes.html")
-                    == ["/fixture/demo.\(ext),"])
+                    == ["/fixture/demo.\(ext)"])
         }
-        #expect(ArtifactService.mediaValues("MEDIA:/fixture/demo.mp4, see notes.html") == ["/fixture/demo.mp4,"])
+        #expect(ArtifactService.mediaValues("MEDIA:/fixture/demo.mp4, see notes.html") == ["/fixture/demo.mp4"])
         #expect(ArtifactService.mediaValues("MEDIA:/fixture/demo.mp4 see notes.html") == ["/fixture/demo.mp4"])
         #expect(ArtifactService.mediaValues("MEDIA:/fixture/demo.htm see notes.html") == ["/fixture/demo.htm"])
         #expect(
@@ -311,7 +311,25 @@ struct ChatMediaSegmentTests {
             ArtifactService.mediaValues("MEDIA:/tmp/a report.HTM\nMEDIA:/tmp/b.pdf")
                 == ["/tmp/a report.HTM", "/tmp/b.pdf"])
         #expect(ArtifactService.mediaValues("MEDIA:https://example.com/a.html") == ["https://example.com/a.html"])
-        #expect(ArtifactService.mediaValues("MEDIA:/tmp/a report.pdf") == ["/tmp/a"])
+        #expect(ArtifactService.mediaValues("MEDIA:/tmp/a report.pdf") == ["/tmp/a report.pdf"])
+    }
+
+    @Test func unquotedDeliveryPathsKeepTheirSpaces() {
+        for path in [
+            "/fixture/Action Log - 2026-12-24.xlsx", "~/My Files/The First Pulse.mp4", "/fixture/my backup.tar.gz",
+            "/fixture/Report v1.2 (final).docx",
+        ] {
+            #expect(ChatMediaSegment.split("MEDIA:\(path)") == [.media(path)])
+            #expect(ChatMediaSegment.split("`MEDIA:\(path)`") == [.media(path)])
+            #expect(ArtifactService.mediaValues("MEDIA:\(path) — see notes.md") == [path])
+        }
+        #expect(ArtifactService.mediaValues("MEDIA:/fixture/Makefile") == ["/fixture/Makefile"])
+    }
+
+    @Test func markdownImagePathsDecodeEscapedSpaces() {
+        #expect(ChatMediaSegment.split("![a](/tmp/a%20b.png)") == [.media("/tmp/a b.png")])
+        #expect(
+            ChatMediaSegment.split("![a](https://x.test/a%20b.png)") == [.media("https://x.test/a%20b.png")])
     }
 
     @Test func producerJSONKeepsDirectiveOrderBeforeLiteralPaths() {
