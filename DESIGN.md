@@ -4172,6 +4172,9 @@ The session Activity panel and conversation handoffs use the same archived
 card read. Each shows cards attributed to its session and includes completed
 cards in Recent.
 
+Kanban’s gateway picker sits in the page header, to the right of Refresh, in both
+the floating window and the full window.
+
 Kanban’s All gateways filter uses the existing board with one lane per status.
 Eligible cards can move between Triage, Todo, and Ready without opening them.
 Such moves stay on the card's original board and gateway. Each card uses the

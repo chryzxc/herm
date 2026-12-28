@@ -103,7 +103,7 @@ extension WorkspaceActivitySidebar {
                     subtitle: pageHeaderSubtitle,
                     onRefresh: { applyKanbanFilters() },
                     isRefreshing: !combinedKanban && control.isKanbanRefreshPending,
-                    trailing: { if titleRow != nil { kanbanToolbarControls } }
+                    trailing: { if titleRow != nil { kanbanToolbarControls } else { gatewayPicker } }
                 ))
         } else if selectedMode == .automations {
             AnyView(

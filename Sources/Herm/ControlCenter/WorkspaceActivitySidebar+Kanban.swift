@@ -10,7 +10,6 @@ extension WorkspaceActivitySidebar {
         if combinedKanban {
             VStack(spacing: 0) {
                 pageHeader
-                if titleRow == nil { kanbanToolbar }
                 GatewayKanbanBoard(sources: reportSources, onOpen: onOpenGatewayTask)
                     .dockPadding(.horizontal, 16)
                     .dockPadding(.bottom, 12)
@@ -251,7 +250,8 @@ extension WorkspaceActivitySidebar {
 
     private var singleGatewayKanbanToolbar: some View {
         HStack(spacing: 8) {
-            gatewayPicker
+            // The floating window shows the picker in the page header instead.
+            if titleRow != nil { gatewayPicker }
             DockMenu {
                 if control.kanbanBoards.isEmpty {
                     Text(
