@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.12.0](https://github.com/chryzxc/herm/compare/v0.11.0...v0.12.0) (2026-12-28)
+
+
+### Features
+
+* **appearance:** default to blink and sync worker faces with profile choices ([3cce617](https://github.com/chryzxc/herm/commit/3cce6176eee7fc3284ae6d094b79731105cd2dea))
+* **browser:** collect numbered review pins in one chat draft ([#448](https://github.com/chryzxc/herm/issues/448)) ([f0f5cb4](https://github.com/chryzxc/herm/commit/f0f5cb4da1116ffcfbdda17b6494a8ff57b91871))
+* **digest:** open completed conversations on their owning gateway ([c8a8227](https://github.com/chryzxc/herm/commit/c8a8227161758858b76f09d6b5e19330789a3615))
+* **generative-ui:** add theme-aware charts and interactive planners ([7c23797](https://github.com/chryzxc/herm/commit/7c23797a60407f768dda61aff3803cdcad94e370))
+* **inspector:** route file previews by document type and gateway ([9d446f2](https://github.com/chryzxc/herm/commit/9d446f2f93b3fcb79de41ed8e931f0e0c0e5212c))
+* **integrations:** verify installations and show permission changes before updates ([57e8189](https://github.com/chryzxc/herm/commit/57e8189491d94dc1d233933a66fefbd0db9a5f8f))
+* **kanban:** separate task details from activity and show lead time ([c3bd617](https://github.com/chryzxc/herm/commit/c3bd617fc03c31de20a6ef1f3007c593d50f001a))
+* **kanban:** show linked tasks in a dependency map ([#450](https://github.com/chryzxc/herm/issues/450)) ([a0f9703](https://github.com/chryzxc/herm/commit/a0f97037b7bcc09374d1072a7e6d48ab1f151951))
+* **notch:** fit previews to content and scroll overflow ([65722b4](https://github.com/chryzxc/herm/commit/65722b4109a93a82564b389e247bf66f6f5f7338))
+* **notch:** preview native charts and tables in completed replies ([#449](https://github.com/chryzxc/herm/issues/449)) ([74c4b2a](https://github.com/chryzxc/herm/commit/74c4b2a17198c615648ecbe7bc4bdcd90574e73a))
+* **office:** navigate active work and browse gateway chats ([576e85c](https://github.com/chryzxc/herm/commit/576e85c39598a9a55feee90f0769b9a68c66aca4))
+* **status:** expose repository details and overflow items and pause hidden polls ([721dd86](https://github.com/chryzxc/herm/commit/721dd86caed847afd042ca89aa7850c2e77e065a))
+* **subagents:** map reported files to workers ([#447](https://github.com/chryzxc/herm/issues/447)) ([f518c07](https://github.com/chryzxc/herm/commit/f518c07e99f2c5ffcca61365702a59324727546a))
+* **toolbar:** unify copy and chat actions across workspaces ([51a32a1](https://github.com/chryzxc/herm/commit/51a32a11962e8d41479e429f2696f70732fb4bf3))
+* **updates:** separate the current build from alternate downloads ([7a0ea83](https://github.com/chryzxc/herm/commit/7a0ea839fe341678a8a07be9be70b02d963f9c31))
+
+
+### Bug Fixes
+
+* **chat:** stop elapsed clocks for interrupted workers ([3638e83](https://github.com/chryzxc/herm/commit/3638e83859be817fce06354b031ae74567bb21e3))
+* **conversation:** keep spaces in delivered file paths ([7c141f1](https://github.com/chryzxc/herm/commit/7c141f1a2b16ce24b1544a27f349869eaf297c36))
+* **inspector:** list tabs agents open before the inspector is shown ([6e12816](https://github.com/chryzxc/herm/commit/6e12816237347803b018cc3f3b4020e1dc347eba))
+* **kanban:** move gateway picker into the page header ([1e58e01](https://github.com/chryzxc/herm/commit/1e58e01b72551773d70133eb266fc046f76a876c))
+* **session:** keep last known automation scoped to the active chat ([6a53431](https://github.com/chryzxc/herm/commit/6a53431325505a18f5f65af22b442ffef40cac65))
+* **sidebar:** show counts only for confirmed unread replies ([3404064](https://github.com/chryzxc/herm/commit/34040646c8a7ad0b7fc26bce5067ee515104fa1d))
+* **updates:** distinguish nightly revisions and development builds ([4a722e4](https://github.com/chryzxc/herm/commit/4a722e4475d3bad4c31dd6a9b8382d090dc0b921))
+* **workspace:** support standalone room drops and keep the sidebar when maximizing ([f9880c2](https://github.com/chryzxc/herm/commit/f9880c26830223f5ac3e9a829b1610b0d2bed7d3))
+
+
+### Performance Improvements
+
+* **attachments:** stage images off the main actor and await pending uploads ([04ae302](https://github.com/chryzxc/herm/commit/04ae302711f7c2239b864f09378e219db9cac87d))
+* **chat:** preload recent sessions and pace transcript rendering ([e8eb133](https://github.com/chryzxc/herm/commit/e8eb1334c3f052e052aa93c8e9e0b47ebec9ab70))
+* **chat:** streamline startup and coordinate profile refreshes ([a3d6f6b](https://github.com/chryzxc/herm/commit/a3d6f6bec252bc23dc9bf21063bc4cdd6723fe6c))
+* **motion:** preserve visible animations during resize and track host callbacks ([6608256](https://github.com/chryzxc/herm/commit/66082569b057af412488d7282f237a0fa87b82e9))
+* **quota:** back off absent providers and share discovery work ([da78ae9](https://github.com/chryzxc/herm/commit/da78ae93b338a7a9c8292dd787d829c3cd7450da))
+* **runtime:** drain subprocess output on readiness and wake on cancellation ([0a03d60](https://github.com/chryzxc/herm/commit/0a03d60627ca5829151c2fdffc681392cfeeb2ed))
+* **workspace:** retain pull request polling deadlines across visibility changes ([fde95a7](https://github.com/chryzxc/herm/commit/fde95a782fcb30f445dd6e7500a55e91d34f566d))
+
 ## [0.11.0](https://github.com/chryzxc/herm/compare/v0.10.0...v0.11.0) (2026-12-25)
 
 
