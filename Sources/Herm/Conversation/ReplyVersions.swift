@@ -42,13 +42,10 @@ struct ReplyComparison: View {
                 }
             }
             ScrollView {
-                HStack(alignment: .top) {
-                    if versions.indices.contains(earlier) {
-                        Text(verbatim: versions[earlier]).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    Divider()
-                    Text(verbatim: versions.last ?? "").frame(maxWidth: .infinity, alignment: .leading)
-                }.textSelection(.enabled)
+                if versions.indices.contains(earlier), let latest = versions.last {
+                    ReplyVersionColumns(earlier: versions[earlier], latest: latest, isOriginal: earlier == 0)
+                        .dockFont(.body)
+                }
             }
         } footer: {
             Spacer()
