@@ -1,32 +1,33 @@
 import Foundation
+
 #if !PREVIEW_CHECKS
-import Testing
-@testable import Herm
+    import Testing
+    @testable import Herm
 
-struct TerminalReviewTests {
-    @Test func literalHitsAndPrivacy() { checkTerminalReview() }
+    struct TerminalReviewTests {
+        @Test func literalHitsAndPrivacy() { checkTerminalReview() }
 
-    @Test func comparesOnlyTheMatchingWorkspaceAndNonCredentialFields() {
-        var settings = GatewayConnectionSettings()
-        settings.mode = .ssh
-        settings.sshHost = "example.org"
-        settings.sshKeyPath = "omitted-path"
-        settings.sshUser = "omitted-user"
-        let workspace = HermesSessionWorkspace(cwd: "/demo", branch: "topic", terminalBackend: "local")
-        let current = TerminalEnvironment(settings: settings, directory: "/demo", workspace: workspace)
-        let other = TerminalEnvironment(settings: settings, directory: "/other", workspace: workspace)
-        #expect(current.branch == "topic" && other.branch == "Not reported")
-        #expect(!String(describing: current.compared(to: other)).contains("omitted-"))
+        @Test func comparesOnlyTheMatchingWorkspaceAndNonCredentialFields() {
+            var settings = GatewayConnectionSettings()
+            settings.mode = .ssh
+            settings.sshHost = "example.org"
+            settings.sshKeyPath = "omitted-path"
+            settings.sshUser = "omitted-user"
+            let workspace = HermesSessionWorkspace(cwd: "/demo", branch: "topic", terminalBackend: "local")
+            let current = TerminalEnvironment(settings: settings, directory: "/demo", workspace: workspace)
+            let other = TerminalEnvironment(settings: settings, directory: "/other", workspace: workspace)
+            #expect(current.branch == "topic" && other.branch == "Not reported")
+            #expect(!String(describing: current.compared(to: other)).contains("omitted-"))
+        }
     }
-}
 #else
-@main
-struct TerminalCheck {
-    static func main() {
-        checkTerminalReview()
-        print("Terminal review checks passed")
+    @main
+    struct TerminalCheck {
+        static func main() {
+            checkTerminalReview()
+            print("Terminal review checks passed")
+        }
     }
-}
 #endif
 
 private func checkTerminalReview() {

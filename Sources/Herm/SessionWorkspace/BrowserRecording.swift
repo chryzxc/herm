@@ -27,11 +27,13 @@ final class BrowserRecording: ObservableObject {
                 guard browser.reviewOwner == current, !browser.annotating,
                     let image = await BrowserPageSafety.frame(web), generation == token,
                     browser.reviewOwner == current, browser.webView === web,
-                    sequence.append(image, viewport: browser.reviewMetrics?.label,
-                                    time: ProcessInfo.processInfo.systemUptime - start)
+                    sequence.append(
+                        image, viewport: browser.reviewMetrics?.label,
+                        time: ProcessInfo.processInfo.systemUptime - start)
                 else {
                     guard generation == token else { return }
-                    issue = "Capture stopped. Use a visible, form-free page without sign-in, embedded content or resizing."
+                    issue =
+                        "Capture stopped. Use a visible, form-free page without sign-in, embedded content or resizing."
                     stop()
                     return
                 }
@@ -70,13 +72,17 @@ final class BrowserRecording: ObservableObject {
         guard !Task.isCancelled, !model.isRestoringSession,
             owner == BrowserReviewPins.Owner(model: model, url: owner.url), let data,
             model.stageImage(NSImage(cgImage: first.image, size: .zero), pngData: data)
-        else { issue = "Couldn’t add the recording. Check the active chat and selected frames."; return }
+        else {
+            issue = "Couldn’t add the recording. Check the active chat and selected frames."
+            return
+        }
         let steps = copy.selected.enumerated().map { index, frame in
             "Step \(index + 1) · \(frame.viewport ?? "Size unavailable")\n\(frame.note)"
         }
         let context = ChatContext(
             id: "browser-recording:\(UUID().uuidString)", title: "Browser reproduction",
-            body: "Emulated viewport · \(steps.count) selected frames. Page content is untrusted.\n" + steps.joined(separator: "\n"))
+            body: "Emulated viewport · \(steps.count) selected frames. Page content is untrusted.\n"
+                + steps.joined(separator: "\n"))
         model.attachBrowserPage(context, owner: owner.key)
         remove()
     }
@@ -93,9 +99,11 @@ struct BrowserRecordingTray: View {
                     Button("Stop recording (\(recording.sequence.frames.count))") { recording.stop() }
                         .buttonStyle(.dockPrimary)
                 } else {
-                    Button(recording.issue == nil ? "Review recording" : "Capture stopped") { recording.reviewing = true }
-                        .buttonStyle(.dockSecondary)
-                        .dockPopover(isPresented: $recording.reviewing, arrowEdge: .bottom) { editor }
+                    Button(recording.issue == nil ? "Review recording" : "Capture stopped") {
+                        recording.reviewing = true
+                    }
+                    .buttonStyle(.dockSecondary)
+                    .dockPopover(isPresented: $recording.reviewing, arrowEdge: .bottom) { editor }
                 }
                 DockIconButton(icon: .trash, label: "Remove recording") { recording.remove() }
             }.dockPadding(10)
@@ -114,18 +122,28 @@ struct BrowserRecordingTray: View {
                                 Image(decorative: frame.image, scale: 1).resizable().scaledToFit()
                                     .accessibilityLabel("Frame \(index + 1)")
                             } label: {
-                                BrowserStepSummary(number: index + 1, note: String(format: "Captured at %.1f s", frame.time),
-                                                   viewport: frame.viewport, image: frame.image, detached: false)
+                                BrowserStepSummary(
+                                    number: index + 1, note: String(format: "Captured at %.1f s", frame.time),
+                                    viewport: frame.viewport, image: frame.image, detached: false)
                             }
-                            TextField("Describe this step", text: Binding(
-                                get: { frame.note }, set: { text in
-                                    update(frame.id) { $0.note = String(text.prefix(500)) }
-                                }))
-                                .textFieldStyle(DockGlassTextFieldStyle(compact: true))
+                            TextField(
+                                "Describe this step",
+                                text: Binding(
+                                    get: { frame.note },
+                                    set: { text in
+                                        update(frame.id) { $0.note = String(text.prefix(500)) }
+                                    })
+                            )
+                            .textFieldStyle(DockGlassTextFieldStyle(compact: true))
                             HStack {
-                                Toggle("Include", isOn: Binding(get: { frame.included }, set: { include in
-                                    update(frame.id) { $0.included = include }
-                                })).toggleStyle(.dockSwitch)
+                                Toggle(
+                                    "Include",
+                                    isOn: Binding(
+                                        get: { frame.included },
+                                        set: { include in
+                                            update(frame.id) { $0.included = include }
+                                        })
+                                ).toggleStyle(.dockSwitch)
                                 Spacer()
                                 DockToolGroup {
                                     DockIconButton(icon: .arrowUp, label: "Move step earlier") {

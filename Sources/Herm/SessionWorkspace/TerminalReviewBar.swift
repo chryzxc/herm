@@ -40,7 +40,8 @@ struct TerminalReviewBar: View {
             canvas.reviewingOutput = true
             escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 guard event.keyCode == 53, event.window === canvas.window,
-                    event.window?.firstResponder === canvas || editing else { return event }
+                    event.window?.firstResponder === canvas || editing
+                else { return event }
                 dismiss()
                 return nil
             }
@@ -49,7 +50,10 @@ struct TerminalReviewBar: View {
         }
         .onDisappear {
             canvas.reviewingOutput = false
-            if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor); self.escapeMonitor = nil }
+            if let escapeMonitor {
+                NSEvent.removeMonitor(escapeMonitor)
+                self.escapeMonitor = nil
+            }
         }
         .onChange(of: query) { refresh() }
         .onChange(of: errors) {

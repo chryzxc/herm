@@ -23,8 +23,10 @@ struct BrowserReviewTray: View {
                         BrowserReviewEditor(pins: pins, host: host, model: model)
                     }
             }
-            .alert("Leave this page?", isPresented: Binding(
-                get: { pins.pendingNavigation != nil }, set: { if !$0 { pins.pendingNavigation = nil } }),
+            .alert(
+                "Leave this page?",
+                isPresented: Binding(
+                    get: { pins.pendingNavigation != nil }, set: { if !$0 { pins.pendingNavigation = nil } }),
                 presenting: pins.pendingNavigation
             ) { proceed in
                 Button("Add to draft") {
@@ -74,7 +76,8 @@ struct BrowserReviewEditor: View {
             }
             if let pin = pins.pins.first(where: { $0.id == pins.selected }) {
                 HStack {
-                    Text(pin.detached ? "Detached note \(pin.id)" : "Note for pin \(pin.id)").dockFont(.body, weight: .medium)
+                    Text(pin.detached ? "Detached note \(pin.id)" : "Note for pin \(pin.id)").dockFont(
+                        .body, weight: .medium)
                     Spacer()
                     DockToolGroup {
                         DockIconButton(icon: .arrowUp, label: "Move earlier") { pins.move(pin.id, by: -1) }
@@ -100,12 +103,22 @@ struct BrowserReviewEditor: View {
                     Spacer()
                     if let viewport = pin.viewport { Text(verbatim: viewport).dockFont(.metadata) }
                 }
-                Toggle("Include screenshot", isOn: Binding(get: { pin.screenshot }, set: {
-                    pins.share(pin.id, screenshot: $0, details: pin.details)
-                })).toggleStyle(.dockSwitch).disabled(pin.image == nil)
-                Toggle("Include element details", isOn: Binding(get: { pin.details }, set: {
-                    pins.share(pin.id, screenshot: pin.screenshot, details: $0)
-                })).toggleStyle(.dockSwitch).disabled(pin.detached || !pin.annotation.capture)
+                Toggle(
+                    "Include screenshot",
+                    isOn: Binding(
+                        get: { pin.screenshot },
+                        set: {
+                            pins.share(pin.id, screenshot: $0, details: pin.details)
+                        })
+                ).toggleStyle(.dockSwitch).disabled(pin.image == nil)
+                Toggle(
+                    "Include element details",
+                    isOn: Binding(
+                        get: { pin.details },
+                        set: {
+                            pins.share(pin.id, screenshot: pin.screenshot, details: $0)
+                        })
+                ).toggleStyle(.dockSwitch).disabled(pin.detached || !pin.annotation.capture)
             }
             if stagingFailed {
                 Text("Couldn’t add these pins. Check the chat and try again.")

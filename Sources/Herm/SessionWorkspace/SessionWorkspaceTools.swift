@@ -96,7 +96,11 @@ struct SessionTerminalView: View {
 
         }
         .background(Color.dockCanvas)
-        .onChange(of: terminal.id) { finding = false; shelf = false; comparing = false }
+        .onChange(of: terminal.id) {
+            finding = false
+            shelf = false
+            comparing = false
+        }
         .task(id: hostVisible ? terminal.id : nil) {
             guard hostVisible, !Task.isCancelled else { return }
             if terminal.workingDirectory == nil { terminal.start(directory: directory) }
@@ -173,7 +177,10 @@ struct SessionTerminalView: View {
                         }, openRepository: menuActions.openRepository, openPreview: menuActions.openLink)
                 }
                 DockMenu {
-                    Button("Find error lines", icon: .warning) { errors = true; finding = true }
+                    Button("Find error lines", icon: .warning) {
+                        errors = true
+                        finding = true
+                    }
                     Button("Commands and snapshot", icon: .terminal) { shelf = true }
                     Button("Compare environments", icon: .devices) { comparing = true }
                     if backend.mode == .local { SavedTerminalCommands(commands: menuActions.commands) }
@@ -200,8 +207,9 @@ struct SessionTerminalView: View {
     }
 
     private var environment: TerminalEnvironment {
-        TerminalEnvironment(settings: backend, directory: terminal.workingDirectory ?? directory,
-                            workspace: conversation?.sessionWorkspace)
+        TerminalEnvironment(
+            settings: backend, directory: terminal.workingDirectory ?? directory,
+            workspace: conversation?.sessionWorkspace)
     }
 
     private func verificationRunBanner(_ run: VerificationRun) -> some View {

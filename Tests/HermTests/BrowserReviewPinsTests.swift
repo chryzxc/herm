@@ -225,7 +225,10 @@ struct BrowserReviewPinsTests {
 
     @Test func storyboardSelectionPreservesAttachmentIdentityAndOmitsDetails() throws {
         let model = DockModel(initialSessionID: "example", loadArchives: false)
-        defer { model.clearPendingImages(); model.shutdown() }
+        defer {
+            model.clearPendingImages()
+            model.shutdown()
+        }
         let owner = try #require(BrowserReviewPins.Owner(model: model, url: url))
         let pins = BrowserReviewPins()
         pins.bind(owner)

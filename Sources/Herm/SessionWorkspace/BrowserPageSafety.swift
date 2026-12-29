@@ -49,7 +49,8 @@ enum BrowserPageSafety {
 
     static func permitsCapture(_ web: WKWebView) async -> Bool {
         guard !web.isLoading, BrowserCapturePolicy.allows(web.url), web.window?.isVisible == true,
-            !web.isHiddenOrHasHiddenAncestor else { return false }
+            !web.isHiddenOrHasHiddenAncestor
+        else { return false }
         let script = """
             (() => {
               const unsafe = 'form,input,textarea,select,[contenteditable],iframe,frame,object,embed,video,canvas,[role=textbox]';

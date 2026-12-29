@@ -26,7 +26,9 @@ struct BrowserFrameSequence: Sendable {
     }
 
     mutating func move(_ id: UUID, by delta: Int) {
-        guard let index = frames.firstIndex(where: { $0.id == id }), frames.indices.contains(index + delta) else { return }
+        guard let index = frames.firstIndex(where: { $0.id == id }), frames.indices.contains(index + delta) else {
+            return
+        }
         frames.swapAt(index, index + delta)
     }
 
@@ -34,7 +36,8 @@ struct BrowserFrameSequence: Sendable {
         let chosen = selected
         let data = NSMutableData()
         guard !chosen.isEmpty,
-            let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, chosen.count, nil)
+            let destination = CGImageDestinationCreateWithData(
+                data, UTType.png.identifier as CFString, chosen.count, nil)
         else { return nil }
         let options = [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: 0.75]] as CFDictionary
         for frame in chosen { CGImageDestinationAddImage(destination, frame.image, options) }

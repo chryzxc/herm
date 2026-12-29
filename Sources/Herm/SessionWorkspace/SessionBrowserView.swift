@@ -346,7 +346,11 @@ struct SessionBrowserView: View {
                 }
 
             pageContent
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { panelSize = $0 }
+                .onGeometryChange(for: CGSize.self) {
+                    $0.size
+                } action: {
+                    panelSize = $0
+                }
                 .overlay(alignment: .topLeading) {
                     if !isPrimary { BrowserRecordingTray(recording: browser.recording, model: model) }
                 }
@@ -532,7 +536,8 @@ struct SessionBrowserView: View {
 
     private func applyPreview() {
         guard hostVisible, isPrimary, model.browserSessionKey == workspace.key,
-            agent.shownPage(session: workspace.key.sessionID) != nil else { return }
+            agent.shownPage(session: workspace.key.sessionID) != nil
+        else { return }
         if agent.presetWidth != viewport.rawValue { agent.presetWidth = viewport.rawValue }
         if agent.visualFactor != browser.preview.factor { agent.visualFactor = browser.preview.factor }
     }
@@ -554,8 +559,10 @@ struct SessionBrowserView: View {
             DockMenuSection("Visual scale · CSS size unchanged") {
                 ForEach([100, 80, 60], id: \.self) { percent in
                     let factor = CGFloat(percent) / 100
-                    DockMenuCheckRow(title: percent == 100 ? "Reset to fit" : "\(percent)% of fit",
-                                     isSelected: browser.preview.factor == factor) { browser.preview.scale(to: factor) }
+                    DockMenuCheckRow(
+                        title: percent == 100 ? "Reset to fit" : "\(percent)% of fit",
+                        isSelected: browser.preview.factor == factor
+                    ) { browser.preview.scale(to: factor) }
                 }
             }
             DockMenuSection("CSS viewport · not a device test") {
@@ -623,7 +630,9 @@ struct SessionBrowserView: View {
             if !isPrimary {
                 Button("Record this tab · up to 12 frames", icon: .play) {
                     browser.recording.start(browser)
-                }.disabled(navigation.isLoading || browser.reviewOwner == nil || browser.annotating || browser.recording.hasContent)
+                }.disabled(
+                    navigation.isLoading || browser.reviewOwner == nil || browser.annotating
+                        || browser.recording.hasContent)
             }
             Button(fullscreenTitle, icon: exitFullscreen == nil ? .arrowsOutSimple : .arrowsInSimple) {
                 toggleFullscreen()
@@ -719,12 +728,16 @@ struct SessionBrowserView: View {
             !showsAgent || agent.shownPage(session: workspace.key.sessionID) != nil || agent.state == .starting
         else { return }
         let pins = reviewHost.reviewPins
-        guard !pins.pins.isEmpty || pins.capturing, pins.owner?.key == workspace.key else { action(); return }
+        guard !pins.pins.isEmpty || pins.capturing, pins.owner?.key == workspace.key else {
+            action()
+            return
+        }
         field = displayAddress(pageURL)
         let page = pins.pageID
         pins.pendingNavigation = { [weak pins] in
             guard pins?.pageID == page, model.browserSessionKey == workspace.key,
-                !showsAgent || agent.shownPage(session: workspace.key.sessionID) != nil else { return }
+                !showsAgent || agent.shownPage(session: workspace.key.sessionID) != nil
+            else { return }
             action()
         }
     }
@@ -863,8 +876,10 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         let web = WKWebView(frame: .zero, configuration: configuration)
         let content = configuration.userContentController
         let handler = WeakMessageHandler(self)
-        content.addUserScript(WKUserScript(source: BrowserPageSafety.monitor, injectionTime: .atDocumentStart,
-                                           forMainFrameOnly: true, in: .defaultClient))
+        content.addUserScript(
+            WKUserScript(
+                source: BrowserPageSafety.monitor, injectionTime: .atDocumentStart,
+                forMainFrameOnly: true, in: .defaultClient))
         // Annotate runs in Herm's own content world: the page can't call its handler.
         content.addUserScript(
             WKUserScript(
@@ -1038,14 +1053,16 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         guard let localPreview, localPreview.isFileURL, localPreview == loadedURL,
             let web = webView, web.window == nil, web.superview == nil, !web.isLoading, pendingLoad == nil,
             !navigation.isLoading, !annotating, !reviewPins.capturing, reviewPins.pins.isEmpty,
-            !recording.hasContent, !BrowserSignOutState.shared.isResetting else { return false }
+            !recording.hasContent, !BrowserSignOutState.shared.isResetting
+        else { return false }
         return true
     }
 
     func suspendLocalPreview(ifUnchanged previous: BrowserTabResources) async {
         guard previous.idle, canSuspendLocalPreview, let web = webView, let url = loadedURL,
             await BrowserTabResources.inspect(web) == previous, !Task.isCancelled,
-            webView === web, url == loadedURL, canSuspendLocalPreview else { return }
+            webView === web, url == loadedURL, canSuspendLocalPreview
+        else { return }
         web.navigationDelegate = nil
         webObservations.removeAll()
         themeCancellable = nil

@@ -1,20 +1,21 @@
 import CoreGraphics
 import Foundation
-#if PREVIEW_CHECKS
-@main
-struct PreviewCheck {
-    static func main() {
-        checkPreview()
-        print("Browser preview checks passed")
-    }
-}
-#else
-import Testing
-@testable import Herm
 
-struct BrowserPreviewChecks {
-    @Test func scalingAndRecentChecks() { checkPreview() }
-}
+#if PREVIEW_CHECKS
+    @main
+    struct PreviewCheck {
+        static func main() {
+            checkPreview()
+            print("Browser preview checks passed")
+        }
+    }
+#else
+    import Testing
+    @testable import Herm
+
+    struct BrowserPreviewChecks {
+        @Test func scalingAndRecentChecks() { checkPreview() }
+    }
 #endif
 
 private func checkPreview() {

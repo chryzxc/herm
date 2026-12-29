@@ -30,7 +30,9 @@ struct TerminalReviewIndex {
         position = 0
         if errorsOnly == errors, search == query, let previous,
             let next = matches.firstIndex(where: { $0.location == previous })
-        { position = next }
+        {
+            position = next
+        }
         search = query
         errorsOnly = errors
         base = offset

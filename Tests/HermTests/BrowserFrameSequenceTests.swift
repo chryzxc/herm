@@ -1,26 +1,28 @@
 import Foundation
 import ImageIO
-#if PREVIEW_FRAMES
-@main
-struct FrameCheck {
-    static func main() {
-        checkFrames()
-        print("Frame selection and animated PNG round trip passed")
-    }
-}
-#else
-import Testing
-@testable import Herm
 
-struct BrowserFrameSequenceTests {
-    @Test func selectionAndEncoding() { checkFrames() }
-}
+#if PREVIEW_FRAMES
+    @main
+    struct FrameCheck {
+        static func main() {
+            checkFrames()
+            print("Frame selection and animated PNG round trip passed")
+        }
+    }
+#else
+    import Testing
+    @testable import Herm
+
+    struct BrowserFrameSequenceTests {
+        @Test func selectionAndEncoding() { checkFrames() }
+    }
 #endif
 
 private func checkFrames() {
     var sequence = BrowserFrameSequence()
-    let context = CGContext(data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let context = CGContext(
+        data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     for index in 0..<3 {
         context.setFillColor(gray: CGFloat(index) / 2, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 80, height: 40))

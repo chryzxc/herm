@@ -191,9 +191,15 @@ struct GatewayTerminalView: View {
                 DockLoadingState(title: "Connecting to remote terminal…")
             } else {
                 HStack {
-                    Button("Find") { errors = false; finding = true }.buttonStyle(.dockSecondary)
+                    Button("Find") {
+                        errors = false
+                        finding = true
+                    }.buttonStyle(.dockSecondary)
                         .keyboardShortcut("f", modifiers: .command)
-                    Button("Errors") { errors = true; finding = true }.buttonStyle(.dockSecondary)
+                    Button("Errors") {
+                        errors = true
+                        finding = true
+                    }.buttonStyle(.dockSecondary)
                     Button("Compare") { comparing = true }.buttonStyle(.dockSecondary)
                         .dockPopover(isPresented: $comparing, arrowEdge: .bottom) {
                             if let current = terminal.environment { TerminalEnvironmentComparison(current: current) }
@@ -212,8 +218,9 @@ struct GatewayTerminalView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
-            terminal.environment = TerminalEnvironment(settings: conversation.gatewaySettings, directory: terminal.cwd,
-                                                       workspace: conversation.sessionWorkspace)
+            terminal.environment = TerminalEnvironment(
+                settings: conversation.gatewaySettings, directory: terminal.cwd,
+                workspace: conversation.sessionWorkspace)
             if terminal.issue == nil { terminal.start() }
         }
     }

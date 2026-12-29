@@ -48,9 +48,12 @@ struct BrowserPreviewHistory: Equatable {
 enum BrowserCapturePolicy {
     static func allows(_ url: URL?) -> Bool {
         guard let url, ["https", "http", "file"].contains(url.scheme), url.user == nil, url.password == nil,
-            url.query == nil, url.fragment == nil else { return false }
+            url.query == nil, url.fragment == nil
+        else { return false }
         let address = (url.absoluteString.removingPercentEncoding ?? url.absoluteString).lowercased()
-        return !["auth", "login", "log-in", "signin", "sign-in", "password", "account", "checkout", "token",
-                 "payment", "register", "verify", "sso", "oauth"].contains { address.contains($0) }
+        return ![
+            "auth", "login", "log-in", "signin", "sign-in", "password", "account", "checkout", "token",
+            "payment", "register", "verify", "sso", "oauth",
+        ].contains { address.contains($0) }
     }
 }

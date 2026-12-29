@@ -26,9 +26,17 @@ struct LocalServersMenu: View {
                 servers: discovery.servers, isRefreshing: discovery.isRefreshing, error: discovery.error,
                 refresh: { Task { await discovery.refresh() } },
                 focusTerminal: focusTerminal.map { action in
-                    { isOpen = false; DispatchQueue.main.async { action() } }
+                    {
+                        isOpen = false
+                        DispatchQueue.main.async { action() }
+                    }
                 },
-                openRepository: openRepository.map { action in { isOpen = false; action() } },
+                openRepository: openRepository.map { action in
+                    {
+                        isOpen = false
+                        action()
+                    }
+                },
                 open: { server in
                     isOpen = false
                     if let openPreview { openPreview(server.url) } else { InAppBrowser.open(server.url) }

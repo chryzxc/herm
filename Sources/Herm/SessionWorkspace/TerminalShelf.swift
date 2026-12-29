@@ -30,9 +30,11 @@ struct TerminalEnvironment: Hashable {
     }
 
     func compared(to other: Self) -> [(String, String, String)] {
-        [("Host", host, other.host), ("Transport", transport, other.transport),
-         ("Shell", shell, other.shell), ("Backend", runtime, other.runtime),
-         ("Start folder", directory, other.directory), ("Branch", branch, other.branch)]
+        [
+            ("Host", host, other.host), ("Transport", transport, other.transport),
+            ("Shell", shell, other.shell), ("Backend", runtime, other.runtime),
+            ("Start folder", directory, other.directory), ("Branch", branch, other.branch),
+        ]
     }
 }
 
@@ -49,7 +51,9 @@ struct TerminalEnvironmentComparison: View {
                     ForEach(choices, id: \.self) { choice in
                         DockMenuCheckRow(title: choice.title, isSelected: destination == choice) { other = choice }
                     }
-                } label: { Text(destination.title).lineLimit(1).truncationMode(.middle) }
+                } label: {
+                    Text(destination.title).lineLimit(1).truncationMode(.middle)
+                }
                 TerminalEnvironmentSummary(entries: current.compared(to: destination))
                 Text("Current shell on the left. Differences are bold. No environment variables or credentials.")
                     .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
@@ -115,16 +119,23 @@ struct TerminalShelf: View {
                             ForEach(TerminalPin.commands, id: \.self) { value in
                                 DockMenuCheckRow(title: value, isSelected: command == value) { command = value }
                             }
-                        } label: { Text(command.isEmpty ? "Command" : command) }
+                        } label: {
+                            Text(command.isEmpty ? "Command" : command)
+                        }
                         Button("Pin") {
                             pins.append(TerminalPin(id: UUID(), label: label, command: command))
                             save()
                             label = ""
                         }.buttonStyle(.dockSecondary)
-                            .disabled(!TerminalPin.allowed(command) || label.isEmpty || label.count > 40 || pins.count >= 16)
+                            .disabled(
+                                !TerminalPin.allowed(command) || label.isEmpty || label.count > 40 || pins.count >= 16)
                     }
-                    Text(failed ? "Wait for an available shell." : "Insert adds text without Return. Only listed commands can be pinned.")
-                        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                    Text(
+                        failed
+                            ? "Wait for an available shell."
+                            : "Insert adds text without Return. Only listed commands can be pinned."
+                    )
+                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     Divider()
                     Button("Save redacted snapshot") {
                         let value = TerminalReviewIndex.snapshot(session.output)
@@ -151,7 +162,9 @@ struct TerminalShelf: View {
             snapshot = UserDefaults.standard.string(forKey: scope + ".snapshot")
             if let data = UserDefaults.standard.data(forKey: scope + ".pins"),
                 let saved = try? JSONDecoder().decode([TerminalPin].self, from: data)
-            { pins = saved.filter { TerminalPin.allowed($0.command) } }
+            {
+                pins = saved.filter { TerminalPin.allowed($0.command) }
+            }
         }
     }
 
@@ -162,7 +175,10 @@ struct TerminalShelf: View {
     private func insert(_ pin: TerminalPin) {
         guard TerminalPin.allowed(pin.command), session.shellProcessID > 0, !session.hasForegroundJob,
             session.lastVerificationRun?.isComplete != false, session.state == .ready || session.state == .running
-        else { failed = true; return }
+        else {
+            failed = true
+            return
+        }
         session.sendInput(Array(pin.command.utf8)[...])
         close()
         let view = session.emulator.view

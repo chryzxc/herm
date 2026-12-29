@@ -70,7 +70,8 @@ final class BrowserReviewPins: ObservableObject {
     func bind(_ current: Owner?) {
         guard current != owner else { return }
         if let current, let owner, current.key == owner.key, current.workspace == owner.workspace,
-            current.generation == owner.generation, !pins.isEmpty {
+            current.generation == owner.generation, !pins.isEmpty
+        {
             detach()
             self.owner = current
             return
@@ -86,7 +87,10 @@ final class BrowserReviewPins: ObservableObject {
             selected = number
             self.pendingNote = nil
         }
-        guard !pins.isEmpty else { reset(); return }
+        guard !pins.isEmpty else {
+            reset()
+            return
+        }
         pageID = UUID()
         pendingNavigation = nil
         capturing = false
@@ -118,15 +122,19 @@ final class BrowserReviewPins: ObservableObject {
         return true
     }
 
-    func finish(_ annotation: BrowserAnnotation, image: CGImage?, page: UUID, current: Owner?, viewport: String? = nil) -> Int? {
+    func finish(_ annotation: BrowserAnnotation, image: CGImage?, page: UUID, current: Owner?, viewport: String? = nil)
+        -> Int?
+    {
         guard page == pageID, capturing else { return nil }
         pendingNote = nil
         capturing = false
         guard let owner, owner == current, annotation.url == owner.url else { return nil }
         number += 1
         let bounded = image.flatMap { max($0.width, $0.height) <= Self.maximumPixels ? $0 : nil }
-        pins.append(Pin(id: number, annotation: annotation, image: bounded, viewport: viewport,
-                        screenshot: bounded != nil, details: annotation.capture))
+        pins.append(
+            Pin(
+                id: number, annotation: annotation, image: bounded, viewport: viewport,
+                screenshot: bounded != nil, details: annotation.capture))
         selected = number
         return number
     }
@@ -264,7 +272,8 @@ extension BrowserReviewHost {
                 guard let self, page == reviewPins.pageID else { return }
                 let image = await screenshot(annotation)
                 guard page == reviewPins.pageID else { return }
-                let number = reviewPins.finish(annotation, image: image, page: page, current: reviewOwner, viewport: viewport)
+                let number = reviewPins.finish(
+                    annotation, image: image, page: page, current: reviewOwner, viewport: viewport)
                 evaluate("window.__hermAnnotate?.done('\(page)', \(number.map(String.init) ?? "null"))")
             }
         }
