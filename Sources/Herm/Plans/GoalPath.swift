@@ -32,10 +32,10 @@ struct GoalPathView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Purpose").font(.caption).foregroundStyle(.secondary)
-            Text(goal).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            Text("Purpose").font(.caption).foregroundStyle(Color.dockSecondaryText)
+            Text(goal).font(.caption).foregroundStyle(Color.dockSecondaryText).textSelection(.enabled)
             if let phase, phase != goal {
-                Text(phase).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(phase).font(.caption).foregroundStyle(Color.dockSecondaryText).textSelection(.enabled)
             }
             ForEach(ancestors) { ancestor in
                 Button(ancestor.title) { select(ancestor.id) }

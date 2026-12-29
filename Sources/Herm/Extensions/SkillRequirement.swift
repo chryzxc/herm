@@ -73,7 +73,7 @@ struct SkillBranch: View {
             Image(systemName: "arrow.turn.down.right").accessibilityHidden(true)
             VStack(alignment: .leading) {
                 if let inspect { Button(requirement.name, action: inspect) } else { Text(requirement.name) }
-                Text("\(requirement.kind.rawValue) · \(status)").foregroundStyle(.secondary)
+                Text("\(requirement.kind.rawValue) · \(status)").foregroundStyle(Color.dockSecondaryText)
             }
         }
     }

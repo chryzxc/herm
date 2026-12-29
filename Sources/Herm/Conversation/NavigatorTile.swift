@@ -18,9 +18,11 @@ struct NavigatorTile: View {
             }.font(.caption).lineLimit(1)
             Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
             if let project { Text(project).font(.caption).lineLimit(1).truncationMode(.middle) }
-            if let preview { Text(preview).font(.system(size: 12)).lineLimit(2).foregroundStyle(.secondary) }
+            if let preview {
+                Text(preview).font(.system(size: 12)).lineLimit(2).foregroundStyle(Color.dockSecondaryText)
+            }
             Spacer(minLength: 0)
-            Text(metadata).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+            Text(metadata).font(.caption).lineLimit(1).foregroundStyle(Color.dockSecondaryText)
         }
         .frame(maxWidth: .infinity, minHeight: 116, maxHeight: 116, alignment: .topLeading)
         .padding(10)

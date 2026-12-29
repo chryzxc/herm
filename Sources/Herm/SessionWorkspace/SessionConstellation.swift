@@ -71,7 +71,7 @@ struct SessionConstellation: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Agent network").fontWeight(.semibold)
             if !handoffs.isEmpty {
-                Text("Recent handoffs").foregroundStyle(.secondary)
+                Text("Recent handoffs").foregroundStyle(Color.dockSecondaryText)
                 ForEach(handoffs) { handoff in
                     HStack(spacing: 8) {
                         endpoint(handoff.source)
@@ -99,7 +99,7 @@ struct SessionConstellation: View {
                                 if cluster.source != nil { Text("↳").accessibilityHidden(true) }
                                 Text(node.title).lineLimit(2)
                                 Spacer(minLength: 4)
-                                Text(node.status).foregroundStyle(.secondary)
+                                Text(node.status).foregroundStyle(Color.dockSecondaryText)
                             }
                             .frame(minHeight: 28).contentShape(Rectangle())
                         }
@@ -155,7 +155,7 @@ struct SessionWorkerPeek: View {
             LabeledContent(title, value: status).fontWeight(.semibold)
             if assignment != title, !assignment.isEmpty { Text(assignment).lineLimit(5) }
             if let detail, detail != assignment { Text(detail).lineLimit(6) }
-            if !metrics.isEmpty { Text(metrics).foregroundStyle(.secondary) }
+            if !metrics.isEmpty { Text(metrics).foregroundStyle(Color.dockSecondaryText) }
         }
         .textSelection(.enabled)
     }

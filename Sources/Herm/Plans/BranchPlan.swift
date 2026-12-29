@@ -99,14 +99,14 @@ struct BranchPlanEditor: View {
                         ? "Name the decision and distinct alternatives. Choose one and add its tasks."
                         : "Name the goal and each distinct milestone. Add a task to each milestone."
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.dockSecondaryText)
             }
         }
     }
 
     private func tasks(_ branch: Binding<PlanBranch>) -> some View {
         VStack(alignment: .leading) {
-            Text("\(plan.goal) › \(branch.wrappedValue.title)").foregroundStyle(.secondary)
+            Text("\(plan.goal) › \(branch.wrappedValue.title)").foregroundStyle(Color.dockSecondaryText)
             TextField("Tasks, one per line", text: branch.tasks, axis: .vertical).lineLimit(2...8)
         }
     }

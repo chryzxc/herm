@@ -29,7 +29,7 @@ struct GatewayHealthSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("\(machine) → \(gateway)").fontWeight(.semibold)
-            Text("Hermes Agent · \(health.rawValue)").foregroundStyle(.secondary)
+            Text("Hermes Agent · \(health.rawValue)").foregroundStyle(Color.dockSecondaryText)
             if health != .online { Text("Last known activity. Delivery not verified.") }
             if !agents.isEmpty { Text("Bots: " + agents.joined(separator: ", ")) }
             if let processOwner {
@@ -40,7 +40,7 @@ struct GatewayHealthSummary: View {
                     Text("↳ \(counts[state, default: 0]) · \(state)")
                 }
             } else {
-                Text("Focused process inventory unavailable.").foregroundStyle(.secondary)
+                Text("Focused process inventory unavailable.").foregroundStyle(Color.dockSecondaryText)
             }
         }
     }

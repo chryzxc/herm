@@ -36,7 +36,7 @@ struct KnowledgeProvenance: View {
             Text(
                 [node.kind, node.category, node.createdBy ?? "Unknown source", node.date?.formatted()]
                     .compactMap { $0 }.joined(separator: " · ")
-            ).foregroundStyle(.secondary)
+            ).foregroundStyle(Color.dockSecondaryText)
             if !candidates.isEmpty {
                 Label("Possible conflict · same key, different values", systemImage: "exclamationmark.triangle")
                 ForEach(candidates.filter { $0.id != node.id }) { other in

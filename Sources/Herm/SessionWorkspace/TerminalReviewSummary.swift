@@ -8,7 +8,7 @@ struct TerminalReviewSummary: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(verbatim: block.command).fontWeight(.semibold)
                 Spacer(minLength: 8)
-                Text(block.status).foregroundStyle(.secondary)
+                Text(block.status).foregroundStyle(Color.dockSecondaryText)
             }
             if !block.output.isEmpty {
                 Text(verbatim: String(block.output.suffix(1200)))
@@ -27,7 +27,7 @@ struct TerminalEnvironmentSummary: View {
             ForEach(entries.indices, id: \.self) { index in
                 let entry = entries[index]
                 GridRow {
-                    Text(entry.0).foregroundStyle(.secondary)
+                    Text(entry.0).foregroundStyle(Color.dockSecondaryText)
                     Text(verbatim: entry.1)
                     Text(verbatim: entry.2)
                 }.fontWeight(entry.1 == entry.2 ? .regular : .semibold)

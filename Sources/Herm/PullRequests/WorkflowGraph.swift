@@ -11,7 +11,7 @@ struct WorkflowGraph: View {
             ForEach(workflows.keys.sorted(), id: \.self) { source in
                 let rows = workflows[source] ?? []
                 let jobs = Set(rows.map(\.job)).sorted()
-                Text(source).font(.caption).foregroundStyle(.secondary)
+                Text(source).font(.caption).foregroundStyle(Color.dockSecondaryText)
                 ForEach(jobs, id: \.self) { job in
                     let inputs = rows.filter { $0.job == job }.map(\.needs).sorted()
                     HStack(alignment: .center, spacing: 10) {

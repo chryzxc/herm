@@ -185,7 +185,7 @@ struct ConversationTracks: View {
                     Label(
                         labels[index],
                         systemImage: ["bubble.left", "person.2", "wrench", "folder", "doc.richtext"][index]
-                    ).foregroundStyle(.secondary)
+                    ).foregroundStyle(Color.dockSecondaryText)
                     if let earlier { value(earlier[index]) }
                     value(values[index])
                 }
@@ -221,13 +221,13 @@ struct ConversationFailureTrace: View {
                 }
                 if let earlier = moment.steps[..<index].lastIndex(where: { $0.agent == step.agent && $0.failed }) {
                     Text("Possible link: step \(earlier + 1) also failed in this context. Causation is not confirmed.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.dockSecondaryText)
                 } else if index > 0 {
-                    Text("Earlier event: \(moment.steps[index - 1].label)").foregroundStyle(.secondary)
+                    Text("Earlier event: \(moment.steps[index - 1].label)").foregroundStyle(Color.dockSecondaryText)
                 }
             }
             Text("Possible explanations are unverified. Earlier events alone do not establish a cause.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Color.dockSecondaryText)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
             .background(Color.dockWarning.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
     }

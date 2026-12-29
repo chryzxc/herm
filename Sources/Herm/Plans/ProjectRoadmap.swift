@@ -96,7 +96,7 @@ struct ProjectRoadmap: View {
                 }.disabled(issue != nil)
                 Button("Undo link") { draft.undoLink() }.disabled(draft.links.isEmpty)
             }
-            if let issue, !predecessor.isEmpty { Text(issue).foregroundStyle(.secondary) }
+            if let issue, !predecessor.isEmpty { Text(issue).foregroundStyle(Color.dockSecondaryText) }
         }
     }
 
@@ -133,7 +133,7 @@ struct RoadmapRows: View {
                             let sources = map.sources(of: node.id)
                             let proposed = links[node.id, default: []].compactMap { map.node($0.source) }
                             if sources.isEmpty && proposed.isEmpty && node.unresolved.isEmpty {
-                                Text("No prerequisite").foregroundStyle(.secondary)
+                                Text("No prerequisite").foregroundStyle(Color.dockSecondaryText)
                             }
                             ForEach(sources) { task($0) }
                             ForEach(proposed) { item in

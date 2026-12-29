@@ -29,7 +29,7 @@ struct ConversationTurnReceipt: View {
         Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 6) {
             ForEach(facts) { fact in
                 GridRow {
-                    Text(fact.id).foregroundStyle(.secondary)
+                    Text(fact.id).foregroundStyle(Color.dockSecondaryText)
                     Text(verbatim: fact.value).textSelection(.enabled)
                 }
                 .accessibilityElement(children: .combine)

@@ -52,7 +52,7 @@ struct PromptPlayground: View {
             }
             Divider()
             if runs.isEmpty {
-                Text("No text replies paired with a request in this chat.").foregroundStyle(.secondary)
+                Text("No text replies paired with a request in this chat.").foregroundStyle(Color.dockSecondaryText)
             } else {
                 Text("Compare recorded replies").fontWeight(.semibold)
                 HStack(alignment: .top, spacing: 12) {
@@ -96,7 +96,7 @@ struct PromptOutput: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(run.model).fontWeight(.semibold)
-            Text(run.input).foregroundStyle(.secondary)
+            Text(run.input).foregroundStyle(Color.dockSecondaryText)
             Divider()
             Text(run.output)
         }

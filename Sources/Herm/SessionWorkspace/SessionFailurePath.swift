@@ -47,7 +47,7 @@ struct SessionFailurePathView: View {
             ForEach(path.chain) { event in
                 HStack(alignment: .firstTextBaseline) {
                     Text(event.id == path.chain.first?.id ? "Failed" : "Parent")
-                        .foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+                        .foregroundStyle(Color.dockSecondaryText).frame(width: 52, alignment: .leading)
                     Button(display(event.title)) { select(event.id) }.lineLimit(2)
                 }
             }
@@ -56,9 +56,10 @@ struct SessionFailurePathView: View {
                 Text("Possible link").fontWeight(.medium)
                 Button(display(earlier.title)) { select(earlier.id) }.lineLimit(2)
                 Text("This step failed earlier under the same parent. A causal link is not confirmed.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.dockSecondaryText)
             } else {
-                Text("The recorded path shows ownership, not a confirmed cause.").foregroundStyle(.secondary)
+                Text("The recorded path shows ownership, not a confirmed cause.").foregroundStyle(
+                    Color.dockSecondaryText)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

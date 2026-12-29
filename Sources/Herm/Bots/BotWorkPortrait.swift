@@ -20,7 +20,7 @@ struct BotWorkPortrait: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(name).fontWeight(.semibold)
-            Text([profile, gateway].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
+            Text([profile, gateway].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(Color.dockSecondaryText)
             if let description, !description.isEmpty { Text(description).lineLimit(5) }
             Divider()
             LabeledContent("Live sessions", value: Self.availability(current: current, busy: busy))
@@ -29,7 +29,7 @@ struct BotWorkPortrait: View {
                 Divider()
                 Text("Recent session").fontWeight(.medium)
                 Text(recent).lineLimit(3)
-                if let lastActive { Text(lastActive, style: .relative).foregroundStyle(.secondary) }
+                if let lastActive { Text(lastActive, style: .relative).foregroundStyle(Color.dockSecondaryText) }
             }
         }
         .textSelection(.enabled)

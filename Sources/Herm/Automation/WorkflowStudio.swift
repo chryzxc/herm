@@ -55,7 +55,7 @@ struct WorkflowStudio: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Workflow studio").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
-            Text("Trigger: \(trigger) → Prompt").foregroundStyle(.secondary)
+            Text("Trigger: \(trigger) → Prompt").foregroundStyle(Color.dockSecondaryText)
             ForEach($flow.steps) { $step in
                 Divider()
                 HStack {
@@ -72,7 +72,7 @@ struct WorkflowStudio: View {
                 }
                 if step.kind != .instruction {
                     Text("Draft only. The scheduler cannot enforce this step. Remove it to schedule.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.dockSecondaryText)
                 }
             }
             HStack {
@@ -81,11 +81,11 @@ struct WorkflowStudio: View {
                         Button(kind.rawValue) { flow.steps.append(StudioStep(kind: kind)) }
                     }
                 }.fixedSize()
-                Text("→ \(destination)").foregroundStyle(.secondary)
+                Text("→ \(destination)").foregroundStyle(Color.dockSecondaryText)
             }
             if !flow.steps.isEmpty {
                 Text("Instructions run as one prompt. The draft is discarded on close.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.dockSecondaryText)
                 DisclosureGroup("Draft to copy") {
                     Text(flow.outline(trigger: trigger, prompt: prompt, destination: destination))
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)

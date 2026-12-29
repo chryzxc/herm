@@ -53,7 +53,7 @@ struct IntegrationPath: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).fontWeight(.semibold)
-            Text(detail).foregroundStyle(.secondary)
+            Text(detail).foregroundStyle(Color.dockSecondaryText)
             if !tools.isEmpty { Text("Tools → " + tools.joined(separator: ", ")).textSelection(.enabled) }
             if let routines {
                 if routines.isEmpty { Text("No explicit automation links reported.") }
@@ -61,7 +61,7 @@ struct IntegrationPath: View {
                     VStack(alignment: .leading) {
                         Label(routine.name, systemImage: "arrow.turn.down.right")
                         Text("\(routine.schedule) · \(routine.enabled ? "Enabled" : "Paused")")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.dockSecondaryText)
                     }
                 }
             } else {

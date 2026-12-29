@@ -9,17 +9,16 @@ struct BrowserStepSummary: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7).fill(.secondary.opacity(0.08))
+            Group {
                 if let image {
                     Image(decorative: image, scale: 1).resizable().scaledToFit()
                         .accessibilityLabel("Screenshot for step \(number)")
                 } else {
-                    Label("No capture", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
+                    Label("No capture", systemImage: "photo").font(.caption).foregroundStyle(Color.dockSecondaryText)
                 }
             }
             .frame(width: 106, height: 74).clipShape(RoundedRectangle(cornerRadius: 7))
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.secondary.opacity(0.25)) }
+            .dockWell(radius: 7, stroke: Color.dockBorder)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text("\(number)").font(.caption.bold()).monospacedDigit().padding(.horizontal, 6).frame(
@@ -31,7 +30,7 @@ struct BrowserStepSummary: View {
                 Text(verbatim: note).fixedSize(horizontal: false, vertical: true)
                 if let viewport {
                     Text(verbatim: "Emulated · " + viewport).font(.caption).monospacedDigit().foregroundStyle(
-                        .secondary)
+                        Color.dockSecondaryText)
                 }
             }
             Spacer(minLength: 0)
