@@ -75,6 +75,12 @@ final class HermInterruptionCoordinator: ObservableObject {
     private var seen: [String] = []
     private var admittedChannels = Set<String>()
     @Published private(set) var quiet = false
+    @Published private(set) var digestCompletions = false
+
+    func toggleCompletionDigest() {
+        digestCompletions.toggle()
+        defaults?.set(digestCompletions, forKey: "herm.digestCompletions")
+    }
     @Published private(set) var expiry: Date?
     @Published private(set) var entries: [HermNotice] = []
     @Published private(set) var overflow = 0
@@ -105,6 +111,7 @@ final class HermInterruptionCoordinator: ObservableObject {
     init(defaults: UserDefaults? = nil, now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
         self.now = now
+        digestCompletions = defaults?.bool(forKey: "herm.digestCompletions") ?? false
         if let data = defaults?.data(forKey: key),
             let saved = try? JSONDecoder().decode(Saved.self, from: data)
         {
@@ -146,9 +153,12 @@ final class HermInterruptionCoordinator: ObservableObject {
 
     func admit(_ notice: HermNotice, channel: Channel) -> Bool {
         expireIfNeeded()
-        if quiet, !notice.kind.blocking {
-            if !seen.contains(notice.id) {
-                seen.append(notice.id)
+        if (quiet && !notice.kind.blocking) || (digestCompletions && notice.kind == .completion) {
+            let key = notice.kind == .completion && !notice.eventID.isEmpty
+                ? HermNotice.failureKey(gatewayID: notice.gatewayID, profileID: notice.profileID, owner: notice.eventID)
+                : notice.id
+            if !seen.contains(key), !seen.contains(notice.id) {
+                seen.append(key)
                 if seen.count > 500 { seen.removeFirst(seen.count - 500) }
                 entries.append(notice)
                 if entries.count > 50 {

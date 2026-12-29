@@ -29,6 +29,9 @@ struct EdgeQuietMenu: View {
                         Label("Quiet until I end it", icon: .infinity)
                     }
                 }
+                Button(coordinator.digestCompletions ? "Announce completions individually" : "Collect completions in digest") {
+                    coordinator.toggleCompletionDigest()
+                }
                 if !coordinator.entries.isEmpty || coordinator.overflow > 0 {
                     Divider()
                     Button(action: showDigest) {
@@ -67,7 +70,7 @@ struct EdgeDigestView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 DockIconButton(icon: .caretLeft, label: "Back", action: back)
-                Text("While quiet").dockFont(.body, weight: .semibold)
+                Text("Activity digest").dockFont(.body, weight: .semibold)
                 Text("(\(coordinator.entries.count))").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 Spacer()
             }.dockPadding(.horizontal, 10).frame(height: 40)
@@ -95,6 +98,7 @@ struct EdgeDigestView: View {
             HStack {
                 Button("Clear…") { confirmsClear = true }.buttonStyle(.dockSecondary)
                     .disabled(coordinator.entries.isEmpty && coordinator.overflow == 0)
+                Button("Later", action: back).buttonStyle(.dockSecondary)
                 Spacer()
                 Button("Open Herm", action: openActivity).buttonStyle(.dockPrimary)
             }.dockFont(.body, weight: .medium).dockPadding(10)
@@ -112,6 +116,8 @@ struct EdgeDigestView: View {
 
     private func row(_ entry: HermNotice) -> some View {
         let item = EdgeDigestItem(entry, sessions: sessions)
+        let gateway = entry.gatewayID.map { GatewayWorkspaces.shared.workspace($0)?.settings.name ?? $0 }
+            ?? "Primary gateway"
         return Button {
             open(entry)
         } label: {
@@ -126,12 +132,13 @@ struct EdgeDigestView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).dockFont(.body, weight: .semibold)
                     Text(item.detail).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                    Text("\(gateway) · \(entry.source.rawValue) · \(entry.kind.title)").dockFont(.metadata)
+                    Text(entry.createdAt.formatted()).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text(entry.createdAt, style: Calendar.current.isDateInToday(entry.createdAt) ? .time : .date)
-                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).fixedSize()
                 if item.enabled {
+                    Text("Open source").dockFont(.metadata).underline()
                     DockIcon(.caretRight, size: 12, color: .dockSecondaryText)
                 }
             }
@@ -141,7 +148,7 @@ struct EdgeDigestView: View {
         .buttonStyle(.dockHover)
         .disabled(!item.enabled)
         .help(item.summary)
-        .accessibilityLabel(item.summary)
+        .accessibilityLabel("\(gateway). \(item.summary)")
     }
 }
 
