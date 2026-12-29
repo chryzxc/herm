@@ -52,12 +52,14 @@ final class BrowserReviewPins: ObservableObject {
     private(set) var pageID = UUID()
     private(set) var owner: Owner?
     private var number = 0
+    private var pendingNote: BrowserAnnotation?
 
     func reset() {
         pendingNavigation = nil
         guard owner != nil else { return }
         pageID = UUID()
         owner = nil
+        pendingNote = nil
         number = 0
         if capturing { capturing = false }
         if reviewing { reviewing = false }
@@ -78,6 +80,12 @@ final class BrowserReviewPins: ObservableObject {
     }
 
     func detach() {
+        if let pendingNote {
+            number += 1
+            pins.append(Pin(id: number, annotation: pendingNote, image: nil))
+            selected = number
+            self.pendingNote = nil
+        }
         guard !pins.isEmpty else { reset(); return }
         pageID = UUID()
         pendingNavigation = nil
@@ -106,11 +114,13 @@ final class BrowserReviewPins: ObservableObject {
             pins.count < Self.maximumCount
         else { return false }
         capturing = true
+        pendingNote = annotation
         return true
     }
 
     func finish(_ annotation: BrowserAnnotation, image: CGImage?, page: UUID, current: Owner?, viewport: String? = nil) -> Int? {
         guard page == pageID, capturing else { return nil }
+        pendingNote = nil
         capturing = false
         guard let owner, owner == current, annotation.url == owner.url else { return nil }
         number += 1
@@ -230,7 +240,8 @@ extension BrowserReviewHost {
         if case .navigation = event {
             guard !reviewPins.pins.isEmpty, reviewPins.owner == reviewOwner else { return }
             reviewPins.pendingNavigation = { [weak self] in
-                self?.evaluate("window.__hermAnnotate?.follow('\(page)')")
+                guard let self, reviewPins.pageID == page, reviewPins.owner == reviewOwner else { return }
+                evaluate("window.__hermAnnotate?.follow('\(page)')")
             }
             return
         }

@@ -719,7 +719,7 @@ struct SessionBrowserView: View {
             !showsAgent || agent.shownPage(session: workspace.key.sessionID) != nil || agent.state == .starting
         else { return }
         let pins = reviewHost.reviewPins
-        guard !pins.pins.isEmpty, pins.owner?.key == workspace.key else { action(); return }
+        guard !pins.pins.isEmpty || pins.capturing, pins.owner?.key == workspace.key else { action(); return }
         field = displayAddress(pageURL)
         let page = pins.pageID
         pins.pendingNavigation = { [weak pins] in

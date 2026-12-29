@@ -166,7 +166,8 @@ final class AgentBrowser: ObservableObject, BrowserReviewHost {
     struct Dialog: Equatable {
         let type: String, message: String, defaultPrompt: String
     }
-    let reviewPins = BrowserReviewPins()
+    @Published private(set) var reviewPins = BrowserReviewPins()
+    private var inactiveReviews: [String: BrowserReviewPins] = [:]
     @Published var visualFactor: CGFloat = 1
     var reviewMetrics: BrowserPreviewMetrics? {
         lastFrame.map { BrowserPreviewMetrics(css: $0.css, panel: panelSize, factor: visualFactor) }
@@ -572,6 +573,8 @@ final class AgentBrowser: ObservableObject, BrowserReviewHost {
     func show(session: String) {
         if shownSession != session {
             leaveReviewPage()
+            if let shownSession, !reviewPins.pins.isEmpty { inactiveReviews[shownSession] = reviewPins }
+            reviewPins = inactiveReviews.removeValue(forKey: session) ?? BrowserReviewPins()
             updatePointer(nil)
             takenOverCallID = nil
             userHasControl = false
@@ -588,9 +591,11 @@ final class AgentBrowser: ObservableObject, BrowserReviewHost {
 
     /// Hermes deleted the session; its tab stays open in the shared browser.
     func forget(session: String) {
+        inactiveReviews.removeValue(forKey: session)
         tabs.removeValue(forKey: session)
         if shownSession == session {
             leaveReviewPage()
+            reviewPins.reset()
             shownSession = nil
         }
     }

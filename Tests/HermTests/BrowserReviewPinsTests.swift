@@ -202,6 +202,27 @@ struct BrowserReviewPinsTests {
         #expect(model.attachedContexts.last?.body.contains("Detached note") == true)
     }
 
+    @Test func tabSwitchDetachesPendingCaptureWithoutTransferringNotes() throws {
+        let model = DockModel(initialSessionID: "review", loadArchives: false)
+        defer { model.shutdown() }
+        let agent = AgentBrowser(profileID: nil)
+        agent.show(session: "review")
+        let pins = agent.reviewPins
+        let owner = try #require(BrowserReviewPins.Owner(model: model, url: url))
+        pins.bind(owner)
+        let page = pins.pageID
+        let note = try annotation(page: page)
+        #expect(pins.begin(note, current: owner))
+        agent.show(session: "other")
+        #expect(agent.reviewPins.pins.isEmpty)
+        #expect(pins.finish(note, image: nil, page: page, current: owner) == nil)
+        agent.show(session: "review")
+        #expect(agent.reviewPins.pins.first?.detached == true)
+        #expect(!agent.reviewPins.previewText.contains("#save"))
+        agent.forget(session: "review")
+        #expect(agent.reviewPins.pins.isEmpty)
+    }
+
     @Test func storyboardSelectionPreservesAttachmentIdentityAndOmitsDetails() throws {
         let model = DockModel(initialSessionID: "example", loadArchives: false)
         defer { model.clearPendingImages(); model.shutdown() }
