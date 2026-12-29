@@ -6761,7 +6761,9 @@ plus deletions. Binary files remain separate; a missing patch is not proof of
 binary content. The Tests lens compares two local JUnit reports in memory and
 prepares a focused request without executing it.
 
-The diff ruler separates additions, deletions and private notes. A click or the
+The diff ruler separates additions, deletions and private notes. Pointer previews
+reuse the open comparison's hunk positions. Hovering a treemap updates the
+highlight within its existing file layout. A click on the ruler or the
 focused Go commands moves by hunk and announces the position. The note editor
 keeps keyboard ownership. Sending selected open notes keeps the private checklist;
 Submit review never includes it. Locate requires unique side and source context.

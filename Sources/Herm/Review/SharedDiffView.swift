@@ -160,7 +160,7 @@ struct SharedDiffView: View {
                 canvas
                 if !hunks.isEmpty {
                     DiffOverviewRuler(
-                        lines: document.lines, notes: Set(noteMarks.flatMap(\.lineIndexes)),
+                        document: document, notes: Set(noteMarks.flatMap(\.lineIndexes)),
                         target: activeReveal?.lineIndex, jump: jump
                     ).frame(width: rulerWidth).id(document.identity)
                 }
@@ -311,7 +311,7 @@ struct SharedDiffView: View {
         }
     }
 
-    private var hunks: [Int] { document.lines.filter { $0.kind == .hunk }.map(\.index) }
+    private var hunks: [DiffHunkMap.Hunk] { document.hunkMap.hunks }
 
     private var activeReveal: DiffSearchMatch? {
         if let hunkTarget, hunkTarget.path == path { return hunkTarget }
@@ -319,16 +319,16 @@ struct SharedDiffView: View {
     }
 
     private func step(_ forward: Bool) {
-        let current = DiffHunkMap(lines: document.lines).containing(activeReveal?.lineIndex)?.id
-        if let line = reviewStep(hunks, current: current, forward: forward) { jump(line) }
+        let current = document.hunkMap.containing(activeReveal?.lineIndex)
+        if let hunk = reviewStep(hunks, current: current, forward: forward) { jump(hunk.id) }
     }
 
     private func jump(_ line: Int) {
         guard state.pendingNote == nil else { return }
         hunkTarget = DiffSearchMatch(
             path: path, lineIndex: line, range: NSRange(location: 0, length: 0), request: UUID())
-        if let index = hunks.firstIndex(of: line) {
-            AccessibilityNotification.Announcement("Change \(index + 1) of \(hunks.count)").post()
+        if let hunk = document.hunkMap.containing(line), hunk.id == line {
+            AccessibilityNotification.Announcement("Change \(hunk.number) of \(hunks.count)").post()
         }
     }
 
