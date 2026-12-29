@@ -1497,6 +1497,12 @@ Preview exactly which notes, screenshots, viewport measurements and element
 details will enter the unsent draft. Note only excludes page data. Before leaving
 through browser controls or a same-tab link, offer Add to draft, Discard or Stay.
 Independent navigation detaches notes and disables their selectors and screenshots.
+Only an additional WebKit tab can record. Start explicitly and keep Stop visible.
+Review the short, local frame sequence, remove sensitive frames and add only
+selected steps as a PNG to the draft. Never capture a shared agent canvas.
+Hidden tab resources reports WebKit resource sizes and DOM counts, not CPU or
+live memory. Only an explicitly selected, rechecked idle static local preview
+can unload. Reopening it reloads the original file.
 
 The model chip shows the current thinking effort beside the model name and a lightning icon when Fast is enabled. The speed switch moves immediately and indicates a pending change; the chip reflects the confirmed setting, and a failed change restores the switch. The picker stays open for model selection and catalog refresh, with vertical insets around its contents. The model picker keeps provider marks beside a search field and compact model list. Matching leading circles mark model choices, with a check identifying the active model; available thinking effort choices wrap into a compact grid below the choices, with a check and contour identifying the selected effort, with fast and catalog actions separated by a divider.
 

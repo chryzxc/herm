@@ -241,6 +241,7 @@ struct SessionBrowserView: View {
     @State private var sendingPage = false
     @State private var consoleHostID = UUID()
     @State private var consoleErrorCount = 0
+    @State private var showResources = false
     @FocusState private var isEditingAddress: Bool
 
     init(
@@ -319,7 +320,12 @@ struct SessionBrowserView: View {
             }
             if !showsAgent && !browser.navigation.isLoading { browser.loadAddressIfNeeded() }
         }
-        .onDisappear { fullscreen.close() }
+        .onDisappear {
+            browser.recording.stop()
+            fullscreen.close()
+        }
+        .onChange(of: hostVisible) { if !hostVisible { browser.recording.stop() } }
+        .onChange(of: signOut.isResetting) { if signOut.isResetting { browser.recording.remove() } }
     }
 
     @ViewBuilder private var reviewTray: some View {
@@ -341,6 +347,9 @@ struct SessionBrowserView: View {
 
             pageContent
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { panelSize = $0 }
+                .overlay(alignment: .topLeading) {
+                    if !isPrimary { BrowserRecordingTray(recording: browser.recording, model: model) }
+                }
                 .overlay(alignment: .bottomTrailing) { reviewTray }
                 .overlay(alignment: .top) {
                     if let error = navigation.error {
@@ -610,6 +619,12 @@ struct SessionBrowserView: View {
 
     private var moreMenu: some View {
         DockMenu {
+            Button("Hidden tab resources", icon: .devices) { showResources = true }
+            if !isPrimary {
+                Button("Record this tab · up to 12 frames", icon: .play) {
+                    browser.recording.start(browser)
+                }.disabled(navigation.isLoading || browser.reviewOwner == nil || browser.annotating || browser.recording.hasContent)
+            }
             Button(fullscreenTitle, icon: exitFullscreen == nil ? .arrowsOutSimple : .arrowsInSimple) {
                 toggleFullscreen()
             }
@@ -645,6 +660,9 @@ struct SessionBrowserView: View {
                 .frame(width: controlHeight, height: controlHeight)
                 .background(DockThemeShape(cornerRadius: 7).fill(Color.dockControlSurface))
                 .contentShape(Rectangle())
+        }
+        .dockPopover(isPresented: $showResources, arrowEdge: .bottom) {
+            BrowserResourcePanel(workspace: workspace, visibleID: browser.id)
         }
         .help(consoleErrorCount == 0 ? "More browser actions" : "\(consoleErrorCount) console errors")
         .accessibilityLabel(
@@ -696,6 +714,7 @@ struct SessionBrowserView: View {
     }
 
     private func navigate(_ action: @escaping () -> Void) {
+        browser.recording.stop()
         guard model.browserSessionKey == workspace.key,
             !showsAgent || agent.shownPage(session: workspace.key.sessionID) != nil || agent.state == .starting
         else { return }
@@ -787,6 +806,8 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
     let key: SessionBrowserKey
     private let dataStore: WKWebsiteDataStore
     @Published var preview = BrowserPreviewHistory()
+    let recording = BrowserRecording()
+    private var localPreview: URL?
     var reviewMetrics: BrowserPreviewMetrics? {
         guard let web = webView, let panel = web.superview?.bounds.size, web.pageZoom > 0 else { return nil }
         let css = CGSize(width: web.bounds.width / web.pageZoom, height: web.bounds.height / web.pageZoom)
@@ -814,6 +835,7 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
     @Published var annotating = false { didSet { if annotating != oldValue { applyAnnotating() } } }
     weak var model: DockModel? {
         didSet {
+            if model !== oldValue { recording.remove() }
             if reviewPins.owner != nil, reviewPins.owner != reviewOwner { leaveReviewPage() }
         }
     }
@@ -841,6 +863,8 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         let web = WKWebView(frame: .zero, configuration: configuration)
         let content = configuration.userContentController
         let handler = WeakMessageHandler(self)
+        content.addUserScript(WKUserScript(source: BrowserPageSafety.monitor, injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: true, in: .defaultClient))
         // Annotate runs in Herm's own content world: the page can't call its handler.
         content.addUserScript(
             WKUserScript(
@@ -894,6 +918,7 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         let value = url?.absoluteString
         if let value { address = value }
         if currentURL != value {
+            recording.stop()
             if reviewPins.owner?.url != value { leaveReviewPage() }
             currentURL = value
         }
@@ -901,6 +926,7 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
 
     /// Only the validated preview route grants WebKit access to a local document.
     func openHTMLPreview(_ url: URL) {
+        localPreview = url
         pendingLoad = nil
         address = url.absoluteString
         updateNavigation { $0.start() }
@@ -959,6 +985,10 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
     func clearNavigationError() { updateNavigation { $0.error = nil } }
 
     func loadAddressIfNeeded() {
+        if let localPreview, localPreview.absoluteString == address, !hasWebView {
+            openHTMLPreview(localPreview)
+            return
+        }
         guard !address.isEmpty, let url = URL(string: address), loadedURL == nil || currentURL != address else {
             return
         }
@@ -970,6 +1000,7 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        recording.stop()
         leaveReviewPage()
         activeNavigation = navigation
         updateNavigation { $0.start() }
@@ -1001,6 +1032,27 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
             activeNavigation == nil || activeNavigation === navigation
         else { return }
         updateNavigation { $0.fail(HermesDiagnosticsService.safeSummary(error.localizedDescription)) }
+    }
+
+    var canSuspendLocalPreview: Bool {
+        guard let localPreview, localPreview.isFileURL, localPreview == loadedURL,
+            let web = webView, web.window == nil, web.superview == nil, !web.isLoading, pendingLoad == nil,
+            !navigation.isLoading, !annotating, !reviewPins.capturing, reviewPins.pins.isEmpty,
+            !recording.hasContent, !BrowserSignOutState.shared.isResetting else { return false }
+        return true
+    }
+
+    func suspendLocalPreview(ifUnchanged previous: BrowserTabResources) async {
+        guard previous.idle, canSuspendLocalPreview, let web = webView, let url = loadedURL,
+            await BrowserTabResources.inspect(web) == previous, !Task.isCancelled,
+            webView === web, url == loadedURL, canSuspendLocalPreview else { return }
+        web.navigationDelegate = nil
+        webObservations.removeAll()
+        themeCancellable = nil
+        activeNavigation = nil
+        webView = nil
+        navigation = BrowserNavigationState()
+        console.clear()
     }
 
     func received(_ message: WKScriptMessage) {
