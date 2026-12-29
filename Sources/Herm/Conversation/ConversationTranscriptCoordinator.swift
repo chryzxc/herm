@@ -134,14 +134,20 @@ final class ConversationTranscriptCoordinator: ObservableObject {
 
     /// Remembers where the reader was in the session being left; capped like the transcript cache.
     private func saveAnchor() {
-        guard let id = sessionID, !presentation.isAtBottom, let geometry = controller.geometry,
-            let row = rowViewports.filter({
-                $0.maxY > geometry.visibleTop && $0.minY < geometry.visibleTop + geometry.visibleHeight
-            }).min(by: { $0.index < $1.index })
-        else { return }
-        savedAnchors[id] = SavedPosition(
-            anchor: ConversationScrollAnchor(messageID: row.target.messageID, offset: row.minY - geometry.visibleTop),
-            rowID: storedRowID(for: row.target.messageID), fromEnd: totalCount - row.index)
+        guard let id = sessionID else { return }
+        if let awaitingRestore {
+            // Switching away again before the transcript arrived must not consume the bookmark.
+            savedAnchors[id] = awaitingRestore
+        } else {
+            guard !presentation.isAtBottom, let geometry = controller.geometry,
+                let row = rowViewports.filter({
+                    $0.maxY > geometry.visibleTop && $0.minY < geometry.visibleTop + geometry.visibleHeight
+                }).min(by: { $0.index < $1.index })
+            else { return }
+            savedAnchors[id] = SavedPosition(
+                anchor: ConversationScrollAnchor(messageID: row.target.messageID, offset: row.minY - geometry.visibleTop),
+                rowID: storedRowID(for: row.target.messageID), fromEnd: totalCount - row.index)
+        }
         savedAnchorOrder.removeAll { $0 == id }
         savedAnchorOrder.append(id)
         if savedAnchorOrder.count > 8 { savedAnchors[savedAnchorOrder.removeFirst()] = nil }

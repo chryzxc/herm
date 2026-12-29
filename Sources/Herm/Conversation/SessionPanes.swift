@@ -494,12 +494,18 @@ final class SessionPaneStore: ObservableObject {
     }
 
     func select(_ sessionID: String, in panelID: String) {
-        if let index = panels.firstIndex(where: { $0.id == panelID }) { select(sessionID, at: index) }
+        guard let index = panels.firstIndex(where: { $0.id == panelID }) else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { select(sessionID, at: index) }
     }
 
     /// Makes a column's session the main one (inspector, sidebar and modes follow it).
     func activate(_ sessionID: String, in panelID: String) {
-        if let index = panels.firstIndex(where: { $0.id == panelID }) { activate(sessionID, at: index) }
+        guard let index = panels.firstIndex(where: { $0.id == panelID }) else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { activate(sessionID, at: index) }
     }
 
     /// Every column is its own session: picking a tab switches only that column. The
