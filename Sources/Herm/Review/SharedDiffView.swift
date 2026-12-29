@@ -135,7 +135,12 @@ struct SharedDiffView: View {
             if let notice = document.fileNotice {
                 Text(notice).dockFont(.body).foregroundStyle(Color.dockSecondaryText).dockPadding(12)
             }
-            canvas
+            HStack(spacing: 0) {
+                canvas
+                if !hunks.isEmpty {
+                    DiffOverviewRuler(lines: document.lines, notes: Set(noteMarks.flatMap(\.lineIndexes)), jump: jump)
+                }
+            }
                 .frame(
                     minHeight: expandedPresentation
                         ? (reviewAccessory == nil ? 400 : 120)
@@ -226,7 +231,6 @@ struct SharedDiffView: View {
         if state.showsBlame, let reason = state.blame.reason {
             Text(reason).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
         }
-        let hunks = document.lines.filter { $0.kind == .hunk }.map(\.index)
         if !hunks.isEmpty {
             HStack(spacing: 2) {
                 ForEach([false, true], id: \.self) { forward in
@@ -234,10 +238,7 @@ struct SharedDiffView: View {
                         icon: forward ? .caretDown : .caretUp, label: forward ? "Next hunk" : "Previous hunk",
                         style: toolbarStyle
                     ) {
-                        if let line = reviewStep(hunks, current: hunkTarget?.lineIndex, forward: forward) {
-                            hunkTarget = DiffSearchMatch(
-                                path: path, lineIndex: line, range: NSRange(location: 0, length: 0))
-                        }
+                        step(forward)
                     }
                 }
             }
@@ -276,6 +277,20 @@ struct SharedDiffView: View {
         }
     }
 
+    private var hunks: [Int] { document.lines.filter { $0.kind == .hunk }.map(\.index) }
+
+    private func step(_ forward: Bool) {
+        if let line = reviewStep(hunks, current: hunkTarget?.lineIndex, forward: forward) { jump(line) }
+    }
+
+    private func jump(_ line: Int) {
+        guard state.pendingNote == nil else { return }
+        hunkTarget = DiffSearchMatch(path: path, lineIndex: line, range: NSRange(location: 0, length: 0))
+        if let index = hunks.firstIndex(of: line) {
+            AccessibilityNotification.Announcement("Change \(index + 1) of \(hunks.count)").post()
+        }
+    }
+
     private var canvas: some View {
         GeometryReader { geometry in
             NativeDiffCanvas(
@@ -289,6 +304,7 @@ struct SharedDiffView: View {
                         selection: selection, documentID: sourceIdentity, path: path, comparison: comparison)
                 }, onComment: commentAction,
                 noteMarks: noteMarks,
+                stepChange: step,
                 onEditNote: { id in
                     guard let note = state.notes.first(where: { $0.id == id }) else { return false }
                     state.editNote(note)

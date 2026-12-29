@@ -32,10 +32,12 @@ struct NativeDiffCanvas: NSViewRepresentable {
     let onNote: ((DiffSelection) -> Void)?
     let onComment: ((DiffLine) -> Void)?
     var noteMarks: [DiffNoteMark] = []
+    var stepChange: ((Bool) -> Void)?
     var onEditNote: ((UUID) -> Bool)? = nil
     var noteEditor: ((@escaping () -> Void) -> DiffNoteEditor)? = nil
     func makeNSView(context: Context) -> DiffCanvasContainer { DiffCanvasContainer() }
     func updateNSView(_ view: DiffCanvasContainer, context: Context) {
+        view.stepChange = stepChange
         view.update(
             document, split: split, wraps: wraps, wordDiffs: wordDiffs, findRequest: findRequest, reveal: reveal,
             viewport: viewport, blame: blame,
@@ -58,6 +60,18 @@ struct DiffNoteEditor {
 }
 
 final class DiffCanvasContainer: NSView {
+    var stepChange: ((Bool) -> Void)?
+    static func stepFocused(_ forward: Bool) {
+        guard let text = NSApp.keyWindow?.firstResponder as? DiffSelectableTextView else { return }
+        var parent = text.superview
+        while let view = parent {
+            if let canvas = view as? DiffCanvasContainer {
+                canvas.stepChange?(forward)
+                return
+            }
+            parent = view.superview
+        }
+    }
     private let stack = NSStackView()
     private var textScale: CGFloat = 1
     private var codeFont: NSFont {
