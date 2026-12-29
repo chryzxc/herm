@@ -130,11 +130,23 @@ struct UserMessageAttachmentRow: View {
     let name: String
     /// A local file Herm can still reach; without one the row is a plain label.
     var url: URL? = nil
+    /// The same attachment on the gateway's host, when that is not this Mac.
+    var remoteURL: URL? = nil
+    @Environment(\.chatSharesMacFiles) private var sharesMacFiles
 
     var body: some View {
-        if let url {
+        if url == nil, let remoteURL, let previewWorkspace {
             Button {
-                if let previewWorkspace, FilePreviewKind(url: url) != nil {
+                SessionMessageTabs.shared.open(.file(remoteURL), in: previewWorkspace)
+            } label: {
+                label
+            }
+            .buttonStyle(.dockHover)
+            .help("Open attachment")
+        } else if let url {
+            Button {
+                // A remote chat's tabs read from its gateway, so this Mac's file opens in its own app.
+                if sharesMacFiles, let previewWorkspace, FilePreviewKind(url: url) != nil {
                     SessionMessageTabs.shared.open(.file(url), in: previewWorkspace)
                 } else {
                     ArtifactOpener.open(url.path)

@@ -4233,6 +4233,12 @@ Non-HTML targets and unreadable files use the standard attachment treatment.
 For remote sessions, read HTML through the owning gateway under the reply's
 profile. If the gateway cannot serve the file, show “Inline preview unavailable”
 with the existing file link when available.
+Remote `MEDIA:` images load through the same gateway and profile, up to 420 pt on
+either side, above their file link. Selecting either opens the inspector tab. If the
+image cannot be read, keep the link alone. Remote videos show “Load video” and play in
+place once fetched. Remote files offer Download beside their link and in the inspector.
+Rooms read a member's files under that member's profile; members on a linked host keep
+the link alone.
 Widget message requests show a native per-action review with the complete prompt and
 conversation; Cancel denies the request. Rendering is not authorization.
 

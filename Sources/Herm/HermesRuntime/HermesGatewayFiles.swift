@@ -29,6 +29,40 @@ struct HermesGatewayDirectory: Sendable {
 
 enum HermesGatewayFileRoutes {
     static let previewLimit = 256 * 1024
+    static let mediaPreviewLimit = 16 * 1024 * 1024
+
+    /// Images and PDFs routinely exceed the text limit; HTML matches the local widget limit.
+    static func previewLimit(for path: String) -> Int {
+        switch FilePreviewKind(path: path) {
+        case .image, .pdf: mediaPreviewLimit
+        case .html: HermesInlinePreview.maxFileBytes
+        default: previewLimit
+        }
+    }
+
+    /// ponytail: copies live until the next launch clears them; evict by age if they pile up.
+    private static let copies: URL = {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "HermGatewayFiles", isDirectory: true)
+        try? FileManager.default.removeItem(at: root)
+        return root
+    }()
+
+    static func temporaryCopy(_ data: Data, name: String) throws -> URL {
+        let folder = copies.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var url = folder.appendingPathComponent(name, isDirectory: false)
+        try data.write(to: url)
+        // Another host wrote this file, so Gatekeeper should treat it like any other download.
+        var values = URLResourceValues()
+        values.quarantineProperties = [
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
+            kLSQuarantineAgentNameKey as String: "Herm",
+        ]
+        try url.setResourceValues(values)
+        return url
+    }
 
     static func path(_ route: String, items: [URLQueryItem]) throws -> String {
         var components = URLComponents()
@@ -55,13 +89,21 @@ enum HermesGatewayFileRoutes {
         return text
     }
 
-    static func previewData(_ payload: [String: Any]) throws -> Data {
-        guard let size = payload["size"] as? Int, size >= 0, size <= previewLimit,
-            let value = payload["data_url"] as? String, let comma = value.firstIndex(of: ","),
-            value[..<comma].hasSuffix(";base64"), value.utf8.count <= previewLimit * 2,
+    static func previewData(_ payload: [String: Any], limit: Int = previewLimit) throws -> Data {
+        try previewData(size: payload["size"] as? Int, dataURL: payload["data_url"] as? String, limit: limit)
+    }
+
+    static func previewData(size: Int?, dataURL: String?, limit: Int) throws -> Data {
+        if let size, size > limit {
+            let maximum = limit >= 1024 * 1024 ? "\(limit / 1024 / 1024) MB" : "\(limit / 1024) KB"
+            throw GatewayConnectionError.unavailable("The file exceeds the \(maximum) preview limit.")
+        }
+        guard let size, size >= 0,
+            let value = dataURL, let comma = value.firstIndex(of: ","),
+            value[..<comma].hasSuffix(";base64"), value.utf8.count <= limit * 2,
             let data = Data(base64Encoded: String(value[value.index(after: comma)...])), data.count == size
         else {
-            throw GatewayConnectionError.unavailable("The file exceeds 256 KB or the gateway returned incomplete data.")
+            throw GatewayConnectionError.unavailable("The gateway returned incomplete file data.")
         }
         return data
     }

@@ -100,6 +100,7 @@ struct SessionDataPreviewView: View {
             activityRevision &+= 1
         }
         .environment(\.chatSharesMacFiles, model.sharesMacWorkspace)
+        .environment(\.chatGatewayFiles, GatewayFiles(model: model))
         .environment(\.sessionPreviewWorkspace, previewWorkspace)
     }
 

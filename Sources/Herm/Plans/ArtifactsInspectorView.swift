@@ -1100,8 +1100,13 @@ struct ArtifactsInspectorView: View {
 
     @ViewBuilder
     private func imagePreview(for record: ArtifactRecord, compact: Bool = false) -> some View {
-        if let url = artifactURL(record.value), model.sharesMacWorkspace || !url.isFileURL {
-            ArtifactImagePreview(url: url, maximumPixelSize: compact ? 96 : 1_040) {
+        let gatewayFile =
+            model.sharesMacWorkspace
+            ? nil : GatewayFiles(model: model, memberProfileID: record.profileID).file(record.value)
+        if let url = artifactURL(record.value), model.sharesMacWorkspace || !url.isFileURL || gatewayFile != nil {
+            ArtifactImagePreview(
+                url: url, maximumPixelSize: compact ? 96 : 1_040, gatewayFile: gatewayFile
+            ) {
                 previewUnavailable(compact: compact)
             }
         } else {

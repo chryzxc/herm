@@ -280,7 +280,8 @@ struct ConversationMessageRow: View, Equatable {
                                         file.isPendingLabel && pendingIndex < message.attachmentURLs.count
                                         ? message.attachmentURLs[pendingIndex] : nil
                                     UserMessageAttachmentRow(
-                                        name: file.name, url: sharesMacFiles ? file.url ?? pendingURL : pendingURL)
+                                        name: file.name, url: sharesMacFiles ? file.url ?? pendingURL : pendingURL,
+                                        remoteURL: sharesMacFiles ? nil : file.url)
                                 }
                             }
                             if let quote = replySplit?.quote { ReplyQuoteChip(quote: quote, showsAuthor: false) }

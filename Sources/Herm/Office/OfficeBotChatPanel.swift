@@ -31,7 +31,7 @@ struct OfficeBotChatPanel: View {
             GroupChatView(
                 store: bots.groupChats, botMode: bots, roomID: id,
                 metrics: ConversationWorkspaceMetrics.resolve(isFullscreen: false),
-                quotaControl: control, gatewaySharesMacFiles: runtime.sharesMacWorkspace,
+                quotaControl: control, gatewayModel: runtime,
                 toolbar: { identity, actions in
                     AnyView(
                         HStack(spacing: 4) {

@@ -871,7 +871,7 @@ extension DockPopover {
                     store: scopedBotMode.groupChats, botMode: scopedBotMode, roomID: room.id,
                     metrics: conversationMetrics,
                     quotaControl: remote?.control ?? controlCenter,
-                    gatewaySharesMacFiles: (remote?.model ?? workspaceModel).sharesMacWorkspace,
+                    gatewayModel: remote?.model ?? workspaceModel,
                     toolbar: { identity, actions in
                         AnyView(conversationToolbar(identity: identity, groupActions: actions))
                     },

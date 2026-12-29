@@ -5,6 +5,8 @@ import SwiftUI
 struct ChatVideoPreview: View {
     let url: URL
     var unavailableMessage = "Video playback unavailable. Use Open to try another app."
+    /// Set when the user already asked for playback, such as loading a gateway video.
+    var playsOnAppear = false
     @State private var failed = false
     @State private var startsPlayback = false
     @State private var poster: CGImage?
@@ -23,10 +25,10 @@ struct ChatVideoPreview: View {
 
     var body: some View {
         Group {
-            if url.isFileURL && !startsPlayback {
+            if url.isFileURL && !startsPlayback && !playsOnAppear {
                 localPreview
             } else {
-                ChatNativeVideoPlayer(url: url, playsOnMount: startsPlayback) { failed = true }
+                ChatNativeVideoPlayer(url: url, playsOnMount: startsPlayback || playsOnAppear) { failed = true }
             }
         }
         .aspectRatio(16 / 9, contentMode: .fit)

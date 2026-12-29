@@ -64,6 +64,8 @@ enum FilePreviewKind {
 struct FileDocumentPreview<Source: View>: View {
     let kind: FilePreviewKind?
     let text: String
+    /// Rendered in place of `text` when a host embedded the page's images.
+    var html: String? = nil
     @Binding var showsSource: Bool
     var sourceOnly = false
     var tools: AnyView? = nil
@@ -87,7 +89,7 @@ struct FileDocumentPreview<Source: View>: View {
                 if showsSource {
                     source()
                 } else if kind == .html {
-                    FileHTMLPreview(html: text).id(text)
+                    FileHTMLPreview(html: html ?? text).id(text)
                 } else {
                     ReportPreview(text: text)
                 }

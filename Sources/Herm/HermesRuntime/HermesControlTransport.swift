@@ -424,7 +424,29 @@ final class HermesControlRPC {
 
     func gatewayFileData(path: String, profileID: String?) async throws -> Data {
         let route = try HermesGatewayFileRoutes.filePath("/api/files/read", path: path, profileID: profileID)
-        return try HermesGatewayFileRoutes.previewData(await client.fetchHTTP(route))
+        let limit = HermesGatewayFileRoutes.previewLimit(for: path)
+        let payload = try await client.fetchHTTP(
+            route, timeout: limit > HermesGatewayFileRoutes.previewLimit ? 60 : 15)
+        let size = payload["size"] as? Int
+        let dataURL = payload["data_url"] as? String
+        return try await Task.detached(priority: .utility) {
+            try HermesGatewayFileRoutes.previewData(size: size, dataURL: dataURL, limit: limit)
+        }.value
+    }
+
+    /// Players and Quick Look need a file URL, so they get a temporary copy of the gateway's file.
+    func gatewayFileCopy(path: String, profileID: String?) async throws -> URL {
+        let name = (path as NSString).lastPathComponent
+        guard !["", "/", ".", "..", "~"].contains(name) else { throw HermesCLIError.invalidArgument }
+        let route = try HermesGatewayFileRoutes.filePath("/api/files/download", path: path, profileID: profileID)
+        do {
+            let data = try await client.fetchHTTPData(route, timeout: 60)
+            return try await Task.detached(priority: .utility) {
+                try HermesGatewayFileRoutes.temporaryCopy(data, name: name)
+            }.value
+        } catch HermesGateway.GatewayError.httpError(413) {
+            throw GatewayConnectionError.unavailable("The file exceeds the gateway’s download limit.")
+        }
     }
 
     /// Unlike the session list, this can resolve a chat that was just created or promoted.

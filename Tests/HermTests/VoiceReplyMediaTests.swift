@@ -73,6 +73,11 @@ struct VoiceReplyMediaTests {
         #expect(VoiceReplyMedia.items(in: delivered).map(\.url.lastPathComponent) == ["render.png"])
     }
 
+    @Test func keepsTheDeliveredHomePathForTheGateway() {
+        let items = VoiceReplyMedia.items(in: ChatMessage(role: .hermes, text: "MEDIA:~/out/photo.png"))
+        #expect(items.map(\.path) == ["~/out/photo.png"])
+    }
+
     @Test func skipsExamplesLinksAndUntrustedURLs() {
         let reply = ChatMessage(
             role: .hermes,

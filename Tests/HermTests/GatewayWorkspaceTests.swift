@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import Testing
+import os
 
 @testable import Herm
 
@@ -505,6 +506,86 @@ struct GatewayWorkspaceTests {
             ])
         client.previewText = nil
         #expect(await HermesInlinePreview.loadRemote(file, rpc: rpc, profileID: "jobs") == nil)
+    }
+
+    @Test func gatewayMediaReadsPastTheTextLimit() async throws {
+        let client = GatewayWorkspaceClient(label: "Remote")
+        let text = String(repeating: "A", count: HermesGatewayFileRoutes.previewLimit + 1)
+        client.previewText = text
+        let rpc = HermesControlRPC(client: client)
+        for name in ["art.png", "report.pdf", "widget.html"] {
+            #expect(try await rpc.gatewayFileData(path: "/srv/\(name)", profileID: "jobs").count == text.utf8.count)
+        }
+        await #expect(throws: (any Error).self) {
+            try await rpc.gatewayFileData(path: "/srv/server.log", profileID: "jobs")
+        }
+    }
+
+    @Test func widgetImagesAreReadFromTheWidgetsHost() async throws {
+        let html = """
+            <img alt="a" src="art%20one.png"><img src='/srv/b.png'><IMG SRC="https://x.test/c.png">
+            <img src="data:image/png;base64,AA=="><img src="notes.txt"><img src="missing.png"><img src="art%20one.png">
+            """
+        let reads = OSAllocatedUnfairLock(initialState: [String]())
+        let result = await HermesInlinePreview.embedImages(html, file: "/home/bot/w/page.html") { path in
+            reads.withLock { $0.append(path) }
+            guard !path.hasSuffix("missing.png") else { throw CocoaError(.fileNoSuchFile) }
+            return Data("x".utf8)
+        }
+        #expect(reads.withLock { $0 } == ["/home/bot/w/art one.png", "/srv/b.png", "/home/bot/w/missing.png"])
+        #expect(result.components(separatedBy: "\"data:image/png;base64,eA==\"").count == 4)
+        for kept in ["https://x.test/c.png", "base64,AA==", "notes.txt", "missing.png"] {
+            #expect(result.contains(kept))
+        }
+        let large = await HermesInlinePreview.embedImages(html, file: "/w/page.html") { _ in
+            Data(count: HermesInlinePreview.maxImageBytes + 1)
+        }
+        #expect(large == html)
+        let repeated = String(repeating: #"<img src="a.png">"#, count: 5)
+        let bounded = await HermesInlinePreview.embedImages(repeated, file: "/w/page.html") { _ in
+            Data(count: HermesInlinePreview.maxImageBytes / 2)
+        }
+        #expect(bounded.components(separatedBy: "data:image/png").count == 3)
+        #expect(bounded.components(separatedBy: #"src="a.png""#).count == 4)
+    }
+
+    @Test func gatewayFileCopyKeepsItsNameAndBytes() async throws {
+        let client = GatewayWorkspaceClient(label: "Remote")
+        client.previewText = "clip"
+        let rpc = HermesControlRPC(client: client)
+        let copy = try await rpc.gatewayFileCopy(path: "/srv/my clip + one.mp4", profileID: "jobs")
+        defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+        #expect(copy.lastPathComponent == "my clip + one.mp4")
+        #expect(try Data(contentsOf: copy) == Data("clip".utf8))
+        #expect(try copy.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties != nil)
+        let request = try #require(client.inspectorReads.last.flatMap { URLComponents(string: $0) })
+        #expect(request.path == "/api/files/download")
+        #expect(
+            request.queryItems == [
+                URLQueryItem(name: "path", value: "/srv/my clip + one.mp4"),
+                URLQueryItem(name: "profile", value: "jobs"),
+            ])
+        await #expect(throws: (any Error).self) { try await rpc.gatewayFileCopy(path: "/srv/..", profileID: nil) }
+        client.previewText = nil
+        await #expect(throws: GatewayConnectionError.self) {
+            try await rpc.gatewayFileCopy(path: "/srv/huge.mp4", profileID: nil)
+        }
+    }
+
+    @Test func gatewayPathsStayOnTheirHost() {
+        #expect(GatewayFile.path("~/out/a.png") == "~/out/a.png")
+        #expect(GatewayFile.path("file:///srv/a%20b.png") == "/srv/a b.png")
+        #expect(GatewayFile.path("https://x.test/a.png") == nil)
+        #expect(GatewayFile.path("a.png") == nil)
+    }
+
+    @Test func gatewaySVGDecodes() async throws {
+        let svg =
+            #"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>"#
+        let image = try #require(
+            await GatewayFilePreviewView.Content.image(Data(svg.utf8), maximumPixelSize: 840))
+        #expect(image.width >= 40 && image.width == image.height * 2)
+        #expect(await GatewayFilePreviewView.Content.image(Data("no".utf8), maximumPixelSize: 840) == nil)
     }
 
     @Test func remoteFileAndTerminalRoutesPreserveTheirPathAndProfile() throws {
@@ -1732,6 +1813,15 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
         default:
             return [:]
         }
+    }
+
+    func fetchHTTPData(_ path: String, timeout: TimeInterval) async throws -> Data {
+        guard path.hasPrefix("/api/files/download?") else {
+            return try JSONSerialization.data(withJSONObject: await fetchHTTP(path))
+        }
+        inspectorReads.append(path)
+        guard let previewText else { throw HermesGateway.GatewayError.httpError(413) }
+        return Data(previewText.utf8)
     }
 
     func fetchHTTP(_ path: String) async throws -> [String: Any] {

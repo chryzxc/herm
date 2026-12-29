@@ -333,6 +333,7 @@ struct ConversationTranscriptView: View, Equatable {
         }
         .environment(\.quoteInConversation, ConversationQuoteTarget(source: source, sessionID: model.sessionID))
         .environment(\.chatSharesMacFiles, model.sharesMacWorkspace)
+        .environment(\.chatGatewayFiles, GatewayFiles(model: model))
         .environment(\.conversationScrollController, coordinator.controller)
         .onAppear {
             reset()
