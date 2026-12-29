@@ -3453,6 +3453,11 @@ is never rendered as a fabricated meter or percentage.
 
 Group Copy run output and Close as icon controls in the output header.
 
+Workflow studio in custom creation connects the schedule to one prompt and the
+owner’s delivery targets. Added instructions join that prompt in order. Conditions,
+parallel branches and approvals remain selectable draft text and block scheduling:
+the cron contract cannot enforce them. Blueprint creation uses its own fields.
+
 Confirmed runs use the existing status slot for Starting, Running, and unavailable or uncertain feedback. Refresh inventory and history while the selected automation is visible without treating a pending request as a confirmed execution.
 
 Selecting a row opens a closable, resizable panel to the right of the schedule list. Everyone includes the main
