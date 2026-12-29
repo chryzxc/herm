@@ -6559,6 +6559,10 @@ Preview discovery is limited to
 Herm terminal process descendants and never opens a server automatically. Desktop
 capture stages one explicit window in a draft, with optional app text off by default.
 Capture failures retain the draft. Saved prompts restore for editing without sending.
+Prompt playground inserts typed context at `{{context}}` or appends it to saved text.
+Compare two recorded replies in the current chat by model and optionally exact input
+text. Show each original input beside its output. Never restore attachments, switch
+models or send requests from this preview.
 Goal tree expands one milestone at a time and traces its tasks to the goal.
 Decision tree compares alternatives, assumptions, cost and risk. Save draft plan records
 the comparison and only the chosen branch’s checklist as a new saved prompt. Neither
