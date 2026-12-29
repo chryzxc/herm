@@ -36,6 +36,7 @@ struct ConversationTranscriptView: View, Equatable {
     @State private var spotlightMessageID: UUID?
     @State private var chapters = TranscriptChapters()
     @State private var outline: ChatMessage?
+    @State private var comparison: [String] = []
     var coordinator: ConversationTranscriptCoordinator { source.coordinator }
     private let themeRevision: Int
     private let searchPresented: Bool
@@ -301,7 +302,11 @@ struct ConversationTranscriptView: View, Equatable {
                 .dockSheet(item: $outline) { message in
                     ResponseOutline(passages: ResponseOutline.passages(GenerativeUIIntegration.readableText(message)))
                 }
+                .dockSheet(isPresented: Binding(get: { comparison.count > 1 }, set: { if !$0 { comparison = [] } })) {
+                    ReplyComparison(versions: comparison)
+                }
                 .onChange(of: snapshot.layoutSessionID) { _, _ in
+                    comparison = []
                     chapters = TranscriptChapters()
                     outline = nil
                 }
@@ -632,6 +637,11 @@ struct ConversationTranscriptView: View, Equatable {
                 if !isStreaming && !snapshot.isPreview && message.role == .hermes && message.hasBodyText
                     && message.systemEvent == nil && message.kanbanNotice == nil && !message.isError
                 {
+                    if let uid = context.storedReferences[message.id]?.uid,
+                        let versions = source.versions.saved[uid], versions.count > 1, versions.last == message.text
+                    {
+                        Button("Compare saved versions") { comparison = versions }
+                    }
                     if message.text.contains("# ") {
                         Button("Response outline") { outline = source.message(for: target) }
                     }

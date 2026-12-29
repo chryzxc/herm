@@ -135,6 +135,7 @@ struct ConversationTranscriptSnapshot: Equatable {
 @MainActor
 final class ConversationTranscriptSource: ObservableObject {
     @Published private(set) var snapshot: ConversationTranscriptSnapshot
+    private(set) var versions = ReplyVersions()
     private(set) var publicationCount = 0
     private(set) var evaluationCount = 0
     var rowProjectionCount: Int { mountedRows.buildCount }
@@ -484,6 +485,7 @@ final class ConversationTranscriptSource: ObservableObject {
         }
         HermPerformanceRecorder.mark("transcript.snapshotPublished")
         publicationCount += 1
+        versions.observe(snapshot, next)
         snapshot = next
         prefetch()
     }
