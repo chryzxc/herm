@@ -1334,6 +1334,39 @@ diagnostics, history, and setup guidance follow it.
 
 ### Connected workspaces
 
+This is the default for **new features and changes to existing screens**. Start
+with the question someone has when they open the feature. Give them a way to
+see the answer and act on it in the same place. Keep the working list, editor
+or inspector when it already handles the next step well.
+
+| User question | Interaction to build | Working example |
+| --- | --- | --- |
+| What happened before this failed? | Scrub a timeline across aligned tracks. Pin a comparison point and inspect the selected event. | [Time Machine](docs/media/time-machine.webp), `ConversationTimeMachineTimeline.swift` |
+| What does this depend on? | Trace connected nodes. Highlight the selected path and show its evidence beside it. | [Knowledge graph](docs/media/knowledge-network.webp), `KnowledgeGraphView.swift` |
+| Which outputs belong together? | Arrange, zoom and select items on a canvas. Keep source links distinct from notes. | [Atlas](docs/media/artifact-canvas.webp), `AtlasCanvas.swift` |
+| What changes if I move this step? | Edit a node or date and preview the consequence before applying it. | [Roadmap](docs/media/roadmap-schedule.webp), `ProjectRoadmapTrace.swift` |
+| Where is work concentrated? | Show relative size and exact counts. Select a category to filter or jump to its rows. | [Change map](docs/media/change-map.webp), `TaskCurrentWorkView.swift` |
+| Is this the right destination? | Preview the selected result without navigating. Confirm to open it. | [Command search](docs/media/command-preview.webp), `WorkspaceNavigator.swift` |
+
+#### How to apply the pattern
+
+1. **Choose one primary interaction.** A graph earns its space when the links
+   affect a decision. A single preference still needs only a control. Do not
+   turn every screen into a dashboard or leave a chart disconnected from its data.
+2. **Bind both views to one state.** Selection updates the existing detail,
+   editor or results. Keep the current gateway, scope, search and sort. Provide
+   a clear way back. Inspecting an item must never start a run or send a draft.
+3. **Make the meaning visible.** Use Herm typography, surface roles and status
+   colors, including imported themes. Pair color with labels, shapes or icons.
+   Use motion to follow a change, with a reduced-motion path. Keep missing data
+   distinct from zero and explain how to recover from an empty result.
+4. **Keep the action reachable.** At narrow widths wrap controls or move the
+   inspector below the work. Offer a keyboard and VoiceOver route to the same
+   selection as a gesture. Show focus separately from selection.
+5. **Document the behavior in the owning surface section.** State the question,
+   data source, selection effect, return path, narrow layout and missing-data
+   behavior. Include a concrete example, not just a list of component names.
+
 Keep the work visible while the selection changes. Maps use the viewport for
 panning and zooming; the inspector describes the selected item. Distinguish
 recorded links from user annotations without relying on color. In the timeline,
@@ -4484,6 +4517,13 @@ action is **New task**.
 All tasks and project scopes offer a Plan outline / Current work switch. Current work uses a continuous list with collapsible status headings and matching counts rather than separate cards. A single Task / Owner / Updated header aligns the wide list. Omit the Updated column if the scope has no reported update timestamps. At narrow widths, owner and any timestamp sit below the title and update summary. Show reported activity beneath the task title, with no placeholder when nothing was reported. IDs remain searchable and available in the tooltip and Copy task ID menu action. Done starts collapsed alongside open work in an unfiltered list, unless the person has already opened it. Both presentations use the same scoped tasks and inspector. Needs you separates blockers from reviews; To plan keeps its reason filters in a compact menu.
 
 The Plan outline / Current work switch stays at the leading edge of the same centered reading column in both views, with the same top inset. Current work adds search and filter on the right, or below the switch when space is tight. The Filter menu can sort each status group by creation date. Tasks without a reported creation date appear last in either direction. An empty filtered result offers Clear filters. Local pins store the criteria and sort order for reuse in the current scope. Counts reflect matching rows. Clear resets the view without removing a pin. Needs you uses theme-aware cards with status icons and an explicit detail action.
+
+In Current work, the strip answers “Where are these tasks concentrated?” Each
+segment represents a share of loaded tasks after search, owner and priority
+filters, before the status filter. Select a labeled count to show and expand
+that group. Select it again to clear only status. The other counts stay visible;
+the selected label is underlined and announced. Labels wrap in narrow panes.
+Omit the strip for an empty scope or one unfiltered status. This never moves a task.
 
 Current work status headings use compact lane pills and keep their counts
 separate. A Bot owner is named with its avatar first in both the list and the
@@ -7924,6 +7964,13 @@ Density offers Default and Compact, stored as the workspace selection (1.1 / 0.9
 ## Review checklist
 
 Before considering a UI change complete, verify:
+
+- Show the primary interaction before and after selection and after returning.
+  Confirm that the visual, details and underlying records agree. Check empty,
+  failed and populated states. Test narrow and wide layouts, light and dark,
+  an imported theme, keyboard, VoiceOver and reduced motion. Report any gaps.
+- Identify whether screenshots show a running workspace or a component fixture.
+  A fixture proves that rendering only, not integration or live interactions.
 
 - The new state has a canonical owner and stable identity.
 - The compact view is useful without expanding every row.
