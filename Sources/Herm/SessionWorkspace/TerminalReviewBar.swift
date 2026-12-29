@@ -9,6 +9,7 @@ struct TerminalReviewBar: View {
     @State private var query = ""
     @State private var text = ""
     @State private var index = TerminalReviewIndex()
+    @State private var escapeMonitor: Any?
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -36,11 +37,20 @@ struct TerminalReviewBar: View {
         }
         .dockPadding(.vertical, 4)
         .onAppear {
-            canvas.dismissReview = dismiss
+            canvas.reviewingOutput = true
+            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 53, event.window === canvas.window,
+                    event.window?.firstResponder === canvas || editing else { return event }
+                dismiss()
+                return nil
+            }
             if errors { canvas.window?.makeFirstResponder(canvas) } else { editing = true }
             refresh()
         }
-        .onDisappear { canvas.dismissReview = nil }
+        .onDisappear {
+            canvas.reviewingOutput = false
+            if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor); self.escapeMonitor = nil }
+        }
         .onChange(of: query) { refresh() }
         .onChange(of: errors) {
             editing = !errors
@@ -59,7 +69,7 @@ struct TerminalReviewBar: View {
     }
 
     private func dismiss() {
-        canvas.dismissReview = nil
+        canvas.reviewingOutput = false
         close()
         canvas.window?.makeFirstResponder(canvas)
     }
