@@ -40,6 +40,7 @@ struct ChatComposerView: View {
     @State private var lostTurnConfirmation: LostTurnConfirmation?
     @State private var refreshingConversation: SessionComposerDraft.Key?
     @State private var historyMonitor: Any?
+    @State private var queueEdit: LocalPromptEdit?
     @State private var showingAttachmentPopover = false
     @State private var showingFilePicker = false
     @State private var attachmentPicker: AttachmentPopoverFilePicker = .files
@@ -63,7 +64,11 @@ struct ChatComposerView: View {
         let request = followUpRequest
         let suggestion = followUp?.request == request ? followUp : nil
         composerContent(suggestion: suggestion)
-            .onChange(of: model.composerDraftKey) { _, _ in lostTurnConfirmation = nil }
+            .popover(item: $queueEdit) { LocalPromptEditor(model: model, edit: $0) }
+            .onChange(of: model.composerDraftKey) { _, _ in
+                lostTurnConfirmation = nil
+                queueEdit = nil
+            }
             .onReceive(model.composerPresentationChanges) { _ in presentationRevision &+= 1 }
             .onReceive(model.$messages) { messages in
                 // @Published emits before the model stores the new transcript.
@@ -177,6 +182,16 @@ struct ChatComposerView: View {
                     let composerText = composer
                     historyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                         let editingModifiers: NSEvent.ModifierFlags = [.shift, .command, .option, .control]
+                        if event.keyCode == 126, event.modifierFlags.intersection(editingModifiers) == [.command, .option],
+                            !event.isARepeat, dockModel.isComposerEditing, !composerText.isCompletionOpen,
+                            let editor = event.window?.firstResponder as? ComposerInputTextView,
+                            editor.isEditable, !editor.hasMarkedText(), editor.selectedRanges.count == 1,
+                            editor.selectedRange() == NSRange(location: 0, length: 0),
+                            let last = dockModel.currentSessionQueuedPrompts.last
+                        {
+                            queueEdit = LocalPromptEdit(last)
+                            return nil
+                        }
                         // History navigation must not swallow Up/Down in other text fields.
                         if event.modifierFlags.intersection(editingModifiers).isEmpty,
                             dockModel.isComposerEditing,
@@ -333,7 +348,8 @@ struct ChatComposerView: View {
                 }
 
                 if !queuedPrompts.isEmpty {
-                    QueuedPromptList(model: model, prompts: queuedPrompts)
+                    QueuedPromptList(model: model, prompts: queuedPrompts) { queueEdit = LocalPromptEdit($0) }
+                        .transition(DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion))
                         .dockPadding(.horizontal, 12)
                         .dockPadding(.vertical, 8)
                         .transition(DockMotion.composerTray(reduceMotion: reduceMotion))
@@ -668,6 +684,14 @@ struct ChatComposerView: View {
                                 .buttonStyle(.dockHover)
                                 .frame(width: 32, height: 32)
                                 .disabled(showStop ? !model.canRequestStop : submitDisabled)
+                                .contextMenu {
+                                    if !showStop && !speechInput.isRecording {
+                                        Button(submitLabel) { submitComposerInput() }.disabled(submitDisabled)
+                                    }
+                                    if let last = queuedPrompts.last {
+                                        Button("Edit last queued (⌥⌘↑)") { queueEdit = LocalPromptEdit(last) }
+                                    }
+                                }
                                 .accessibilityLabel(
                                     speechInput.isRecording
                                         ? "Send voice prompt" : showStop ? stopLabel : submitLabel
@@ -912,10 +936,15 @@ struct ChatComposerView: View {
 
     private func composerSubmitLabel(hasContent: Bool, queuesAttachments: Bool, isSteering: Bool) -> String {
         if let gateway = composer.peerBotMention?.peerGateway { return "Send to \(gateway.name)" }
-        if hasContent, model.status != .needsClarification, model.hasQueuedOrRedirectingPrompt || queuesAttachments {
-            return "Queue message"
+        if model.status == .needsClarification { return "Answer clarification" }
+        let count = model.currentSessionQueuedPrompts.count
+        if !hasContent && count > 0 { return "Resume" }
+        if model.hasQueuedOrRedirectingPrompt || queuesAttachments
+            || (isSteering && (model.status != .working || ComposerSlashCommand(composer.text) != nil))
+        {
+            return count > 0 ? "Queue after \(count)" : "Queue message"
         }
-        return isSteering ? DockSkinPresentation.current.steerLabel : DockSkinPresentation.current.submitLabel
+        return isSteering ? "Steer now" : DockSkinPresentation.current.submitLabel
     }
 
     @ViewBuilder
@@ -1449,24 +1478,29 @@ private struct QueuedPromptList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: DockModel
     let prompts: [QueuedPrompt]
+    let edit: (QueuedPrompt) -> Void
     @State private var dropTargetID: UUID?
     @State private var presentationRevision = 0
 
     var body: some View {
         let _ = presentationRevision
         VStack(alignment: .leading, spacing: 6) {
-            Text(
-                prompts.first?.requiresExplicitSend == true
-                    ? "Queued (\(prompts.count)) · Paused"
-                    : "Queued (\(prompts.count)) · Sends when Herm finishes"
-            )
-            .dockFont(.body, weight: .medium)
-            .foregroundStyle(Color.dockMetadataText)
+            let paused = prompts.contains(where: \.isLocallyPaused)
+            HStack {
+                LocalOutboxHeading(
+                    count: prompts.count, paused: paused, held: prompts.first?.requiresExplicitSend == true,
+                    accepted: model.queuedPromptSessionID.flatMap { model.redirectingPrompts[$0] }?.isQueuedByHermes == true)
+                    .dockFont(.body, weight: .medium).foregroundStyle(Color.dockMetadataText)
+                Spacer()
+                Button(paused ? "Resume" : "Pause") { model.setLocalPause(!paused) }
+                    .buttonStyle(.dockSecondary)
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(prompts) { prompt in
+                    ForEach(Array(prompts.enumerated()), id: \.element.id) { index, prompt in
                         HStack(spacing: 8) {
+                            Text("\(index + 1)").monospacedDigit().dockFont(.metadata)
                             ForEach(prompt.images) { image in
                                 image.composerThumbnail(maximumPixelSize: 84)
                                     .frame(width: 28, height: 28)
@@ -1479,14 +1513,12 @@ private struct QueuedPromptList: View {
                                 .lineLimit(2)
                                 .truncationMode(.tail)
                             Spacer(minLength: 0)
-                            rowButton(.pencilSimple, label: "Edit in composer") {
-                                model.editQueuedPrompt(prompt.id)
-                            }
-                            if model.canSteerQueuedPrompt(prompt) {
+                            rowButton(.pencilSimple, label: "Edit queued message") { edit(prompt) }
+                            if !paused && model.canSteerQueuedPrompt(prompt) {
                                 rowButton(.arrowBendDownRight, label: "Steer into the running turn") {
                                     model.steerQueuedPrompt(prompt.id)
                                 }
-                            } else if model.canSendQueuedPromptNow(prompt) {
+                            } else if !paused && model.canSendQueuedPromptNow(prompt) {
                                 rowButton(.arrowUp, label: "Stop the running turn and send this now") {
                                     model.sendQueuedPromptNow(prompt.id)
                                 }
@@ -1511,11 +1543,12 @@ private struct QueuedPromptList: View {
                             }
                         }
                         .contextMenu {
+                            Button("Move into composer") { model.editQueuedPrompt(prompt.id) }
                             Button("Move up", icon: .arrowUp) { model.moveQueuedPrompt(prompt.id, offset: -1) }
                             Button("Move down", icon: .arrowDown) { model.moveQueuedPrompt(prompt.id, offset: 1) }
                         }
                         .transition(
-                            .asymmetric(insertion: .opacity, removal: .move(edge: .top).combined(with: .opacity))
+                            DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion)
                         )
                         .dockPadding(.leading, prompt.images.isEmpty ? 10 : 5)
                         .dockPadding(.trailing, 4)
@@ -1540,6 +1573,8 @@ private struct QueuedPromptList: View {
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
+                        .padding(.top, dropTargetID == prompt.id ? 14 : 0)
+                        .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: dropTargetID)
                     }
                 }
             }

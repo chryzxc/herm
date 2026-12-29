@@ -812,7 +812,8 @@ extension DockModel {
                 contexts: attachedContexts, replyQuote: replyQuote,
                 botMentions: ComposerBotMention.rebasing(composer.botMentions, from: draft, to: text),
                 botRecipient: recipient, profileID: Self.normalizedProfileID(sessionProfileID ?? profileScopeID),
-                mentionProfiles: composerMentionProfiles))
+                mentionProfiles: composerMentionProfiles,
+                isLocallyPaused: currentSessionQueuedPrompts.contains(where: \.isLocallyPaused)))
         draft = ""
         pendingImages = []
         pendingPDFURLs = []
@@ -885,7 +886,8 @@ extension DockModel {
         }
         guard secondaryGatewaySettings == nil || isHermesConnected else { return }
         let prompt = queuedPrompts[index]
-        guard resumePausedQueue || !prompt.requiresExplicitSend else { return }
+        guard !queuedPrompts.contains(where: { $0.sessionID == owner && $0.isLocallyPaused }),
+            resumePausedQueue || !prompt.requiresExplicitSend else { return }
         let usesSelectedConversation =
             prompt.botRecipient != nil
             || (prompt.images.isEmpty && prompt.pdfURLs.isEmpty && prompt.contexts.isEmpty
@@ -959,7 +961,11 @@ extension DockModel {
         } else if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pendingImages.isEmpty,
             pendingPDFURLs.isEmpty, attachedContexts.isEmpty
         {
-            drainQueuedPromptIfIdle(resumePausedQueue: true)
+            if currentSessionQueuedPrompts.contains(where: \.isLocallyPaused) {
+                setLocalPause(false)
+            } else {
+                drainQueuedPromptIfIdle(resumePausedQueue: true)
+            }
         } else {
             send()
         }

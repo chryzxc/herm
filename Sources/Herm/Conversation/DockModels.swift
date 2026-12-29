@@ -1264,6 +1264,7 @@ struct QueuedPrompt: Identifiable {
     var profileID: String? = nil
     var mentionProfiles: [String] = []
     var requiresExplicitSend = false
+    var isLocallyPaused = false
 }
 
 struct ImageAttachment: Identifiable {

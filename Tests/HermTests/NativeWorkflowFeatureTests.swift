@@ -14,6 +14,32 @@ private final class WorkflowFeatureRPC: HermesRPCClientProtocol {
 
 @MainActor
 struct NativeWorkflowFeatureTests {
+    @Test func localEditPreservesIdentityAndRejectsStartedItems() {
+        let model = DockModel(
+            sessionAgentStateFileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+            initialSessionID: "owner", rpcClient: WorkflowFeatureRPC())
+        defer { model.shutdown() }
+        model.status = .working
+        model.isSending = true
+        for text in ["A", "B", "C"] {
+            model.draft = text
+            model.queueDraft()
+        }
+        model.draft = "D"
+        let ids = model.queuedPrompts.map(\.id)
+        let edit = LocalPromptEdit(model.queuedPrompts[1])
+        model.setLocalPause(true)
+        #expect(model.replaceLocalPrompt(edit, text: "B′"))
+        #expect(model.queuedPrompts.map(\.text) == ["A", "B′", "C"])
+        #expect(model.queuedPrompts.map(\.id) == ids)
+        #expect(model.queuedPrompts.allSatisfy(\.isLocallyPaused))
+        #expect(!model.replaceLocalPrompt(edit, text: "Stale"))
+        let next = LocalPromptEdit(model.queuedPrompts[1])
+        model.removeQueuedPrompt(next.id)
+        #expect(!model.replaceLocalPrompt(next, text: "Late"))
+        #expect(model.draft == "D")
+    }
+
     @Test func editingQueuedPromptMovesItIntoComposerAndRequeuesAtTail() {
         let model = DockModel(
             sessionAgentStateFileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
