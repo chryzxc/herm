@@ -4746,6 +4746,8 @@ the menu bare.
 
 ### Bots
 
+**Agent faces.** In All agents, roster rows and connected peers always show the built-in Herm face. Use the profile’s Agent appearance override or the selected default, even when the gateway has a saved image. Keep uploads intact.
+
 **Shared workspaces.** In All agents, “Who shares this agent’s workspaces?” is answered by expanding a profile in its gateway roster. The highlighted row anchors the portrait and a branching map beside it, stacked below at narrow widths. A folder uses the reported section ID; a saved group uses local profile memberships from that gateway’s loaded rooms. For example, selecting Finch under Studio follows the branch to Finch’s profile without opening a chat. Select the expanded row to return to the compact roster; the chat button opens the agent’s main chat directly. Keyboard and VoiceOver use the same buttons. Neither shared membership nor gateway proximity implies delegation. Only visible peers appear. Without links, keep the profile, model, capability and recent-session evidence and point to Groups for updated membership. Stale rosters mark the portrait not current; empty rosters offer filter clearing or refresh without inventing counts.
 
 The Agents grid’s profile button opens a read-only portrait without switching chats.

@@ -120,7 +120,7 @@ private struct AgentProfile: View {
             AgentConfiguration(bot: bot, roster: roster, style: style)
         }
         let map = AgentConnectionMap(
-            bot: bot, visible: visible, images: roster.avatarImages, groups: roster.groupChats, inspect: inspect)
+            bot: bot, visible: visible, groups: roster.groupChats, inspect: inspect)
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 16) {
                 portrait.frame(width: 280)
@@ -156,7 +156,7 @@ private struct AgentRosterRow: View {
                 HStack(alignment: .center, spacing: 10) {
                     DockIcon(selected ? .caretDown : .caretRight, size: 12, color: .dockSecondaryText)
                     BotAvatarView(
-                        bot: bot, imageData: roster.avatarImages[bot.id], size: 40, animatesToolRing: true,
+                        bot: bot, imageData: nil, size: 40, animatesToolRing: true,
                         mood: roster.activity.mood(for: bot.id))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(bot.name).dockFont(.rowTitle).foregroundStyle(style.primaryText)

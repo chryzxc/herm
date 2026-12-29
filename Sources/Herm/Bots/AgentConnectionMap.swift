@@ -3,7 +3,6 @@ import SwiftUI
 struct AgentConnectionMap: View {
     let bot: BotSummary
     let visible: [BotSummary]
-    let images: [String: Data]
     @ObservedObject var groups: GroupChatStore
     let inspect: (String) -> Void
 
@@ -31,7 +30,7 @@ struct AgentConnectionMap: View {
                         inspect(peer.id)
                     } label: {
                         HStack(spacing: 8) {
-                            BotAvatarView(bot: peer, imageData: images[peer.id], size: 26, animated: false)
+                            BotAvatarView(bot: peer, imageData: nil, size: 26, animated: false)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(peer.name).dockFont(.rowTitle)
                                 if let role = peer.title, !role.isEmpty {
