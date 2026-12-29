@@ -4,6 +4,17 @@ import Testing
 
 @MainActor
 struct SessionConstellationTests {
+    @Test func reportedCancellationSurvivesProjectionAndLateProgress() {
+        for raw in ["cancelled", "canceled"] {
+            let status = DockModel.agentStatus(current: "running", eventType: "subagent.status", reportedStatus: raw)
+            #expect(status == "cancelled")
+            #expect(DockModel.isTerminalAgentStatus(status))
+            #expect(DockModel.agentStatus(current: status, eventType: "subagent.progress") == status)
+            #expect(DockModel.agentStatus(current: "running", eventType: "subagent.\(raw)") == status)
+            #expect(AgentActivityPresentation.phase(for: "subagent.\(raw)") == .cancelled)
+        }
+    }
+
     @Test func terminalAndBlockedStatesAreNotSuccess() {
         typealias Group = SessionSubagentJournalProjection.Group
         var worker = HermesSubagent(id: "a", goal: "Check", status: "blocked")

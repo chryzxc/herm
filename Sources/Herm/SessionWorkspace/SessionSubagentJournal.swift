@@ -120,6 +120,8 @@ enum SessionSubagentJournalProjection {
                 case "subagent.thinking": (title, detail) = ("Thinking started", nil)
                 case "subagent.thinking.complete": (title, detail) = ("Thinking finished", nil)
                 case "subagent.complete": (title, detail) = ("Worker finished", nil)
+                case "subagent.cancelled", "subagent.canceled": (title, detail) = ("Worker cancelled", event.text)
+                case "subagent.interrupt", "subagent.interrupted": (title, detail) = ("Worker interrupted", event.text)
                 case "subagent.error": (title, detail) = ("Worker reported an error", event.text)
                 default: return nil
                 }
