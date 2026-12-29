@@ -84,6 +84,7 @@ final class HermInterruptionCoordinator: ObservableObject {
     let remoteDecisions = PassthroughSubject<HermNotice, Never>()
     let sessionCompletions = PassthroughSubject<HermNotice, Never>()
     func recordCompletion(_ notice: HermNotice) {
+        guard !mutedCompletion(notice) else { return }
         _ = admit(notice, channel: .record)
         sessionCompletions.send(notice)
     }
@@ -144,8 +145,15 @@ final class HermInterruptionCoordinator: ObservableObject {
         if quiet, let expiry, expiry <= now() { end() }
     }
 
+    private func mutedCompletion(_ notice: HermNotice) -> Bool {
+        guard notice.kind == .completion, notice.source == .session, let defaults else { return false }
+        return GatewayCompletionMute.active(
+            gateway: notice.gatewayID ?? GatewayConnectionStore.backendSettings.id, defaults: defaults, now: now())
+    }
+
     func admit(_ notice: HermNotice, channel: Channel) -> Bool {
         expireIfNeeded()
+        if mutedCompletion(notice) { return false }
         if quiet, !notice.kind.blocking {
             if !seen.contains(notice.id) {
                 seen.append(notice.id)

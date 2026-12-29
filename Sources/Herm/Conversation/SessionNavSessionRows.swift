@@ -160,6 +160,7 @@ struct ProjectDisclosureState: Equatable {
 }
 
 struct SessionNavProjectList: View {
+    @AppStorage("herm.chats.projectAccents") private var projectAccents = true
     let groups: [SessionNavConversationGroup]
     let order: ChatProjectOrder
     @Binding var sort: ChatListSort
@@ -242,7 +243,7 @@ struct SessionNavProjectList: View {
                     .frame(width: 12)
                 DockIcon(
                     .folder, size: 15,
-                    color: DockAccentColor.identity(for: group.title).color
+                    color: projectAccents ? DockAccentColor.identity(for: group.title).color : style.secondaryText
                 )
                 .frame(width: 16)
                 Text(group.title)

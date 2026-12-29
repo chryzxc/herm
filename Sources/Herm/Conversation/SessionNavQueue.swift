@@ -104,6 +104,7 @@ struct SessionNavQueue: View, Equatable {
         }
     }
     @AppStorage("herm.chatLayout") private var savedChatLayout: String?
+    @AppStorage("herm.chats.projectAccents") private var projectAccents = true
     private var chatLayout: ChatLayout {
         get { ChatLayout.resolved(savedChatLayout) }
         nonmutating set { savedChatLayout = newValue.rawValue }
@@ -609,6 +610,19 @@ struct SessionNavQueue: View, Equatable {
         .frame(maxWidth: .infinity)
     }
 
+    private func completionAction(_ settings: GatewayConnectionSettings) -> some View {
+        let key = GatewayCompletionMute.key(settings.id)
+        let expiry = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: key))
+        let muted = expiry > Date()
+        let title = muted
+            ? "Unmute \(settings.name) · until \(SidebarReminderSchedule.label(expiry))"
+            : "Mute \(settings.name) for one hour"
+        return Button(title, icon: .bellRinging) {
+            if muted { UserDefaults.standard.removeObject(forKey: key) }
+            else { UserDefaults.standard.set(Date().addingTimeInterval(3600).timeIntervalSince1970, forKey: key) }
+        }
+    }
+
     private var chatViewMenu: some View {
         let selection = Binding(
             get: { chatLayout },
@@ -624,6 +638,15 @@ struct SessionNavQueue: View, Equatable {
                         DockMenuOption(layout.title, value: layout, leading: AnyView(DockIcon(layout.icon, size: 14)))
                     }
                 }
+            }
+            DockMenuSection("Appearance") {
+                Button(projectAccents ? "Use neutral folders" : "Show project colors", icon: .folder) {
+                    projectAccents.toggle()
+                }
+            }
+            DockMenu("Chat completions on this Mac", icon: .bellRinging) {
+                completionAction(model.gatewaySettings)
+                ForEach(gatewayWorkspaces.workspaces) { gateway in completionAction(gateway.settings) }
             }
         } label: {
             HStack(spacing: 6) {

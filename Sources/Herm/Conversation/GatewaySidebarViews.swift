@@ -222,6 +222,8 @@ struct GatewaySidebarRows: View {
         }
     }
 
+    @AppStorage("herm.chats.projectAccents") private var projectAccents = true
+
     private func projectRows(sort: Binding<ChatListSort>) -> some View {
         let projects = gateway.sidebarProjects.filter { profileScope.includes($0.profileID) }
         return Group {
@@ -259,7 +261,7 @@ struct GatewaySidebarRows: View {
             HStack(spacing: 6) {
                 HStack(spacing: 6) {
                     DockIcon(expanded ? .caretDown : .caretRight, size: 10, color: .dockSecondaryText)
-                    DockIcon(.folder, size: 14, color: .dockSecondaryText)
+                    DockIcon(.folder, size: 14, color: projectAccents ? DockAccentColor.identity(for: title).color : .dockSecondaryText)
                     Text(title)
                         .dockFont(.navigation, weight: .medium).lineLimit(1)
                     if showsGatewayBadge {

@@ -2666,6 +2666,9 @@ Use underlined 11pt metadata text for Chats pagination links, brightening to pri
 Inbox, Sessions only, and Projects only offer the layout menu beside Pinned.
 Hide the layout menu during search and in Pinned. Group the switcher menu under Agent layout and Agent order.
 In Projects only, put Sort, Add, and Refresh in the view toolbar alongside the pin.
+Keep the folder and project name together on every gateway. The chat view menu can switch all folders
+to neutral ink. Its chat completion menu mutes one gateway on this Mac for one hour and shows the local
+expiry alongside Unmute. This never silences decisions or failures.
 In All and Projects only, drag the project icon or name within its gateway. Dim the source, show a folder preview, and mark the insertion edge. Use folder spring motion unless Reduce Motion is enabled. A successful move switches to Manual order from the visible order. Clicking toggles disclosure. Keep trailing actions outside the drag target. Preserve hidden profile positions and keep session ordering independent.
 Newest first uses the newest loaded session in each project without fetching collapsed histories. Show the agent-filtered project tree directly below the picker, with a disclosure for each folder. Switching between Horizontal list, Agent picker,
 and Agent rail preserves the view. Default to the horizontal list. Keep it pinned above the
