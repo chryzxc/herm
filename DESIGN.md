@@ -2695,6 +2695,9 @@ failures wake their own chat; reconnect replay does not.
 Place Mark all as read and Refresh before the pin and layout controls in the Inbox toolbar.
 With an agent selected, show Main chat above the list and keep both actions in its context menu.
 Offer Open main chat in the horizontal avatar context menu.
+Session hover reads only the cached reply, delivered filename and current question or failure. Hide session
+previews removes this content from rows and hover help. Hover never acknowledges the chat. Review chat
+opens a failed session without sending anything. Rename and archive errors stay beside the affected row.
 Drag an avatar or its label horizontally to reorder it without selecting it. Keep the lifted item under the pointer as neighbors
 move. Holding at either horizontal edge scrolls the list. Share the rail’s
 per-gateway and All gateways orders, including VoiceOver adjustments.

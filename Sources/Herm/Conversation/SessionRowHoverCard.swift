@@ -10,10 +10,10 @@ struct SessionRowHoverCard: View {
     var isLocalGateway = false
     var repositoryName: String?
     var status: SidebarSessionStatus = .none
+    var summary = SidebarResultPreview()
 
     var body: some View {
         let source = session.sourceBadgeTitle
-        let preview = Self.nonEmpty(session.displayPreview)
         let repository = Self.nonEmpty(repositoryName)
         let model = Self.nonEmpty(session.modelName)
         VStack(alignment: .leading, spacing: 10) {
@@ -64,13 +64,12 @@ struct SessionRowHoverCard: View {
                     }
                 }
             }
-            if let preview {
+            if !summary.lines.isEmpty {
                 Color.dockBorderLight.frame(height: DockLayout.hairline)
-                Text(preview)
+                summary
                     .dockFont(.body)
                     .foregroundStyle(Color.dockPrimaryText)
                     .lineSpacing(2)
-                    .lineLimit(8)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -105,6 +105,7 @@ struct SessionNavQueue: View, Equatable {
     }
     @AppStorage("herm.chatLayout") private var savedChatLayout: String?
     @AppStorage("herm.chats.projectAccents") private var projectAccents = true
+    @AppStorage("herm.chats.hidePreviews") private var hidePreviews = false
     private var chatLayout: ChatLayout {
         get { ChatLayout.resolved(savedChatLayout) }
         nonmutating set { savedChatLayout = newValue.rawValue }
@@ -479,6 +480,16 @@ struct SessionNavQueue: View, Equatable {
                 if navigationState.pickerAgent != agent { navigationState.pickerAgent = agent }
             }
             .environment(\.reminderScope, reminderScope)
+            .environment(\.hidesChatPreviews, hidePreviews)
+            .environment(\.sidebarPreview, { id, session, status in
+                if let id {
+                    guard let gateway = gatewayWorkspaces.workspace(id), gateway.reachability == .connected else {
+                        return SidebarResultPreview()
+                    }
+                    return gateway.model.sidebarPreview(session, status: status)
+                }
+                return model.sidebarPreview(session, status: status)
+            })
             .onChange(of: primaryGatewayID) { _, _ in sidebarUndo = nil }
             .onChange(of: model.profileScopeID) { _, _ in sidebarUndo = nil }
             .overlay(alignment: .bottomLeading) {
@@ -640,6 +651,9 @@ struct SessionNavQueue: View, Equatable {
                 }
             }
             DockMenuSection("Appearance") {
+                Button(hidePreviews ? "Show session previews" : "Hide session previews", icon: .eyeSlash) {
+                    hidePreviews.toggle()
+                }
                 Button(projectAccents ? "Use neutral folders" : "Show project colors", icon: .folder) {
                     projectAccents.toggle()
                 }
