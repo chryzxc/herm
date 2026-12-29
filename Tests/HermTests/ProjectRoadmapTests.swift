@@ -16,13 +16,16 @@ struct ProjectRoadmapTests {
 
     @Test func linksCheckDocumentAndDraftTogether() {
         var draft = RoadmapDraft()
-        #expect(!draft.add(from: "B", to: "B", in: map))
-        #expect(!draft.add(from: "A", to: "B", in: map))
-        #expect(!draft.add(from: "A", to: "missing", in: map))
-        #expect(draft.add(from: "B", to: "C", in: map))
-        #expect(!draft.add(from: "C", to: "A", in: map))
+        #expect(draft.issue(from: "B", to: "B", in: map) != nil)
+        #expect(draft.issue(from: "A", to: "B", in: map) != nil)
+        #expect(draft.issue(from: "A", to: "missing", in: map) != nil)
+        let added = draft.add(from: "B", to: "C", in: map)
+        #expect(added)
+        let cycle = draft.add(from: "C", to: "A", in: map)
+        #expect(!cycle)
         draft.undoLink()
-        #expect(draft.add(from: "C", to: "A", in: map))
+        let afterUndo = draft.add(from: "C", to: "A", in: map)
+        #expect(afterUndo)
         #expect(map.edges.count == 1)
     }
 
