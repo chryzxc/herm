@@ -1108,7 +1108,6 @@ private struct SessionContextRing: View {
     /// "provider|model" of this chat's route; Hermes' trigger depends on both.
     let modelOptionID: String?
     @State private var presentationRevision = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingDetails = false
     @State private var confirmingCompaction = false
     @State private var details: SessionContextSummary?
@@ -1120,37 +1119,28 @@ private struct SessionContextRing: View {
         let _ = presentationRevision
         let owner = model.contextOwner
         Group {
-            if let context = model.sessionContextUsage, context.sessionID == model.sessionID, context.max > 0,
+            if let context = model.sessionContextUsage, context.sessionID == model.sessionID,
+                let capacity = ContextCapacity(used: context.used, window: context.max),
                 model.contextObservations.last.map({ $0.owner == owner }) ?? true {
                 let trigger = triggerTokens(window: context.max)
-                let fraction = min(1, Double(context.used) / Double(context.max))
-                let percent = Int((fraction * 100).rounded())
+                let percent = capacity.percent
                 let compacting = model.compactingSessionID == model.sessionID
-                let tint: Color = compacting ? .dockAccent : fraction >= 0.8 ? .dockWarning : .dockMetadataText
-                let lineWidth: CGFloat = 2
-                let diameter = ComposerControlLabel.progressRingDiameter - lineWidth
+                let tint: Color = compacting ? .dockAccent : capacity.nearLimit ? .dockWarning : .dockMetadataText
                 Button {
                     dismissTask?.cancel()
                     showingDetails.toggle()
                 } label: {
-                    HStack(spacing: 3) {
-                        ZStack {
-                            Circle().stroke(Color.dockBorderLight, lineWidth: lineWidth)
-                            Circle()
-                                .trim(from: 0, to: fraction)
-                                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: fraction)
-                            if compacting {
-                                DockLoadingIndicator(size: 12)
-                            } else {
-                                DockIcon(.stackSimple, size: 12, color: tint)
-                            }
+                    ContextCapacityLabel(
+                        capacity: capacity, diameter: ComposerControlLabel.progressRingDiameter, tint: tint,
+                        track: .dockBorderLight
+                    ) {
+                        if compacting {
+                            DockLoadingIndicator(size: 12)
+                        } else {
+                            DockIcon(.stackSimple, size: 12, color: tint)
                         }
-                        .frame(width: diameter, height: diameter)
-                        Text(fraction >= 0.8 ? "Near limit · \(percent)%" : "\(percent)%")
-                            .dockFont(.metadata).monospacedDigit().foregroundStyle(tint)
                     }
+                    .dockFont(.metadata)
                     .frame(minHeight: ComposerControlLabel.hitSize)
                     .contentShape(Rectangle())
                 }
@@ -1158,7 +1148,7 @@ private struct SessionContextRing: View {
                 .accessibilityLabel(
                     compacting
                         ? "Compacting context"
-                        : "Context \(percent) percent full" + (fraction >= 0.8 ? ", near limit" : "")
+                        : "Context \(percent) percent full" + (capacity.nearLimit ? ", near limit" : "")
                 )
                 .onHover { hovering in updateHover(hovering) }
                 .accessibilityAction(named: "Show context details") { showingDetails = true }
