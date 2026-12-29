@@ -1,4 +1,5 @@
 import Testing
+
 @testable import Herm
 
 struct GoalPathTests {
@@ -15,8 +16,10 @@ struct GoalPathTests {
 
     @Test func brokenAndCyclicPathsAreNotPresentedAsComplete() {
         let broken = [GoalPathItem(id: "a", title: "A", parentID: "missing")]
-        let cycle = [GoalPathItem(id: "a", title: "A", parentID: "b"),
-                     GoalPathItem(id: "b", title: "B", parentID: "a")]
+        let cycle = [
+            GoalPathItem(id: "a", title: "A", parentID: "b"),
+            GoalPathItem(id: "b", title: "B", parentID: "a"),
+        ]
         #expect(GoalPath.ancestors(of: "a", in: broken).isEmpty)
         #expect(GoalPath.ancestors(of: "a", in: cycle).isEmpty)
     }

@@ -136,7 +136,12 @@ struct RoadmapRows: View {
                                 Text("No prerequisite").foregroundStyle(.secondary)
                             }
                             ForEach(sources) { task($0) }
-                            ForEach(proposed) { item in HStack { Text("Proposed"); task(item) } }
+                            ForEach(proposed) { item in
+                                HStack {
+                                    Text("Proposed")
+                                    task(item)
+                                }
+                            }
                             if !node.unresolved.isEmpty { Text("Missing: " + node.unresolved.joined(separator: ", ")) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         Text("→").accessibilityLabel("required by")
@@ -184,7 +189,9 @@ struct RoadmapRows: View {
     }
 
     private func task(_ node: SpecMapNode) -> some View {
-        Button { select(node.id) } label: {
+        Button {
+            select(node.id)
+        } label: {
             Text((node.id == selected ? "✓ " : "") + node.title).multilineTextAlignment(.leading)
         }
         .accessibilityAddTraits(node.id == selected ? .isSelected : [])

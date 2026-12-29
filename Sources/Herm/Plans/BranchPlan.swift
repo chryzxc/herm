@@ -94,10 +94,12 @@ struct BranchPlanEditor: View {
                 Text("Draft plan").fontWeight(.semibold)
                 Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text(plan.decision
-                    ? "Name the decision and distinct alternatives. Choose one and add its tasks."
-                    : "Name the goal and each distinct milestone. Add a task to each milestone.")
-                    .foregroundStyle(.secondary)
+                Text(
+                    plan.decision
+                        ? "Name the decision and distinct alternatives. Choose one and add its tasks."
+                        : "Name the goal and each distinct milestone. Add a task to each milestone."
+                )
+                .foregroundStyle(.secondary)
             }
         }
     }

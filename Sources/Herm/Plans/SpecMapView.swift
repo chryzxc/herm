@@ -911,10 +911,11 @@ struct SpecMapView: View, Equatable {
                     ancestors: GoalPath.ancestors(
                         of: node.id,
                         in: map.ordered.map { GoalPathItem(id: $0.id, title: $0.title, parentID: $0.parentID) }),
-                    select: select)
-                    .buttonStyle(.dockLink)
-                    .dockPadding(.horizontal, 12)
-                    .dockPadding(.bottom, 8)
+                    select: select
+                )
+                .buttonStyle(.dockLink)
+                .dockPadding(.horizontal, 12)
+                .dockPadding(.bottom, 8)
                 expanded(node)
             }
         }

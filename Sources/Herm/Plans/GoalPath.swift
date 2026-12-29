@@ -39,7 +39,6 @@ struct GoalPathView: View {
             }
             ForEach(ancestors) { ancestor in
                 Button(ancestor.title) { select(ancestor.id) }
-
                     .font(.caption)
                     .accessibilityHint("Select this parent in the plan")
             }

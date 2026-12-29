@@ -1,12 +1,18 @@
 import Foundation
 import Testing
+
 @testable import Herm
 
 struct ProjectRoadmapTests {
     private let map = SpecMap(
-        title: "Guide", lanes: [SpecMapLane(id: "s", title: "Steps", nodes: ["A", "B", "C"].map {
-            SpecMapNode(id: $0, title: $0, line: 1)
-        })], edges: [SpecMapEdge(source: "A", target: "B", kind: .dependency)])
+        title: "Guide",
+        lanes: [
+            SpecMapLane(
+                id: "s", title: "Steps",
+                nodes: ["A", "B", "C"].map {
+                    SpecMapNode(id: $0, title: $0, line: 1)
+                })
+        ], edges: [SpecMapEdge(source: "A", target: "B", kind: .dependency)])
 
     @Test func linksCheckDocumentAndDraftTogether() {
         var draft = RoadmapDraft()
