@@ -33,6 +33,10 @@ struct SavedPromptLibrary: View {
                         HStack {
                             Text(record.savedName ?? "Prompt").dockFont(.body, weight: .semibold)
                             Spacer()
+                            Button("Copy link") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(LocalPromptLink(id: record.id).value, forType: .string)
+                            }.buttonStyle(.dockSecondary).help("Paste into a Herm composer to preview the text")
                             Button("Restore") { restore(record) }.buttonStyle(.dockCompact)
                             Button("Delete") {
                                 store.remove(record)
@@ -198,6 +202,38 @@ extension PromptRun {
                 id: reply.id, model: reply.responseRoute?.displayName ?? reply.modelName ?? "Model not recorded",
                 input: input.text, output: reply.text, time: reply.timeLabel)
         }
+    }
+}
+
+struct LocalPromptPreview: View {
+    let model: DockModel
+    let link: LocalPromptLink
+    @ObservedObject private var store = QuickDraftStore.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let owner = model.composerDraftKey
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Insert into \(model.currentSessionTitle ?? "New chat") · \(model.profileScopeID ?? "default")")
+                .dockFont(.body, weight: .medium)
+            if let record = store.savedPrompts(for: model.profileScopeID).first(where: { $0.id == link.id }) {
+                let text = (record.contexts ?? []).reduce(record.text) { value, context in
+                    context.inlineToken.map { value.replacingOccurrences(of: $0, with: "[" + context.title + "]") } ?? value
+                }
+                ScrollView { Text(verbatim: text).textSelection(.enabled) }.frame(maxHeight: 220)
+                Text("Text only. Files and context stay detached.").dockFont(.metadata)
+                Button("Insert editable text") {
+                    guard owner == model.composerDraftKey,
+                        store.savedPrompts(for: model.profileScopeID).contains(record) else { return }
+                    model.draft += (model.draft.isEmpty ? "" : "\n\n") + text
+                    dismiss()
+                    model.requestComposerFocus()
+                }.buttonStyle(.dockPrimary).disabled(text.isEmpty)
+            } else {
+                Text("This saved prompt isn’t available in this profile.")
+            }
+            Button("Cancel") { dismiss() }.buttonStyle(.dockSecondary)
+        }.frame(width: 340).padding().dockMenuSurface()
     }
 }
 

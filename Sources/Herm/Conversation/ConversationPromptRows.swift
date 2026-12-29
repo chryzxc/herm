@@ -46,6 +46,7 @@ struct ConversationPromptRows: View {
     }
 
     @State private var clarificationSelection: [String] = []
+    @State private var clarificationText = ""
     @State private var valuePromptText = ""
     @State private var valuePromptIdentifier = ""
     @FocusState private var approvalCardIsFocused: Bool
@@ -90,7 +91,10 @@ struct ConversationPromptRows: View {
             valuePromptText = ""
             valuePromptIdentifier = ""
         }
-        .onChange(of: state.question) { _, _ in clarificationSelection = [] }
+        .onChange(of: [state.sessionID, state.clarificationID, state.questionID, state.question]) { _, _ in
+            clarificationSelection = []
+            clarificationText = ""
+        }
     }
     func approvalRow(_ approval: ApprovalPresentation) -> some View {
         let resolved = conversationApproval?.resolved == true
@@ -357,7 +361,7 @@ struct ConversationPromptRows: View {
                             Button {
                                 guard state.matchesClarification(in: model) else { return }
                                 if !isMultiSelect {
-                                    model.respondToClarification(choice)
+                                    model.respondToClarification(choice, fromCard: true)
                                 } else if isSelected {
                                     clarificationSelection.removeAll { $0 == choice }
                                 } else {
@@ -402,7 +406,7 @@ struct ConversationPromptRows: View {
                         let selection = clarificationSelection
                         model.respondToClarification(
                             ClarifyQuestion.multiSelectAnswer(selection),
-                            displayText: selection.joined(separator: ", "))
+                            displayText: selection.joined(separator: ", "), fromCard: true)
                     } label: {
                         DockActionLabel(
                             title: clarificationSelection.isEmpty
@@ -414,11 +418,16 @@ struct ConversationPromptRows: View {
                     .buttonStyle(DockPrimaryButtonStyle())
                     .disabled(isDisabled || clarificationSelection.isEmpty)
                 }
-                Text(
-                    choices.isEmpty ? "Type your answer in the message box below." : "Or type a different answer below."
-                )
-                .dockFont(.body)
-                .foregroundStyle(Color.dockMetadataText)
+                HStack {
+                    TextField(choices.isEmpty ? "Your answer" : "Other answer", text: $clarificationText, axis: .vertical)
+                        .lineLimit(1...5).disabled(isDisabled)
+                    Button("Answer") {
+                        guard state.matchesClarification(in: model) else { return }
+                        model.respondToClarification(clarificationText, fromCard: true)
+                    }
+                    .buttonStyle(.dockSecondary)
+                    .disabled(isDisabled || clarificationText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
         }
         .dockButtonSize(.compact)

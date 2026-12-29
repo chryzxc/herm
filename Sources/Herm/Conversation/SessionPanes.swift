@@ -110,6 +110,7 @@ enum SessionPaneResolution: Equatable {
 @MainActor
 final class SessionPaneStore: ObservableObject {
     static let shared = SessionPaneStore()
+    var branchLinks: [String: ConversationBranchLink] = [:]
     nonisolated static let maxColumns = 3
     /// The unsplit primary column keeps this id once split, so it never re-animates in.
     nonisolated static let baseColumnID = "session-pane-base"

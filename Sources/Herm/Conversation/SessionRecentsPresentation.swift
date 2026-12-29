@@ -62,6 +62,17 @@ struct GatewaySidebarSession: Identifiable {
     let session: HermesSession
     var id: ID { ID(gatewayID: gatewayID, session: session.scopedID) }
 
+    /// Freeze positions, not row values: completion and unread flags stay live.
+    static func preservingOrder(_ order: [ID]?, in rows: [Self], limit: Int) -> [Self] {
+        guard let order else { return Array(rows.prefix(limit)) }
+        var current = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var result = order.compactMap { current.removeValue(forKey: $0) }
+        for row in rows where result.count < limit {
+            if current.removeValue(forKey: row.id) != nil { result.append(row) }
+        }
+        return Array(result.prefix(limit))
+    }
+
     /// The source inventories are already ordered newest-first. Merge their
     /// heads before truncating; a newer remote row must not sit after Show more.
     static func merge(

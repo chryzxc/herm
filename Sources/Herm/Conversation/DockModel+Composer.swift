@@ -170,10 +170,13 @@ extension DockModel {
                 contexts.compactMap { context in context.attachmentURL.map { "[File: \($0.lastPathComponent)]" } }
                 + attachedPDFs.map { "[PDF: \($0.lastPathComponent)]" }
             let transcriptText = (attachmentLabels + [visibleText]).filter { !$0.isEmpty }.joined(separator: "\n")
-            let message = ChatMessage(
+            var message = ChatMessage(
                 role: .user, text: transcriptText, images: attachedImages.map(\.image),
                 botMentions: ComposerBotMention.rebasing(botMentions, from: prompt, to: transcriptText),
                 attachmentURLs: contexts.compactMap(\.attachmentURL) + attachedPDFs)
+            if !contexts.isEmpty || !attachedPDFs.isEmpty || quote != nil {
+                message.recall = ComposerRecall(text: prompt, contexts: contexts, quote: quote)
+            }
             if isForeground { appendChatMessage(message) }
             pendingSessionSends.append(
                 SessionPendingSend(
@@ -740,7 +743,10 @@ extension DockModel {
         let index = queuedPrompts.firstIndex { $0.sessionID == sessionID } ?? queuedPrompts.endIndex
         queuedPrompts.insert(
             QueuedPrompt(
-                sessionID: sessionID, text: text, images: [], profileID: profileID, mentionProfiles: mentionProfiles),
+                sessionID: sessionID, text: text, images: [], profileID: profileID, mentionProfiles: mentionProfiles,
+                isLocallyPaused: queuedPrompts.contains {
+                    $0.sessionID == sessionID && $0.profileID == profileID && $0.isLocallyPaused
+                }),
             at: index)
     }
 
@@ -758,6 +764,9 @@ extension DockModel {
 
     /// Queue prompts a redirect can carry: text only, no slash command (desktop `isSteerableEntry`).
     func canSteerQueuedPrompt(_ prompt: QueuedPrompt) -> Bool {
+        guard !prompt.isLocallyPaused, ownsLocalPrompt(session: prompt.sessionID, profile: prompt.profileID) else {
+            return false
+        }
         let text = prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return !isGatewayNetworkOffline && sessionActionsReady && status == .working && sessionID != nil
             && !isRedirectInFlight
@@ -780,7 +789,8 @@ extension DockModel {
     /// Prompts a steer can't carry (attachments, slash commands) jump the queue
     /// and stop the turn; the settled turn sends them (desktop `sendQueuedNow`).
     func canSendQueuedPromptNow(_ prompt: QueuedPrompt) -> Bool {
-        !isGatewayNetworkOffline && sessionActionsReady && status == .working && sessionID != nil
+        !prompt.isLocallyPaused && ownsLocalPrompt(session: prompt.sessionID, profile: prompt.profileID)
+            && !isGatewayNetworkOffline && sessionActionsReady && status == .working && sessionID != nil
             && interruptState != .requesting
             && !canSteerQueuedPrompt(prompt)
     }
@@ -812,7 +822,8 @@ extension DockModel {
                 contexts: attachedContexts, replyQuote: replyQuote,
                 botMentions: ComposerBotMention.rebasing(composer.botMentions, from: draft, to: text),
                 botRecipient: recipient, profileID: Self.normalizedProfileID(sessionProfileID ?? profileScopeID),
-                mentionProfiles: composerMentionProfiles))
+                mentionProfiles: composerMentionProfiles,
+                isLocallyPaused: currentSessionQueuedPrompts.contains(where: \.isLocallyPaused)))
         draft = ""
         pendingImages = []
         pendingPDFURLs = []
@@ -877,7 +888,9 @@ extension DockModel {
 
     private func drainQueuedPrompt(owner: String, runtimeID: String, resumePausedQueue: Bool = false) {
         guard !hasShutDown, queuedSubmissions[owner] == nil, redirectingPrompts[owner] == nil,
-            let index = queuedPrompts.firstIndex(where: { $0.sessionID == owner })
+            let index = queuedPrompts.firstIndex(where: {
+                $0.sessionID == owner && (runtimeID != sessionID || ownsLocalPrompt(session: owner, profile: $0.profileID))
+            })
         else { return }
         guard !isGatewayNetworkOffline else {
             holdQueueForNetworkLoss()
@@ -885,7 +898,8 @@ extension DockModel {
         }
         guard secondaryGatewaySettings == nil || isHermesConnected else { return }
         let prompt = queuedPrompts[index]
-        guard resumePausedQueue || !prompt.requiresExplicitSend else { return }
+        guard !prompt.isLocallyPaused,
+            resumePausedQueue || !prompt.requiresExplicitSend else { return }
         let usesSelectedConversation =
             prompt.botRecipient != nil
             || (prompt.images.isEmpty && prompt.pdfURLs.isEmpty && prompt.contexts.isEmpty
@@ -929,7 +943,9 @@ extension DockModel {
         guard let index = queuedPrompts.firstIndex(where: { $0.id == id }),
             let destination = queuedPromptSessionID, queuedPrompts[index].sessionID == destination
         else { return }
-        let peers = queuedPrompts.indices.filter { queuedPrompts[$0].sessionID == destination }
+        let peers = queuedPrompts.indices.filter {
+            ownsLocalPrompt(session: queuedPrompts[$0].sessionID, profile: queuedPrompts[$0].profileID)
+        }
         guard let position = peers.firstIndex(of: index), peers.indices.contains(position + offset) else { return }
         queuedPrompts.swapAt(index, peers[position + offset])
     }
@@ -959,7 +975,11 @@ extension DockModel {
         } else if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pendingImages.isEmpty,
             pendingPDFURLs.isEmpty, attachedContexts.isEmpty
         {
-            drainQueuedPromptIfIdle(resumePausedQueue: true)
+            if currentSessionQueuedPrompts.contains(where: \.isLocallyPaused) {
+                setLocalPause(false)
+            } else {
+                drainQueuedPromptIfIdle(resumePausedQueue: true)
+            }
         } else {
             send()
         }

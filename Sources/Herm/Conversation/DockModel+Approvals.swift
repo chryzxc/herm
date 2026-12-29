@@ -400,11 +400,12 @@ extension DockModel {
 
     @discardableResult
     func respondToClarification(
-        _ response: String, displayText: String? = nil, fromVoice: Bool = false
+        _ response: String, displayText: String? = nil, fromVoice: Bool = false, fromCard: Bool = false
     ) -> Bool {
         guard sessionActionsReady else { return false }
         let trimmed = response.trimmingCharacters(in: .whitespacesAndNewlines)
-        let images = fromVoice ? [] : pendingImages
+        let usesDraft = !fromVoice && !fromCard
+        let images = usesDraft ? pendingImages : []
         guard !trimmed.isEmpty || !images.isEmpty, !isRespondingToClarification else { return false }
         guard let responseSessionID = sessionID, !responseSessionID.isEmpty else { return false }
         if let request = sessionAttention[responseSessionID]?.responseTarget,
@@ -429,7 +430,7 @@ extension DockModel {
             sessionResumeGeneration == responseGeneration && sessionID == responseSessionID
                 && clarificationRequestID == requestID && activeClarification?.current?.id == batchQuestion?.id
         }
-        if !fromVoice {
+        if usesDraft {
             draft = ""
             pendingImages = []
         }
@@ -445,7 +446,7 @@ extension DockModel {
         }
         let submittedAnswer = ChatMessage(role: .user, text: shownAnswer, images: images.map(\.image))
         appendClarificationAnswer(submittedAnswer)
-        let typedAnswer = !fromVoice && displayText == nil && !clarificationChoices.contains(trimmed) ? trimmed : ""
+        let typedAnswer = usesDraft && displayText == nil && !clarificationChoices.contains(trimmed) ? trimmed : ""
         let restoreTypedAnswer = { [self] in
             if draft.isEmpty, !typedAnswer.isEmpty { draft = typedAnswer }
         }

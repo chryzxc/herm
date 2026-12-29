@@ -776,6 +776,7 @@ struct DockActionPalette: View {
     @ObservedObject private var preferences = CommandCenterPreferencesStore.shared
 
     @State private var liveWorking: (conversation: ObjectIdentifier, isWorking: Bool)?
+    @State private var queueEdit: LocalPromptEdit?
 
     private var commands: [DockActionDescriptor] {
         let isSecondaryGateway = panes.commandGatewayID != nil
@@ -817,6 +818,19 @@ struct DockActionPalette: View {
                 .textFieldStyle(.dockGlass)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
+                    if let conversation, let last = conversation.currentSessionQueuedPrompts.last,
+                        query.isEmpty || "Edit last queued".localizedCaseInsensitiveContains(query)
+                    {
+                        Button("Edit last queued") {
+                            guard conversation.composer.atQueueEditBoundary,
+                                conversation.currentSessionQueuedPrompts.last?.id == last.id else { return }
+                            queueEdit = LocalPromptEdit(last)
+                        }
+                        .buttonStyle(.dockSecondary)
+                        .disabled(!conversation.composer.atQueueEditBoundary)
+                        .help("Place the caret at the start of the draft, then press ⌥⌘↑")
+                        .popover(item: $queueEdit) { LocalPromptEditor(model: conversation, edit: $0) }
+                    }
                     ForEach(commands) { command in
                         Button {
                             guard command.isAvailable else { return }

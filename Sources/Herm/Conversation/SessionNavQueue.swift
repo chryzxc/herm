@@ -117,15 +117,23 @@ struct SessionNavQueue: View, Equatable {
     @State private var folderRenames: [String: String] = [:]
     @State private var sessionSearchQuery = ""
     @State private var loadingOlderRecents: SessionRecentsType?
+    @State private var pointerOrder: [SessionRecentsType: [GatewaySidebarSession.ID]] = [:]
     private struct Search: Equatable, Sendable {
         let query: String
         let primary: SessionSidebarSearch.Request?
         let peers: [GatewaySessionSearch]
+        let localIDs: Set<ProfileScopedID>?
+        let remoteIDs: [String: Set<ProfileScopedID>]
 
         func resolve() -> SearchResult {
-            let local = primary?.matches() ?? []
+            func filtered(_ rows: [HermesSession], _ ids: Set<ProfileScopedID>?) -> [HermesSession] {
+                guard let ids else { return rows }
+                return rows.filter { ids.contains(ProfileScopedID(profileID: $0.profileID ?? "default", resourceID: $0.id)) }
+            }
+            let local = filtered(primary?.matches() ?? [], localIDs)
             let remote = peers.map { peer in
-                (peer.gatewayID, SidebarAgentGrouping.sortedNewestFirst(peer.matches(query), tieBreakByID: true))
+                let rows = filtered(peer.matches(query), remoteIDs[peer.gatewayID])
+                return (peer.gatewayID, SidebarAgentGrouping.sortedNewestFirst(rows, tieBreakByID: true))
             }
             return SearchResult(request: self, local: local, remote: remote)
         }
@@ -2571,15 +2579,23 @@ struct SessionNavQueue: View, Equatable {
 
     private var sessionSearchRequest: Search? {
         guard chatLayout != .agents, isSearchingSessions else { return nil }
+        let filter = ChatDraftSearch(rawValue: sessionSearchQuery)
+        var remote: [String: Set<ProfileScopedID>] = [:]
+        if let filter {
+            for gateway in readySidebarGateways {
+                remote[gateway.id] = filter.matches(in: gateway.model, panes: gateway.panes)
+            }
+        }
         return Search(
-            query: sessionSearchQuery, primary: primarySearchRequest,
-            peers: readySidebarGateways.compactMap { $0.searchInput(profileID: profileScope(for: $0).profileID) })
+            query: filter == nil ? sessionSearchQuery : "", primary: primarySearchRequest,
+            peers: readySidebarGateways.compactMap { $0.searchInput(profileID: profileScope(for: $0).profileID) },
+            localIDs: filter?.matches(in: model, panes: .shared), remoteIDs: remote)
     }
 
     private var primarySearchRequest: SessionSidebarSearch.Request? {
         guard isSearchingSessions, includesPrimaryGateway else { return nil }
         return SessionSidebarSearch.Request(
-            query: sessionSearchQuery,
+            query: ChatDraftSearch(rawValue: sessionSearchQuery) == nil ? sessionSearchQuery : "",
             conversations: showsAllProfiles ? sidebarSnapshot.allBotConversations : sidebarSnapshot.conversations,
             pinned: pinnedSessionPresentation.sessions, projects: sidebarSnapshot.projectNameBySessionID,
             scope: sessionSearchScope)
@@ -2590,6 +2606,12 @@ struct SessionNavQueue: View, Equatable {
             placeholder: chatLayout == .agents && !pinnedOnly ? "Search agents and groups" : "Search chats",
             text: $sessionSearchQuery,
             accessibilityDescription: "Search sidebar sessions", accessibilityID: "sidebar-session-search")
+            .contextMenu {
+                if chatLayout != .agents {
+                    Button("Has draft") { sessionSearchQuery = ChatDraftSearch.draft.rawValue }
+                    Button("Queue paused") { sessionSearchQuery = ChatDraftSearch.paused.rawValue }
+                }
+            }
     }
 
     @ViewBuilder
@@ -3163,14 +3185,23 @@ struct SessionNavQueue: View, Equatable {
                     style: style, loading: list.refreshing
                 )
                 .dockPadding(.leading, 12)
-            } else if additional.isEmpty || count == 0 {
+            } else if count == 0 {
                 conversationRows(
                     primary, type: type, statuses: statuses, style: style)
             } else {
-                combinedRows(
-                    GatewaySidebarSession.merge(
-                        primary: primary, additional: additional, limit: limit),
-                    statuses: statuses, style: style)
+                let held = pointerOrder[type]
+                let rows = GatewaySidebarSession.merge(
+                    primary: primary, additional: additional, limit: held == nil ? limit : nil)
+                let visible = GatewaySidebarSession.preservingOrder(held, in: rows, limit: limit)
+                VStack(spacing: 0) {
+                    if additional.isEmpty {
+                        conversationRows(visible.map(\.session), type: type, statuses: statuses, style: style)
+                    } else {
+                        combinedRows(visible, statuses: statuses, style: style)
+                    }
+                }
+                .onHover { inside in pointerOrder[type] = inside ? visible.map(\.id) : nil }
+                .onDisappear { pointerOrder[type] = nil }
             }
             if hasConversationOverflow(count) {
                 conversationExpansionButton(type: type, count: count, primaryCount: primary.count)

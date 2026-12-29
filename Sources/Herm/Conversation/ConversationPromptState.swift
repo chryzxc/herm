@@ -13,6 +13,7 @@ struct ConversationPromptState: Equatable {
     let multiSelect: Bool
     let progress: String?
     let clarificationID: String?
+    let questionID: String?
     let clarificationPending: Bool
     let restoring: Bool
     let prompt: ValuePrompt?
@@ -31,6 +32,7 @@ struct ConversationPromptState: Equatable {
         multiSelect = model.clarificationMultiSelect
         progress = model.clarificationProgress
         clarificationID = model.clarificationRequestID
+        questionID = model.activeClarification?.current?.id
         clarificationPending = model.isRespondingToClarification
         restoring = model.isRestoringSession
         prompt = model.valuePrompt
@@ -45,6 +47,7 @@ struct ConversationPromptState: Equatable {
 
     @MainActor func matchesClarification(in model: DockModel) -> Bool {
         sessionID == model.sessionID && clarificationID == model.clarificationRequestID
+            && questionID == model.activeClarification?.current?.id
             && question == model.clarificationQuestion && choices == model.clarificationChoices
             && !model.isRespondingToClarification && !model.isRestoringSession
     }

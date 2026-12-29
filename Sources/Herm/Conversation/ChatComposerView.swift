@@ -33,13 +33,17 @@ struct ChatComposerView: View {
     @State private var isComposerFirstResponder = false
     @AppStorage(ComposerTypingSettings.followUpSuggestionsKey) private var followUpSuggestionsEnabled = true
     @State private var contextCaret = 0
+    @State private var convertedPaste: ComposerPasteRecovery?
+    @State private var galleryOpen = false
     @State private var inspectingContext: ChatContext?
     @State private var contextPreviewOwner: String?
     @State private var showingSavedPrompts = false
+    @State private var promptLink: LocalPromptLink?
     @State private var showingConversationContext = false
     @State private var lostTurnConfirmation: LostTurnConfirmation?
     @State private var refreshingConversation: SessionComposerDraft.Key?
     @State private var historyMonitor: Any?
+    @State private var queueEdit: LocalPromptEdit?
     @State private var showingAttachmentPopover = false
     @State private var showingFilePicker = false
     @State private var attachmentPicker: AttachmentPopoverFilePicker = .files
@@ -63,7 +67,16 @@ struct ChatComposerView: View {
         let request = followUpRequest
         let suggestion = followUp?.request == request ? followUp : nil
         composerContent(suggestion: suggestion)
-            .onChange(of: model.composerDraftKey) { _, _ in lostTurnConfirmation = nil }
+            .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: model.pendingImages.map(\.id))
+            .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: model.currentSessionQueuedPrompts.map(\.id))
+            .popover(item: $queueEdit) { LocalPromptEditor(model: model, edit: $0) }
+            .onChange(of: model.composerDraftKey) { _, _ in
+                lostTurnConfirmation = nil
+                queueEdit = nil
+                convertedPaste = nil
+                galleryOpen = false
+                promptLink = nil
+            }
             .onReceive(model.composerPresentationChanges) { _ in presentationRevision &+= 1 }
             .onReceive(model.$messages) { messages in
                 // @Published emits before the model stores the new transcript.
@@ -151,6 +164,7 @@ struct ChatComposerView: View {
                 }
             }
             .dockSheet(isPresented: $showingSavedPrompts) { SavedPromptLibrary(model: model) }
+            .popover(item: $promptLink) { LocalPromptPreview(model: model, link: $0) }
             .dockSheet(isPresented: $showingConversationContext) { ConversationContextPicker(model: model) }
             .onAppear {
                 DebugLog.write("composer: appeared")
@@ -177,6 +191,15 @@ struct ChatComposerView: View {
                     let composerText = composer
                     historyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                         let editingModifiers: NSEvent.ModifierFlags = [.shift, .command, .option, .control]
+                        if event.keyCode == 126, event.modifierFlags.intersection(editingModifiers) == [.command, .option],
+                            !event.isARepeat, dockModel.isComposerEditing, composerText.atQueueEditBoundary,
+                            event.window?.firstResponder === composerText.inputView,
+                            !HermCommand.all.contains(where: { $0.key == .upArrow && $0.modifiers == [.command, .option] }),
+                            let last = dockModel.currentSessionQueuedPrompts.last
+                        {
+                            queueEdit = LocalPromptEdit(last)
+                            return nil
+                        }
                         // History navigation must not swallow Up/Down in other text fields.
                         if event.modifierFlags.intersection(editingModifiers).isEmpty,
                             dockModel.isComposerEditing,
@@ -273,7 +296,7 @@ struct ChatComposerView: View {
         let queuesAttachments =
             isSteeringTurn
             && (!model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty
-                || !model.attachedContexts.isEmpty || model.replyQuote != nil)
+                || !model.attachedContexts.isEmpty || model.replyQuote != nil || requiredContext != nil)
         let submitLabel = composerSubmitLabel(
             hasContent: hasComposerContent, queuesAttachments: queuesAttachments, isSteering: isSteeringTurn)
         // An idle composer with a queue left by a stopped turn sends the next one.
@@ -328,12 +351,13 @@ struct ChatComposerView: View {
                 DesktopActions(model: model)
                 ComposerSessionControlView(model: model)
                 PinnedWorkStrip(model: model)
+                ConversationBranchReturn(model: model)
                 if let controlCenter {
                     RunningProcessesStrip(control: controlCenter, model: model, isTurnActive: isResponding)
                 }
 
                 if !queuedPrompts.isEmpty {
-                    QueuedPromptList(model: model, prompts: queuedPrompts)
+                    QueuedPromptList(model: model, prompts: queuedPrompts) { queueEdit = LocalPromptEdit($0) }
                         .dockPadding(.horizontal, 12)
                         .dockPadding(.vertical, 8)
                         .transition(DockMotion.composerTray(reduceMotion: reduceMotion))
@@ -342,6 +366,7 @@ struct ChatComposerView: View {
                 pausedChatTray(canRecover: canResumeLostTurn && model.sessionActionsReady)
 
                 if let quote = model.replyQuote {
+                    if quote.sourceID != nil { ComposerQuoteSource(model: model, quote: quote) }
                     ReplyQuoteChip(quote: quote, showsAuthor: false) { model.replyQuote = nil }
                         .dockPadding(.horizontal, 12)
                         .dockPadding(.vertical, 6)
@@ -372,6 +397,7 @@ struct ChatComposerView: View {
                                 isFocused: isComposerFocused,
                                 onSubmit: submitComposerInput,
                                 onCompletionKey: completions.handleKey,
+                                onInstallInput: { composer.inputView = $0 },
                                 onEmptyReturn: {
                                     guard requiredContext == nil, let returnApprovalID else { return false }
                                     return model.allowOnceFromEmptyComposer(requestID: returnApprovalID)
@@ -383,7 +409,18 @@ struct ChatComposerView: View {
                                 onFirstResponderChanged: { isComposerFirstResponder = $0 },
                                 onDropFiles: stageAttachmentFiles,
                                 onPaste: {
-                                    if !NSEvent.modifierFlags.contains(.shift), model.stageLargePaste() { return true }
+                                    if !NSEvent.modifierFlags.contains(.shift),
+                                        let value = NSPasteboard.general.string(forType: .string),
+                                        let link = LocalPromptLink(value)
+                                    {
+                                        promptLink = link
+                                        return true
+                                    }
+                                    if !NSEvent.modifierFlags.contains(.shift), model.stageLargePaste(onConvert: { id, text in
+                                        convertedPaste = ComposerPasteRecovery(
+                                            id: id, text: String(text.prefix(131073)), draft: composer.text,
+                                            caret: composer.inputView?.selectedRange().location ?? contextCaret)
+                                    }) { return true }
                                     return model.pasteImageFromPasteboard()
                                 },
                                 onFocusChanged: { focused in
@@ -449,13 +486,41 @@ struct ChatComposerView: View {
                         .clipped()
                     }
 
-                    if !model.pendingImages.isEmpty {
+                    if let index = composer.historyIndex { ComposerRecallPreview(model: model, index: index) }
+                    if let paste = convertedPaste, let context = model.attachedContexts.first(where: { $0.id == paste.id }) {
+                        ConvertedPastePreview(paste: paste, unchanged: paste.draft == composer.text) {
+                            guard composer.text == paste.draft, let insertion = paste.insertion,
+                                model.attachedContexts.contains(where: { $0.id == paste.id }) else { return }
+                            composer.pendingCaret = insertion.caret
+                            composer.text = insertion.text
+                            model.removeAttachedContext(context)
+                            convertedPaste = nil
+                            model.requestComposerFocus()
+                        }
+                        .dockFont(.metadata).buttonStyle(.dockSecondary)
+                    }
+                    if model.pendingImages.count > 1 {
+                        HStack {
+                            Button(galleryOpen ? "Collapse images" : "Gallery (\(model.pendingImages.count))") {
+                                withAnimation(DockMotion.disclosure(reduceMotion: reduceMotion)) { galleryOpen.toggle() }
+                            }.buttonStyle(.dockSecondary)
+                            if !galleryOpen {
+                                HStack(spacing: -12) {
+                                    ForEach(model.pendingImages.prefix(4)) { image in
+                                        image.composerThumbnail(maximumPixelSize: 96).frame(width: 36, height: 36)
+                                    }
+                                }
+                                ForEach(model.pendingImages) { ComposerImagePreparation(image: $0) }
+                            }
+                        }
+                    }
+                    if !model.pendingImages.isEmpty && (galleryOpen || model.pendingImages.count == 1) {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(model.pendingImages) { image in
                                     HStack(spacing: 6) {
                                         image.composerThumbnail(maximumPixelSize: 96)
-                                            .frame(width: 32, height: 32)
+                                            .frame(width: galleryOpen ? 84 : 32, height: galleryOpen ? 84 : 32)
                                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                             .overlay {
                                                 if model.extractingImageTextIDs.contains(image.id) {
@@ -463,11 +528,13 @@ struct ChatComposerView: View {
                                                         "Reading image text")
                                                 }
                                             }
-                                        ComposerAttachmentRemoveButton(label: "Remove image") {
+                                        ComposerImagePreparation(image: image)
+                                        ComposerAttachmentRemoveButton(label: "Remove \(image.fileName)") {
                                             model.removePendingImage(image)
                                         }
                                     }
                                     .composerAttachment()
+                                    .transition(DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion))
                                     .contextMenu {
                                         Button("Add Text from Image to Message", icon: .textT) {
                                             Task { await model.stageText(from: image) }
@@ -668,6 +735,15 @@ struct ChatComposerView: View {
                                 .buttonStyle(.dockHover)
                                 .frame(width: 32, height: 32)
                                 .disabled(showStop ? !model.canRequestStop : submitDisabled)
+                                .contextMenu {
+                                    if !showStop && !speechInput.isRecording {
+                                        Button(submitLabel) { submitComposerInput() }.disabled(submitDisabled)
+                                    }
+                                    if let last = queuedPrompts.last {
+                                        Button("Edit last queued (⌥⌘↑)") { queueEdit = LocalPromptEdit(last) }
+                                            .disabled(!composer.atQueueEditBoundary)
+                                    }
+                                }
                                 .accessibilityLabel(
                                     speechInput.isRecording
                                         ? "Send voice prompt" : showStop ? stopLabel : submitLabel
@@ -912,10 +988,25 @@ struct ChatComposerView: View {
 
     private func composerSubmitLabel(hasContent: Bool, queuesAttachments: Bool, isSteering: Bool) -> String {
         if let gateway = composer.peerBotMention?.peerGateway { return "Send to \(gateway.name)" }
-        if hasContent, model.status != .needsClarification, model.hasQueuedOrRedirectingPrompt || queuesAttachments {
-            return "Queue message"
+        let selected = composer.selectedBots
+        let recipients = selected.isEmpty ? botMode.bots.filter { !$0.isHidden } : selected
+        if requiredContext == nil, model.attachedContexts.isEmpty, model.pendingImages.isEmpty,
+            model.pendingPDFURLs.isEmpty, selected.count <= 1,
+            let request = ComposerMentionPresentation.botRelayRequest(in: composer.text, profileIDs: recipients.map(\.id)),
+            let bot = recipients.first(where: { $0.id == request.profileID })
+        {
+            if !model.hasQueuedOrRedirectingPrompt { return "Send to \(bot.name)" }
+        } else if !selected.isEmpty { return "Review Bot message" }
+        if model.status == .needsClarification { return "Answer clarification" }
+        let count = model.currentSessionQueuedPrompts.count
+        if !hasContent && count > 0 { return "Resume" }
+        if model.hasQueuedOrRedirectingPrompt || queuesAttachments
+            || (isSteering && (model.status != .working
+                || ComposerSlashCommand(composer.text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil))
+        {
+            return count > 0 ? "Queue after \(count)" : "Queue message"
         }
-        return isSteering ? DockSkinPresentation.current.steerLabel : DockSkinPresentation.current.submitLabel
+        return isSteering ? "Steer now" : DockSkinPresentation.current.submitLabel
     }
 
     @ViewBuilder
@@ -1449,24 +1540,30 @@ private struct QueuedPromptList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: DockModel
     let prompts: [QueuedPrompt]
+    let edit: (QueuedPrompt) -> Void
     @State private var dropTargetID: UUID?
     @State private var presentationRevision = 0
 
     var body: some View {
         let _ = presentationRevision
         VStack(alignment: .leading, spacing: 6) {
-            Text(
-                prompts.first?.requiresExplicitSend == true
-                    ? "Queued (\(prompts.count)) · Paused"
-                    : "Queued (\(prompts.count)) · Sends when Herm finishes"
-            )
-            .dockFont(.body, weight: .medium)
-            .foregroundStyle(Color.dockMetadataText)
+            let paused = prompts.contains(where: \.isLocallyPaused)
+            HStack {
+                LocalOutboxHeading(
+                    count: prompts.count, paused: paused, held: prompts.first?.requiresExplicitSend == true,
+                    accepted: model.queuedPromptSessionID.flatMap { model.redirectingPrompts[$0] }?.isQueuedByHermes == true
+                        || model.pendingSessionSends.contains { $0.owner == model.composerDraftKey && $0.isQueuedAtGateway })
+                    .dockFont(.body, weight: .medium).foregroundStyle(Color.dockMetadataText)
+                Spacer()
+                Button(paused ? "Resume" : "Pause") { model.setLocalPause(!paused) }
+                    .buttonStyle(.dockSecondary)
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(prompts) { prompt in
+                    ForEach(Array(prompts.enumerated()), id: \.element.id) { index, prompt in
                         HStack(spacing: 8) {
+                            Text("\(index + 1)").monospacedDigit().dockFont(.metadata)
                             ForEach(prompt.images) { image in
                                 image.composerThumbnail(maximumPixelSize: 84)
                                     .frame(width: 28, height: 28)
@@ -1479,14 +1576,12 @@ private struct QueuedPromptList: View {
                                 .lineLimit(2)
                                 .truncationMode(.tail)
                             Spacer(minLength: 0)
-                            rowButton(.pencilSimple, label: "Edit in composer") {
-                                model.editQueuedPrompt(prompt.id)
-                            }
-                            if model.canSteerQueuedPrompt(prompt) {
+                            rowButton(.pencilSimple, label: "Edit queued message") { edit(prompt) }
+                            if !paused && model.canSteerQueuedPrompt(prompt) {
                                 rowButton(.arrowBendDownRight, label: "Steer into the running turn") {
                                     model.steerQueuedPrompt(prompt.id)
                                 }
-                            } else if model.canSendQueuedPromptNow(prompt) {
+                            } else if !paused && model.canSendQueuedPromptNow(prompt) {
                                 rowButton(.arrowUp, label: "Stop the running turn and send this now") {
                                     model.sendQueuedPromptNow(prompt.id)
                                 }
@@ -1496,6 +1591,8 @@ private struct QueuedPromptList: View {
                             }
                         }
                         .draggable(prompt.id.uuidString)
+                        .padding(.top, dropTargetID == prompt.id ? 14 : 0)
+                        .contentShape(Rectangle())
                         .dropDestination(for: String.self) { items, _ in
                             dropTargetID = nil
                             guard let value = items.first, let id = UUID(uuidString: value),
@@ -1511,11 +1608,12 @@ private struct QueuedPromptList: View {
                             }
                         }
                         .contextMenu {
+                            Button("Move into composer") { model.editQueuedPrompt(prompt.id) }
                             Button("Move up", icon: .arrowUp) { model.moveQueuedPrompt(prompt.id, offset: -1) }
                             Button("Move down", icon: .arrowDown) { model.moveQueuedPrompt(prompt.id, offset: 1) }
                         }
                         .transition(
-                            .asymmetric(insertion: .opacity, removal: .move(edge: .top).combined(with: .opacity))
+                            DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion)
                         )
                         .dockPadding(.leading, prompt.images.isEmpty ? 10 : 5)
                         .dockPadding(.trailing, 4)
@@ -1540,6 +1638,7 @@ private struct QueuedPromptList: View {
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
+                        .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: dropTargetID)
                     }
                 }
             }
@@ -1551,7 +1650,8 @@ private struct QueuedPromptList: View {
             Publishers.MergeMany(
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionStorageID),
                 DockModel.change(model.$sessionTranscriptLoadState), DockModel.change(model.$status),
-                DockModel.change(model.$interruptState), DockModel.change(model.$redirectingPrompts))
+                DockModel.change(model.$interruptState), DockModel.change(model.$redirectingPrompts),
+                DockModel.change(model.$pendingSessionSends))
         ) { _ in presentationRevision &+= 1 }
     }
 
