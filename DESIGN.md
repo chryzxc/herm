@@ -3044,6 +3044,10 @@ An explicit refresh can supersede an older background poll after a session mutat
 
 ### Pinned messages
 
+The bookmark editor keeps a short label, optional accent and excerpt offset
+with the existing pin reference. Derive the 160-character excerpt from the
+loaded row; do not save a second copy of the conversation or guess a match.
+
 Message pins are Hermes-owned bookmarks, separate from conversation pins and
 model context. Completed user and assistant messages with verified stored row
 identities offer Pin/Unpin in their existing action row. An unpersisted or
@@ -4981,6 +4985,37 @@ New Bot appears when creation is available. The layout choice persists locally.
 ### Conversation workspace
 
 File delivery rows use a Download icon and keep Open and Open diff labeled.
+
+Number local follow-ups in send order. Drag previews an insertion gap; only
+drop changes order. Edit saves in place, unlike Move into composer. If the
+item started or changed, offer a separate text draft. Edit last queued
+(⌥⌘↑) requires an unselected caret at the start, outside composition and
+completion. Pause and Resume affect only local items in this conversation.
+Show remotely accepted work separately. The send menu and accessible name
+describe the next action, never an anticipated delivery receipt.
+
+Keep editable restores a converted paste of at most 128 KiB at its original
+caret if the draft is unchanged. Show original locates a unique quote in the
+loaded message; the reply note belongs to the outgoing text. Recalled live
+prompts offer text snippets and images separately. Never reopen files from
+history. A thumbnail stack expands in selection order; preparation status
+does not depend on its animation. A pasted local saved-prompt reference
+previews the destination and text before insertion. Clarification card
+answers belong to the current question, not the ordinary draft.
+
+Chat search offers Has draft and Queue paused for loaded sessions on the
+selected gateways. Keep recent rows in place under the pointer while unread
+state changes. Branch in split opens beside the parent, or as a tab at the
+column limit. The child links back to the source message.
+
+Preview navigator events before jumping. Fold related messages from a user
+turn up to a long gap, failure, system notice or live answer. Expand at the
+anchor and reveal hidden jump targets. Use the response outline and Back
+for headings within an answer. Compare only observed saved versions with
+the same stored message identity. Briefly emphasize changed streaming text
+without requesting a scroll. Respect Reduce Motion. Group repeated completed
+steps in the activity ribbon, keep failures visible and expand for the trace.
+Evidence links expose their destination on hover and keyboard focus.
 
 Hermes connection, MCP setup, and catalog install cards appear at the transcript tail while their operation is open. Restore pending operations from the owning session and accept newer snapshots for the same operation. Browser authorization opens only from a card action. Use the same callout, status capsule, and action footer as approval and clarification cards. Name the app in the title for a single sign-in. Show the proposed action and target under the setup header for MCP and catalog requests. Setup choices use the same outlined rows as clarification choices, and decision buttons stack when the pane is narrow. Keep the command or server host visible for review, place supporting diagnostics under Technical details, and keep labels visible above secure fields as the user types. Saved tool results use compact read-only cards alongside the turn’s activity. Add the shared micro spacing above and below each saved tool result. Guided setup uses the same callout treatment, including a skip action when a Hermes Desktop preset or tour needs a different host.
 
