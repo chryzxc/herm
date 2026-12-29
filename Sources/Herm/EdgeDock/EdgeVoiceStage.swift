@@ -487,10 +487,6 @@ struct EdgeVoiceWidget: View {
                 "Preparing speech recognition…"
             } else if waitingForCapture {
                 "Starting microphone…"
-            } else if stage.orbMode == .thinking, model.status == .working, !model.activeToolCalls.isEmpty {
-                "Using tools"
-            } else if stage.orbMode == .transcribing {
-                "Processing speech"
             } else {
                 stage.widgetStatus
             }
