@@ -6186,7 +6186,8 @@ badges reuse the same ancestor status index until the working-tree snapshot chan
 Choose Open Map in the fullscreen header for a temporary board of the active profile's
 indexed chats and outputs. The project picker filters the library, not existing
 cards. Pan the dotted surface or drag a card. Numbered outlines show selection
-order. Links show their relationship when there is space between cards. Ordered selection drives
+order. Deleting a card closes the gap in the numbering and preserves the relative
+order of the other cards. Links show their relationship when there is space between cards. Ordered selection drives
 clusters, region notes, links, comparison and draft attachments. Solid arrows
 show recorded relationships; dashed arrows are manual. Only successful branch
 actions observed during this run provide parent references. Never infer a fork

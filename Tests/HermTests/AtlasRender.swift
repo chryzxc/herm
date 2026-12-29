@@ -148,7 +148,9 @@
             let map = board.add(.output, title: "Trail map", excerpt: "North loop and accessible entry", beside: origin)
             board.record(.output, from: origin, to: draft)
             board.record(.output, from: origin, to: map)
-            board.cards[2].center = CGPoint(x: 520, y: 230)
+            if let center = board.card(map)?.center {
+                board.move(map, by: CGSize(width: 520 - center.x, height: 230 - center.y), scale: 1)
+            }
             board.selection = [draft, map]
             board.updateAnnotation("Mark the accessible entrance.", for: map)
             _ = board.annotate("Review together before printing")

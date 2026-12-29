@@ -207,7 +207,7 @@ struct AtlasCanvas<Thumbnail: View>: View {
     }
 
     private func tile(_ card: ArtifactAtlas.Card, view: AtlasCamera) -> some View {
-        let order = board.selection.firstIndex(of: card.id)
+        let order = board.selectionOrder[card.id]
         return Button {
             if order == nil { board.selection.append(card.id) } else { board.selection.removeAll { $0 == card.id } }
         } label: {
@@ -217,15 +217,17 @@ struct AtlasCanvas<Thumbnail: View>: View {
         .focused($focused, equals: card.id)
         .focusEffectDisabled()
         .onMoveCommand { direction in
-            guard let index = board.cards.firstIndex(where: { $0.id == card.id }) else { return }
+            guard board.card(card.id) != nil else { return }
             camera = view
-            switch direction {
-            case .up: board.cards[index].center.y -= 12
-            case .down: board.cards[index].center.y += 12
-            case .left: board.cards[index].center.x -= 12
-            case .right: board.cards[index].center.x += 12
-            default: break
-            }
+            let step: CGSize =
+                switch direction {
+                case .up: CGSize(width: 0, height: -12)
+                case .down: CGSize(width: 0, height: 12)
+                case .left: CGSize(width: -12, height: 0)
+                case .right: CGSize(width: 12, height: 0)
+                default: .zero
+                }
+            board.move(card.id, by: step, scale: 1)
         }
         .onKeyPress(.return) {
             preview(card.id)

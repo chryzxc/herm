@@ -49,25 +49,43 @@ struct ArtifactAtlas {
         let detail: String
     }
 
-    var cards: [Card] = []
+    private(set) var cards: [Card] = []
+    // Edges and regions resolve both endpoints on every pan and drag. Moving a card keeps its slot.
+    private var positions: [UUID: Int] = [:]
     private(set) var edges: [Edge] = []
-    var selection: [UUID] = []
+    var selection: [UUID] = [] {
+        didSet {
+            selectionOrder = Dictionary(
+                selection.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+    private(set) var selectionOrder: [UUID: Int] = [:]
     private(set) var regions: [UUID: Set<UUID>] = [:]
     var selected: [Card] { selection.compactMap(card) }
-    func card(_ id: UUID) -> Card? { cards.first { $0.id == id } }
+    func card(_ id: UUID) -> Card? { positions[id].map { cards[$0] } }
 
     var bounds: CGRect {
         cards.reduce(CGRect.null) { $0.union($1.frame) }.insetBy(dx: -12, dy: -12)
     }
 
     mutating func move(_ id: UUID, by translation: CGSize, scale: CGFloat) {
-        guard scale.isFinite, scale > 0, let index = cards.firstIndex(where: { $0.id == id }) else { return }
+        guard scale.isFinite, scale > 0, let index = positions[id] else { return }
         cards[index].center.x += translation.width / scale
         cards[index].center.y += translation.height / scale
     }
 
+    mutating func rename(_ id: UUID, to title: String) {
+        guard let index = positions[id] else { return }
+        cards[index].title = title
+    }
+
+    mutating func togglePin(_ id: UUID) {
+        guard let index = positions[id] else { return }
+        cards[index].pinned.toggle()
+    }
+
     mutating func updateAnnotation(_ text: String, for id: UUID) {
-        guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = positions[id] else { return }
         if cards[index].kind == .region {
             cards[index].title = text
         } else {
@@ -89,13 +107,16 @@ struct ArtifactAtlas {
         }
         let item = Card(kind: kind, title: title, excerpt: excerpt, reference: reference, center: point)
         cards.append(item)
+        positions[item.id] = index
         return item.id
     }
 
     mutating func remove(_ id: UUID) {
+        guard let index = positions.removeValue(forKey: id) else { return }
         regions[id] = nil
         for key in regions.keys { regions[key]?.remove(id) }
-        cards.removeAll { $0.id == id }
+        cards.remove(at: index)
+        for slot in index..<cards.count { positions[cards[slot].id] = slot }
         selection.removeAll { $0 == id }
         edges.removeAll { $0.from == id || $0.to == id }
     }
@@ -135,9 +156,9 @@ struct ArtifactAtlas {
     }
 
     mutating func cluster(_ name: String) {
-        guard let origin = selected.first?.center else { return }
+        guard let origin = selection.lazy.compactMap(card).first?.center else { return }
         for (offset, id) in selection.enumerated() {
-            guard let index = cards.firstIndex(where: { $0.id == id }) else { continue }
+            guard let index = positions[id] else { continue }
             cards[index].group = name
             cards[index].center = CGPoint(
                 x: origin.x + CGFloat(offset % 3) * 238, y: origin.y + CGFloat(offset / 3) * 132)
@@ -145,8 +166,10 @@ struct ArtifactAtlas {
     }
 
     var canCite: Bool {
-        selected.count == 2 && selected.last?.kind == .finding
-            && [.source, .quote, .answer, .output].contains(selected[0].kind)
+        guard selection.count == 2, let source = card(selection[0]), card(selection[1])?.kind == .finding else {
+            return false
+        }
+        return [.source, .quote, .answer, .output].contains(source.kind)
     }
 
     mutating func connect(_ relation: Relation) {
@@ -166,18 +189,20 @@ struct ArtifactAtlas {
 
     mutating func unlink(_ id: UUID) { edges.removeAll { $0.id == id && !$0.relation.recorded } }
 
-    func citations(_ id: UUID) -> [Edge] {
-        edges.filter { $0.to == id && ($0.relation.evidence || $0.relation == .citation) }
-    }
-
     var unsourced: [UUID] {
-        cards.filter { $0.kind == .finding && citations($0.id).isEmpty }.map(\.id)
+        let cited = Set(edges.lazy.filter { $0.relation.evidence || $0.relation == .citation }.map(\.to))
+        return cards.compactMap { $0.kind == .finding && !cited.contains($0.id) ? $0.id : nil }
     }
 
     var summary: String {
+        guard !selection.isEmpty else { return "" }
+        let citations = Dictionary(
+            grouping: edges.lazy.filter {
+                ($0.relation.evidence || $0.relation == .citation) && selectionOrder[$0.to] != nil
+            }, by: \.to)
         var notes: [String] = []
         let lines = selected.map { item in
-            let markers = citations(item.id).compactMap { edge -> String? in
+            let markers = (citations[item.id] ?? []).compactMap { edge -> String? in
                 guard let source = card(edge.from) else { return nil }
                 let marker = "[\(notes.count + 1)]"
                 notes.append(
@@ -192,12 +217,12 @@ struct ArtifactAtlas {
     }
 
     var context: String {
-        let links = edges.filter { selection.contains($0.from) && selection.contains($0.to) }.compactMap { edge in
+        let links = edges.filter { selectionOrder[$0.from] != nil && selectionOrder[$0.to] != nil }.compactMap { edge in
             guard let a = card(edge.from), let b = card(edge.to) else { return nil as String? }
             return "\(a.title) → \(edge.relation.rawValue) → \(b.title) \(edge.detail)"
         }
         let notes = regions.compactMap { key, members -> String? in
-            guard !members.isEmpty, members.isSubset(of: selection), !selection.contains(key),
+            guard !members.isEmpty, members.allSatisfy({ selectionOrder[$0] != nil }), selectionOrder[key] == nil,
                 let region = card(key)
             else { return nil }
             return "Region: \(region.title)"

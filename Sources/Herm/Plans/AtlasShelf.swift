@@ -125,9 +125,7 @@ struct AtlasShelf: View {
                 }
             }.buttonStyle(.dockSecondary).help("Select this version for the board or a new draft")
             Button(pinned(record) ? "Unpin" : "Pin") {
-                if let id = place(record), let index = sources.board.cards.firstIndex(where: { $0.id == id }) {
-                    sources.board.cards[index].pinned.toggle()
-                }
+                if let id = place(record) { sources.board.togglePin(id) }
             }.buttonStyle(.dockSecondary)
             if model.sharesMacWorkspace, let file = record.inspectorFileURL {
                 Button {

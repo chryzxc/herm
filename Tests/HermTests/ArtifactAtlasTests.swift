@@ -17,6 +17,7 @@ import Foundation
 
 private func verifyAtlas() {
     verifyNavigation()
+    verifyCardPositions()
     var board = ArtifactAtlas()
     let claim = board.add(.finding, title: "Lower latency")
     let source = board.add(.source, title: "Trial", excerpt: "14 ms", reference: "report #4")
@@ -64,6 +65,26 @@ private func verifyAtlas() {
         board.unlink(edge.id)
         precondition(board.edges.contains { $0.id == edge.id })
     }
+}
+
+private func verifyCardPositions() {
+    var board = ArtifactAtlas()
+    let first = board.add(.chat, title: "First")
+    let middle = board.add(.finding, title: "Middle")
+    let last = board.add(.output, title: "Last")
+    board.selection = [last, middle, first]
+    let original = board
+    board.remove(middle)
+    board.rename(last, to: "Updated")
+    board.togglePin(last)
+    precondition(board.selectionOrder == [last: 0, first: 1])
+    precondition(board.selected.map(\.title) == ["Updated", "First"])
+    precondition(board.card(last)?.pinned == true && board.card(middle) == nil)
+    precondition(original.card(last)?.title == "Last" && original.card(middle) != nil)
+    board.remove(first)
+    let next = board.add(.question, title: "Next")
+    precondition(board.cards.map(\.id) == [last, next])
+    precondition(board.card(last)?.title == "Updated" && board.card(next)?.title == "Next")
 }
 
 private func verifyNavigation() {

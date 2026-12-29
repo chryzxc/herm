@@ -263,8 +263,8 @@ struct AtlasWorkspace: View {
                     Button("Contradicts") { sources.board.connect(.contradicts) }.disabled(!board.canCite)
                 }.disabled(selected.count != 2)
                 Button("Rename") {
-                    if let index = sources.board.cards.firstIndex(where: { $0.id == selected.first?.id }) {
-                        sources.board.cards[index].title = note
+                    if let card = selected.first {
+                        sources.board.rename(card.id, to: note)
                         note = ""
                     }
                 }.buttonStyle(.dockSecondary).disabled(note.isEmpty || selected.count != 1)
