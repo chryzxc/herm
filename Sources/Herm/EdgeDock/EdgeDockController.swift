@@ -2184,7 +2184,10 @@ final class EdgeNotchState: ObservableObject {
     }
 
     var recoverableDrafts: [QuickDraftRecord] {
-        draftStore.records.filter { $0.savedName == nil && $0.destination.profileID == quickProfileID }.sorted {
+        draftStore.records.filter {
+            $0.savedName == nil && $0.destination.profileID == (quickTarget?.profileID ?? quickProfileID)
+                && $0.destination.gatewayID == quickGatewayID
+        }.sorted {
             $0.updatedAt > $1.updatedAt
         }
     }
@@ -2220,6 +2223,8 @@ final class EdgeNotchState: ObservableObject {
 
     func restoreQuickDraft(_ record: QuickDraftRecord) {
         guard !quickSending, quickPreparing == 0 else { return }
+        guard record.destination.profileID == (quickTarget?.profileID ?? quickProfileID),
+            record.savedName != nil || record.destination.gatewayID == quickGatewayID else { return }
         if record.savedName != nil {
             guard !quickNeedsReview else {
                 quickResult = "Review the interrupted draft before inserting a saved prompt."
@@ -2363,6 +2368,13 @@ final class EdgeNotchState: ObservableObject {
         }
     }
 
+    func removeQuickSource(at index: Int, matching text: String) {
+        guard !quickSending, !quickNeedsReview, quickSources.indices.contains(index), quickSources[index] == text
+        else { return }
+        quickSources.remove(at: index)
+        saveQuickDraft()
+    }
+
     func removeQuickFile(_ file: QuickDraftFile) {
         guard !quickSending, !quickNeedsReview, !file.uploaded else { return }
         quickFiles.removeAll { $0.id == file.id }
@@ -2459,7 +2471,7 @@ final class EdgeNotchState: ObservableObject {
         quickNeedsReview = false
         applyingDraft = false
         let key = captureRecord().destination.key
-        if let record = draftStore.records.first(where: { $0.savedName == nil && $0.destination.key == key }) {
+        if target != nil, let record = recoverableDrafts.first(where: { $0.destination.key == key }) {
             restoreQuickDraft(record)
             quickReplyTask = task
         }

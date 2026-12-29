@@ -1903,7 +1903,7 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   read explicitly shows "Kanban is unavailable" when no cards are cached.
 - The footer holds Quick message and Open Herm actions. Quick message replaces
   the preview with a compact drafting panel. Entering Quick message starts a
-  new session, even when another chat is selected or busy; acknowledged sends keep
+  new session, even when another chat is selected or busy. Continue previews the latest draft in the same profile and gateway; Start fresh leaves its saved copy alone. Acknowledged sends keep
   that destination for follow-ups until the user chooses another destination.
   Each session row also has Reply, which opens a composer beneath that row
   and captures the session identity and profile. Command-Return submits either
