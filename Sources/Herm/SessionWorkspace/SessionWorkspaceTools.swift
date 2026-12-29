@@ -3,6 +3,7 @@ import Combine
 import SwiftUI
 
 struct TerminalMenuActions {
+    var openRepository: (() -> Void)?
     var openLink: ((URL) -> Void)?
     var commands: () -> [WorkspaceAction] = { [] }
 }
@@ -162,7 +163,12 @@ struct SessionTerminalView: View {
                     finding = true
                 }.keyboardShortcut("f", modifiers: .command)
                 if backend.mode == .local {
-                    LocalServersMenu(processIDs: terminalTabs.sessions.map(\.shellProcessID), active: discoveryActive)
+                    LocalServersMenu(
+                        processIDs: [terminal.shellProcessID], active: discoveryActive,
+                        focusTerminal: {
+                            let view = terminal.emulator.view
+                            view.window?.makeFirstResponder(view)
+                        }, openRepository: menuActions.openRepository, openPreview: menuActions.openLink)
                 }
                 DockMenu {
                     Button("Find error lines", icon: .warning) { errors = true; finding = true }

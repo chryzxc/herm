@@ -181,6 +181,14 @@ struct SessionInspector: View {
         return VerificationRecipeBuilder.make(facts: control.projectFacts, repository: workflow.repository)
     }
 
+    private var previewMenuActions: TerminalMenuActions {
+        var actions = terminalMenuActions
+        if matchingRepositoryID != nil, sessionProjectIsBound, model.sharesMacWorkspace {
+            actions.openRepository = { reopen(.changes) }
+        }
+        return actions
+    }
+
     private var matchingRepositoryID: String? {
         guard workflow.repository.path == sessionRepositoryPath, workflow.repository.isGitRepository else { return nil }
         return workflow.repository.repositoryID
@@ -591,7 +599,7 @@ struct SessionInspector: View {
                 workspaceKey: WorkspaceIdentity.terminalSession(model) + ":extra:" + extra.id.uuidString,
                 workspaceOwner: WorkspaceIdentity.terminalSession(model),
                 backend: model.gatewaySettings, conversation: model,
-                menuActions: terminalMenuActions
+                menuActions: previewMenuActions
             )
         }
     }
@@ -1313,7 +1321,7 @@ struct SessionInspector: View {
                     workspaceKey: WorkspaceIdentity.terminalSession(model),
                     workspaceOwner: WorkspaceIdentity.terminalSession(model),
                     backend: model.gatewaySettings, conversation: model,
-                    menuActions: terminalMenuActions
+                    menuActions: previewMenuActions
                 )
             }
         case .browser:

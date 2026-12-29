@@ -6128,6 +6128,9 @@ Group the Copy hash and Open on GitHub icons beside the commit identifier.
   keep line lengths and error positions only, never text or replayable input.
 - Compare open terminals by host, transport, shell and start folder. Never
   enumerate environment variables, credentials or user profiles.
+- Previews lists reachable listeners from the active shell. Each endpoint
+  opens its preview, refocuses the shell or reveals the bound repository.
+  Failed refreshes mark retained entries stale and disable preview navigation.
 - **Attach to chat** adds only the selected terminal output to the owning chat’s
   draft. Local, SSH and gateway terminals share a 32 KiB excerpt limit and mark
   truncated output. In local terminals, **Open in Herm** sends an HTTP(S) link
