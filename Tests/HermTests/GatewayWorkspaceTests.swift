@@ -541,6 +541,12 @@ struct GatewayWorkspaceTests {
             Data(count: HermesInlinePreview.maxImageBytes + 1)
         }
         #expect(large == html)
+        let repeated = String(repeating: #"<img src="a.png">"#, count: 5)
+        let bounded = await HermesInlinePreview.embedImages(repeated, file: "/w/page.html") { _ in
+            Data(count: HermesInlinePreview.maxImageBytes / 2)
+        }
+        #expect(bounded.components(separatedBy: "data:image/png").count == 3)
+        #expect(bounded.components(separatedBy: #"src="a.png""#).count == 4)
     }
 
     @Test func gatewayFileCopyKeepsItsNameAndBytes() async throws {

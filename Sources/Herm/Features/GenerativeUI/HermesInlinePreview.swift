@@ -67,7 +67,7 @@ enum HermesInlinePreview {
     ) async -> String {
         let folder = (file as NSString).deletingLastPathComponent
         let tag = #/(<img\b[^>]*?\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)')/#.ignoresCase()
-        var embedded: [String: String?] = [:]
+        var embedded: [String: (url: String, size: Int)?] = [:]
         var remaining = maxImageBytes
         var output = ""
         var end = html.startIndex
@@ -78,14 +78,16 @@ enum HermesInlinePreview {
             if embedded[image.path] == nil, embedded.count < maxImages {
                 let data = try? await read(image.path)
                 if let data, !data.isEmpty, data.count <= remaining {
-                    remaining -= data.count
-                    embedded[image.path] = .some("data:\(image.mime);base64,\(data.base64EncodedString())")
+                    embedded[image.path] = .some(
+                        ("data:\(image.mime);base64,\(data.base64EncodedString())", data.count))
                 } else {
                     embedded[image.path] = .some(nil)
                 }
             }
-            guard let value = embedded[image.path] ?? nil else { continue }
-            output += html[end..<match.range.lowerBound] + match.output.1 + "\"\(value)\""
+            // Every use adds another copy to the page, so repeats spend the budget too.
+            guard let value = embedded[image.path] ?? nil, value.size <= remaining else { continue }
+            remaining -= value.size
+            output += html[end..<match.range.lowerBound] + match.output.1 + "\"\(value.url)\""
             end = match.range.upperBound
         }
         return output + html[end...]
