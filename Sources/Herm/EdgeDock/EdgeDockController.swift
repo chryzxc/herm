@@ -1561,6 +1561,7 @@ final class EdgeDockController: NSObject {
         }
         if !hovering {
             state.decisionGlimpse = incoming
+            if let notice { state.interruptions.presentedUpdate(notice) }
             // Updates landing while one is showing join it rather than replace it.
             if !state.showingAnnouncement {
                 state.announcesTasks = false
@@ -3209,7 +3210,7 @@ struct EdgeNotchView: View {
             EdgeQuotaToolbar(control: controlCenter)
         } else {
             HStack(spacing: DockSpacing.control) {
-                EdgeQuietMenu(coordinator: state.interruptions) {
+                EdgeQuietMenu(coordinator: state.interruptions, open: onOpenDigest) {
                     onQuickMessageFocus(false)
                     state.showingDigest = true
                 }

@@ -2,6 +2,18 @@ import Testing
 @testable import Herm
 
 @MainActor struct CompletionDigestTests {
+    @Test func laterKeepsTheOriginalNoticeAndIgnoresReplacements() {
+        let coordinator = HermInterruptionCoordinator()
+        let first = HermNotice(kind: .quota, source: .quota, profileID: nil, sourceID: "provider", eventID: "one")
+        let second = HermNotice(kind: .completion, source: .routine, profileID: nil, sourceID: "job", eventID: "two")
+        coordinator.presentedUpdate(first)
+        coordinator.presentedUpdate(second)
+        coordinator.deferUpdate(first)
+        #expect(coordinator.entries.isEmpty)
+        coordinator.deferUpdate(second)
+        #expect(coordinator.entries == [second])
+    }
+
     @Test func isolatesEventsAndDoesNotDeferApprovals() {
         let coordinator = HermInterruptionCoordinator()
         coordinator.toggleCompletionDigest()

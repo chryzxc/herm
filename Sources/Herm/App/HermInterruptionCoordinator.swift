@@ -76,6 +76,18 @@ final class HermInterruptionCoordinator: ObservableObject {
     private var admittedChannels = Set<String>()
     @Published private(set) var quiet = false
     @Published private(set) var digestCompletions = false
+    @Published private(set) var latestUpdate: HermNotice?
+
+    func presentedUpdate(_ notice: HermNotice) {
+        guard !notice.kind.blocking, !notice.sourceID.isEmpty, !notice.eventID.isEmpty else { return }
+        latestUpdate = notice
+    }
+
+    func deferUpdate(_ notice: HermNotice) {
+        guard latestUpdate == notice else { return }
+        latestUpdate = nil
+        collect(notice)
+    }
 
     func toggleCompletionDigest() {
         digestCompletions.toggle()
@@ -151,23 +163,25 @@ final class HermInterruptionCoordinator: ObservableObject {
         if quiet, let expiry, expiry <= now() { end() }
     }
 
+    private func collect(_ notice: HermNotice) {
+        let key = notice.kind == .completion && !notice.eventID.isEmpty
+            ? HermNotice.failureKey(gatewayID: notice.gatewayID, profileID: notice.profileID, owner: notice.eventID)
+            : notice.id
+        guard !seen.contains(key), !seen.contains(notice.id) else { return }
+        seen.append(key)
+        if seen.count > 500 { seen.removeFirst(seen.count - 500) }
+        entries.append(notice)
+        if entries.count > 50 {
+            entries.removeFirst()
+            overflow += 1
+        }
+        persist()
+    }
+
     func admit(_ notice: HermNotice, channel: Channel) -> Bool {
         expireIfNeeded()
         if (quiet && !notice.kind.blocking) || (digestCompletions && notice.kind == .completion) {
-            let key = notice.kind == .completion && !notice.eventID.isEmpty
-                ? HermNotice.failureKey(gatewayID: notice.gatewayID, profileID: notice.profileID, owner: notice.eventID)
-                : notice.id
-            if !seen.contains(key), !seen.contains(notice.id) {
-                seen.append(key)
-                if seen.count > 500 { seen.removeFirst(seen.count - 500) }
-                entries.append(notice)
-                if entries.count > 50 {
-                    entries.removeFirst()
-                    overflow += 1
-                }
-                persist()
-                DebugLog.write("workflow: ordinary notice suppressed")
-            }
+            collect(notice)
             return false
         }
         guard channel != .record else { return false }
@@ -184,10 +198,12 @@ final class HermInterruptionCoordinator: ObservableObject {
     }
 
     func review(_ id: String) {
+        if latestUpdate?.id == id { latestUpdate = nil }
         entries.removeAll { $0.id == id }
         persist()
     }
     func markUnavailable(_ id: String) {
+        if latestUpdate?.id == id { latestUpdate?.unavailable = true }
         if let index = entries.firstIndex(where: { $0.id == id }) {
             entries[index].unavailable = true
             persist()

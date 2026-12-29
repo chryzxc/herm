@@ -2,10 +2,21 @@ import SwiftUI
 
 struct EdgeQuietMenu: View {
     @ObservedObject var coordinator: HermInterruptionCoordinator
+    let open: (HermNotice) -> Void
     let showDigest: () -> Void
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             DockMenu(anchor: .point(.bottomTrailing)) {
+                if let notice = coordinator.latestUpdate {
+                    let gateway = notice.gatewayID.map { GatewayWorkspaces.shared.workspace($0)?.settings.name ?? $0 }
+                        ?? "Primary gateway"
+                    DockMenuSection("\(notice.kind.title) · \(notice.createdAt.formatted())") {
+                        Button("Open source · \(notice.source.rawValue) · \(gateway)") { open(notice) }
+                            .disabled(notice.unavailable && !notice.canCheckCompletedSession)
+                        Button("Later · Save to digest") { coordinator.deferUpdate(notice) }
+                    }
+                    Divider()
+                }
                 if coordinator.quiet {
                     Button {
                         coordinator.end()
@@ -45,7 +56,7 @@ struct EdgeQuietMenu: View {
             .fixedSize()
             .help(Self.title(quiet: coordinator.quiet, expiry: coordinator.expiry, now: context.date))
             .accessibilityLabel(
-                coordinator.quiet ? "Quiet period active. Manage interruptions" : "Start a quiet period")
+                coordinator.quiet ? "Quiet period active. Manage interruptions" : "Recent update, digest and quiet periods")
         }
     }
 
