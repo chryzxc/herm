@@ -8,12 +8,15 @@ struct SessionSubagentJournalRequest: Equatable {
 
 enum SessionSubagentJournalProjection {
     enum Group: Int, CaseIterable {
-        case running, failed, waiting, notCurrent, finished
+        case running, failed, blocked, waiting, notCurrent, cancelled, interrupted, finished
 
         var title: String {
             switch self {
             case .running: "Running"
             case .failed: "Failed"
+            case .blocked: "Blocked"
+            case .cancelled: "Cancelled"
+            case .interrupted: "Interrupted"
             case .waiting: "Waiting"
             case .notCurrent: "Status not current"
             case .finished: "Finished"
@@ -25,10 +28,17 @@ enum SessionSubagentJournalProjection {
                 .replacingOccurrences(of: "-", with: "_").replacingOccurrences(of: " ", with: "_")
             switch status {
             case "failed", "error": self = .failed
+            case "blocked": self = .blocked
+            case "cancelled", "canceled": self = .cancelled
+            case "interrupted", "aborted": self = .interrupted
             case "queued", "pending", "waiting", "needs_approval", "needs_clarification": self = .waiting
             case "stale", "unknown", "not_current": self = .notCurrent
             default:
-                if AgentActivityPresentation.isActiveStatus(worker.status) {
+                if DockModel.canonicalAgentStatus(status) == "interrupted" {
+                    self = .interrupted
+                } else if DockModel.canonicalAgentStatus(status) == "error" {
+                    self = .failed
+                } else if AgentActivityPresentation.isActiveStatus(worker.status) {
                     self = .running
                 } else {
                     self = DockModel.isTerminalAgentStatus(status) ? .finished : .notCurrent
@@ -110,6 +120,8 @@ enum SessionSubagentJournalProjection {
                 case "subagent.thinking": (title, detail) = ("Thinking started", nil)
                 case "subagent.thinking.complete": (title, detail) = ("Thinking finished", nil)
                 case "subagent.complete": (title, detail) = ("Worker finished", nil)
+                case "subagent.cancelled", "subagent.canceled": (title, detail) = ("Worker cancelled", event.text)
+                case "subagent.interrupt", "subagent.interrupted": (title, detail) = ("Worker interrupted", event.text)
                 case "subagent.error": (title, detail) = ("Worker reported an error", event.text)
                 default: return nil
                 }
@@ -173,9 +185,12 @@ struct SessionSubagentJournal: View {
     var allowsExpand = true
     let onViewTimeline: (String, String) -> Void
     @State private var selectedID: String?
+    @State private var networkWidth: CGFloat?
+    @GestureState private var dragWidth: CGFloat = 0
     @State private var openEvent: String?
     @State private var query = ""
     private enum Page { case overview, activity, files }
+    @State private var conversationKey: SessionSubagentArchive.Key?
     @State private var page = Page.overview
     private var showsActivity: Bool { page == .activity }
     @State private var showsBrief = false
@@ -232,7 +247,8 @@ struct SessionSubagentJournal: View {
     private var workers: [HermesSubagent] { SessionSubagentJournalProjection.ordered(trace.journalWorkers) }
     private var selected: HermesSubagent? {
         let id = selectedID ?? request.workerID
-        return id.flatMap { id in workers.first { $0.id == id } } ?? workers.first
+        guard let id else { return workers.first }
+        return workers.first { $0.id == id }
     }
 
     var body: some View {
@@ -253,11 +269,20 @@ struct SessionSubagentJournal: View {
                 journal(selected)
             } else if trace.isLoading {
                 DockLoadingState(title: "Loading subagents…").dockPadding(DockSpacing.inspectorInset)
+            } else if let first = workers.first {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("The selected worker is no longer available.")
+                    Button("Show other workers") { select(first.id) }.buttonStyle(.dockLink)
+                }.dockPadding(DockSpacing.inspectorInset)
             } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("No subagents available").dockFont(.body, weight: .semibold)
-                    Text("Hermes has not supplied workers for this session.")
-                        .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                DockEmptyState(
+                    title: trace.connected ? "No subagents yet" : "Worker history unavailable",
+                    detail: trace.connected
+                        ? "Ask the agent to delegate a task in this chat. Its workers and handoffs will appear here."
+                        : "Reconnect the gateway to see current activity.", icon: .gitBranch
+                ) {
+                    Button("Check again") { trace.observe(model, readsJournalWorkers: true) }
+                        .buttonStyle(.dockLink).disabled(!isVisible)
                 }
                 .dockPadding(DockSpacing.inspectorInset)
             }
@@ -337,6 +362,7 @@ struct SessionSubagentJournal: View {
     }
 
     private func select(_ id: String?) {
+        conversationKey = nil
         query = ""
         selectedID = id
         page = .overview
@@ -352,6 +378,9 @@ struct SessionSubagentJournal: View {
         let group = SessionSubagentJournalProjection.Group(worker)
         return GeometryReader { geometry in
             let wide = geometry.size.width >= 720
+            let maximum = geometry.size.width - 360
+            let base = min(maximum, networkWidth ?? min(420, geometry.size.width * 0.44))
+            let width = max(280, min(maximum, base + dragWidth))
             let listHeight: CGFloat? = wide ? nil : max(64, geometry.size.height * 0.47 - 68)
             let layout =
                 wide
@@ -368,10 +397,32 @@ struct SessionSubagentJournal: View {
                         workerMap(worker, listHeight: listHeight)
                     }
                 }
-                .frame(width: wide ? min(390, geometry.size.width * 0.44) : nil)
+                .frame(width: wide ? width : nil)
+                .overlay(alignment: .trailing) {
+                    if wide { resizeHandle(base: base, maximum: maximum) }
+                }
                 details(worker, prepared: prepared, group: group)
             }
         }
+    }
+
+    private func resizeHandle(base: CGFloat, maximum: CGFloat) -> some View {
+        Rectangle().fill(dragWidth == 0 ? Color.dockBorder : Color.dockAccent)
+            .frame(width: dragWidth == 0 ? 3 : 5, height: 36)
+            .frame(width: 10).frame(maxHeight: .infinity).contentShape(Rectangle())
+            .modifier(ColumnResizeCursor())
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($dragWidth) { value, state, _ in state = value.translation.width }
+                    .onEnded { value in networkWidth = min(maximum, max(280, base + value.translation.width)) }
+            )
+            .onTapGesture(count: 2) { networkWidth = nil }
+            .help("Drag to resize the worker network. Double-click to reset.")
+            .accessibilityElement().accessibilityLabel("Worker network width")
+            .accessibilityValue("\(Int(base)) points")
+            .accessibilityAdjustableAction { direction in
+                networkWidth = min(maximum, max(280, base + (direction == .increment ? 20 : -20)))
+            }
     }
 
     private func controls(workerID: String? = nil, timeline row: SessionTraceRow? = nil) -> some View {
@@ -398,6 +449,18 @@ struct SessionSubagentJournal: View {
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 controls(workerID: worker.id, timeline: prepared?.workerRow)
+                if let key = archiveKey {
+                    Button("Open worker conversation") { conversationKey = key }
+                        .buttonStyle(.dockLink)
+                        .popover(
+                            isPresented: Binding(
+                                get: { conversationKey == key }, set: { if !$0 { conversationKey = nil } }
+                            )
+                        ) {
+                            conversation(key).dockPadding(14).frame(width: 420, height: 360).dockMenuSurface()
+                        }
+                        .onChange(of: key) { _, _ in conversationKey = nil }
+                }
                 if let botMode, let profile = worker.profileID {
                     DockObservedPane(model: botMode) { roster in
                         let bot = roster.botsByID[profile]
@@ -429,12 +492,43 @@ struct SessionSubagentJournal: View {
         }
     }
 
+    private func conversation(_ key: SessionSubagentArchive.Key) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Worker conversation · Read only").dockFont(.body, weight: .semibold)
+            if key != archiveKey || !trace.connected {
+                Text("Conversation unavailable")
+            } else if case .success(let page) = storedArchive {
+                if page.partial { Text("Latest messages only").foregroundStyle(Color.dockSecondaryText) }
+                if page.messages.isEmpty { Text("No recorded messages") }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(page.messages.indices, id: \.self) { index in
+                            let message = page.messages[index]
+                            Divider()
+                            Text(message.author).dockFont(.metadata, weight: .medium)
+                            Text(verbatim: message.text).textSelection(.enabled)
+                        }
+                    }
+                }
+            } else if case .failure = storedArchive {
+                Text("Conversation unavailable")
+                Button("Retry") {
+                    archive = nil
+                    reloadArchive &+= 1
+                }.buttonStyle(.dockSecondary)
+            } else {
+                DockLoadingState(title: "Reading conversation…")
+            }
+        }
+        .dockFont(.body).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
     private func workerMap(
         _ worker: HermesSubagent, listHeight: CGFloat?, bots: [String: BotSummary] = [:], avatars: [String: Data] = [:]
     ) -> some View {
         SessionSubagentMap(
             workers: workers, selection: worker.id, connected: trace.connected, bots: bots, avatars: avatars,
-            listHeight: listHeight, select: select)
+            listHeight: listHeight, activity: trace.journalActivity, select: select)
     }
 
     private func overview(_ worker: HermesSubagent, history: SessionSubagentJournalProjection.History?) -> some View {

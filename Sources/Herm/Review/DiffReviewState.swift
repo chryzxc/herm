@@ -74,21 +74,38 @@ final class DiffReviewState: ObservableObject {
         notesSubscription = self.revisionNotes.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
     @Published private(set) var editingNoteID: UUID?
+    @Published private(set) var replacingAnchor = false
+
+    func replaceAnchor(of original: RevisionNote) {
+        guard var draft = pendingNote, draft.path == original.path, editingNoteID == nil else { return }
+        draft.id = original.id
+        draft.disposition = original.disposition
+        pendingNote = draft
+        editingNoteID = original.id
+        replacingAnchor = true
+        note = original.text
+    }
     /// Bumped per begin/edit so a closing popover only discards the draft it opened.
     private(set) var noteGeneration = 0
 
-    func beginNote(selection: DiffSelection, documentID: String, path: String, comparison: DiffComparisonIdentity?) {
+    func beginNote(
+        selection: DiffSelection, documentID: String, path: String, comparison: DiffComparisonIdentity?,
+        lines: [DiffLine] = []
+    ) {
         guard selection.first != nil else {
             contextError = "Select a source line before adding a revision note."
             return
         }
         noteGeneration += 1
+        replacingAnchor = false
         pendingNote = RevisionNote(
-            documentID: documentID, path: path, selection: selection, text: "", comparison: comparison)
+            documentID: documentID, path: path, selection: selection, text: "", comparison: comparison,
+            anchorWindow: lines.isEmpty ? nil : RevisionAnchor(selection: selection, lines: lines))
         note = ""
         editingNoteID = nil
     }
     func editNote(_ value: RevisionNote) {
+        replacingAnchor = false
         noteGeneration += 1
         pendingNote = value
         editingNoteID = value.id
@@ -98,6 +115,7 @@ final class DiffReviewState: ObservableObject {
         if generation == noteGeneration { cancelNote() }
     }
     func cancelNote() {
+        replacingAnchor = false
         pendingNote = nil
         editingNoteID = nil
         note = ""
@@ -116,10 +134,19 @@ final class DiffReviewState: ObservableObject {
                 noteError = "This note was removed elsewhere. Your edited text is kept; copy it before closing."
                 return false
             }
-            notes[index].text = value.text
+            if replacingAnchor {
+                guard value.documentID == activeSourceIdentity else {
+                    noteError = "The source changed. Select the new location again."
+                    return false
+                }
+                value.disposition = notes[index].disposition
+                notes[index] = value
+            } else {
+                notes[index].text = value.text
+            }
         } else {
             guard notes.count < 100 else {
-                noteError = "You have 100 notes. Send or remove some before adding another."
+                noteError = "You have 100 notes. Remove some before adding another."
                 return false
             }
             notes.append(value)

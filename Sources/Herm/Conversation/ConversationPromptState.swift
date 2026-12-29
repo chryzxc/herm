@@ -3,6 +3,10 @@ import Foundation
 /// Value inputs keep prompt rows independent of unrelated model publications.
 struct ConversationPromptState: Equatable {
     let sessionID: String?
+    let owner: SessionComposerDraft.Key
+    let generation: Int
+    let approvalID: UUID?
+    let serverRequestID: String?
     let status: HermesStatus
     let approval: ApprovalPresentation?
     let approvalTitle: String?
@@ -13,6 +17,7 @@ struct ConversationPromptState: Equatable {
     let multiSelect: Bool
     let progress: String?
     let clarificationID: String?
+    let questionID: String?
     let clarificationPending: Bool
     let restoring: Bool
     let prompt: ValuePrompt?
@@ -21,6 +26,10 @@ struct ConversationPromptState: Equatable {
 
     @MainActor init(model: DockModel) {
         sessionID = model.sessionID
+        owner = model.composerDraftKey
+        generation = model.sessionResumeGeneration
+        approvalID = model.currentConversationApproval?.id
+        serverRequestID = model.currentConversationApproval?.serverRequestID
         status = model.status
         approval = model.approvalDetails
         approvalTitle = model.approvalTitle
@@ -31,6 +40,7 @@ struct ConversationPromptState: Equatable {
         multiSelect = model.clarificationMultiSelect
         progress = model.clarificationProgress
         clarificationID = model.clarificationRequestID
+        questionID = model.activeClarification?.current?.id
         clarificationPending = model.isRespondingToClarification
         restoring = model.isRestoringSession
         prompt = model.valuePrompt
@@ -38,13 +48,18 @@ struct ConversationPromptState: Equatable {
         promptError = model.valuePromptError
     }
     @MainActor func matchesApproval(in model: DockModel) -> Bool {
-        sessionID == model.sessionID && approval == model.approvalDetails
+        owner == model.composerDraftKey && generation == model.sessionResumeGeneration
+            && approvalID == model.currentConversationApproval?.id
+            && serverRequestID == model.currentConversationApproval?.serverRequestID
+            && sessionID == model.sessionID && approval == model.approvalDetails
             && approvalTitle == model.approvalTitle && approvalText == model.approvalText
             && !model.isRespondingToApproval
     }
 
     @MainActor func matchesClarification(in model: DockModel) -> Bool {
-        sessionID == model.sessionID && clarificationID == model.clarificationRequestID
+        owner == model.composerDraftKey && generation == model.sessionResumeGeneration
+            && sessionID == model.sessionID && clarificationID == model.clarificationRequestID
+            && questionID == model.activeClarification?.current?.id
             && question == model.clarificationQuestion && choices == model.clarificationChoices
             && !model.isRespondingToClarification && !model.isRestoringSession
     }

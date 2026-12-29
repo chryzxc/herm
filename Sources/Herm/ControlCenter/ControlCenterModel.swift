@@ -200,7 +200,9 @@ final class ControlCenterModel: ObservableObject {
         dockModel?.sharesMacWorkspace ?? GatewayConnectionStore.isLocalBackend
     }
     /// The visible conversation can differ from the workspace that owns the gateway and indexes.
-    weak var focusedConversation: DockModel?
+    weak var focusedConversation: DockModel? {
+        didSet { if oldValue !== focusedConversation { processOwnerChanges.send() } }
+    }
     var conversationModel: DockModel? { focusedConversation ?? dockModel }
     var kanbanChatSyncAnchor: UUID?
     var kanbanChatSyncSessionID: String?
@@ -230,7 +232,10 @@ final class ControlCenterModel: ObservableObject {
     var sidebarCapabilityTask: Task<Void, Never>?
     var taskCreationProbe: Task<Void, Never>?
     var taskCreationCapabilities: [CapabilityState] = []
-    var verifiedProcessSessionID: String?
+    let processOwnerChanges = PassthroughSubject<Void, Never>()
+    var verifiedProcessSessionID: String? {
+        didSet { if oldValue != verifiedProcessSessionID { processOwnerChanges.send() } }
+    }
     var latestActivityRefreshTask: Task<Void, Never>?
     var latestActivityRefreshID: UUID?
     var visibleSidebarTabs: [UUID: ControlTab] = [:]
@@ -298,7 +303,9 @@ final class ControlCenterModel: ObservableObject {
     var providerQuotaGeneration = UUID()
     var sessionCockpitSessionID: String?
     var sessionProcessesGeneration = UUID()
-    var processSessionID: String?
+    var processSessionID: String? {
+        didSet { if oldValue != processSessionID { processOwnerChanges.send() } }
+    }
     var knownAttention: [String: AttentionItem] = [:]
     var eventSubscription: UUID?
     let capabilityService = HermesCapabilityService()

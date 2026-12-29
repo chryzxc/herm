@@ -146,6 +146,20 @@ struct SessionSidebarStickyHeaderTests {
                     })
                 let clip = scroll.contentView
                 let document = try #require(scroll.documentView)
+                // Accessibility traversal above can materialize lazy rows. Let AppKit commit
+                // the resulting document geometry before the first programmatic scroll.
+                var previousSize = CGSize.zero
+                var stableFrames = 0
+                for _ in 0..<30 {
+                    host.layoutSubtreeIfNeeded()
+                    scroll.tile()
+                    let size = document.bounds.size
+                    stableFrames = size == previousSize && size.height > clip.bounds.height + 100 ? stableFrames + 1 : 0
+                    previousSize = size
+                    if stableFrames >= 3 { break }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                try #require(stableFrames >= 3)
                 let viewportTop = window.convertToScreen(clip.convert(clip.bounds, to: nil)).maxY
                 #expect(initial.height > 0 && initial.minY >= viewportTop - 1)
                 // Lazy rows refine the document height as they enter the viewport.
@@ -157,7 +171,10 @@ struct SessionSidebarStickyHeaderTests {
                     scroll.reflectScrolledClipView(clip)
                     host.layoutSubtreeIfNeeded()
                     try await Task.sleep(for: .milliseconds(40))
-                    #expect(clip.bounds.minY > 0)
+                    #expect(
+                        clip.bounds.minY > 0,
+                        "\(theme.rawValue) \(appearance.rawValue) width=\(width) step=\(step) target=\(offset) clip=\(clip.bounds) document=\(document.bounds)"
+                    )
                     let current = try viewMenuFrame()
                     #expect(abs(current.maxY - initial.maxY) < 1)
                     if abs(clip.bounds.maxY - document.bounds.height) < 1 { break }

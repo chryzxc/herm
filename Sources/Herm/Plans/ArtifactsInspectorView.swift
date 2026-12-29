@@ -49,6 +49,8 @@ struct ArtifactsInspectorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: DockModel
     let presentation: ArtifactsPresentationMode
+    let atlasProject: ((HermesSession) -> String?)?
+    @State private var atlas: AtlasLibrary?
     let sessionScope: ProfileScopedID?
     let contentHorizontalPadding: CGFloat
     /// Hosts that own navigation route here so opening a source session also
@@ -59,11 +61,13 @@ struct ArtifactsInspectorView: View {
         model: DockModel,
         presentation: ArtifactsPresentationMode = .inspector,
         sessionScope: ProfileScopedID? = nil,
+        atlasProject: ((HermesSession) -> String?)? = nil,
         onOpenSession: ((HermesSession) -> Void)? = nil,
         contentHorizontalPadding: CGFloat = 16
     ) {
         self.model = model
         self.presentation = presentation
+        self.atlasProject = atlasProject
         self.sessionScope = sessionScope
         self.contentHorizontalPadding = contentHorizontalPadding
         self.onOpenSession = onOpenSession
@@ -272,12 +276,25 @@ struct ArtifactsInspectorView: View {
         VStack(alignment: .leading, spacing: 0) {
             if sessionScope == nil {
                 DockPageHeader(
-                    title: "Artifacts",
+                    title: atlas == nil ? "Artifacts" : "Conversation Map",
                     subtitle: pageSummaryText,
-                    onRefresh: { refreshID += 1 },
+                    onRefresh: atlas == nil ? { refreshID += 1 } : nil,
                     isRefreshing: isLoading,
                     horizontalPadding: contentHorizontalPadding
-                )
+                ) {
+                    if let atlasProject {
+                        Button(atlas == nil ? "Open Map" : "Close Map") {
+                            if atlas != nil {
+                                atlas = nil
+                            } else {
+                                atlas = AtlasLibrary(
+                                    model: model, sessions: indexedSessions, index: recordIndex,
+                                    project: atlasProject)
+                            }
+                        }.buttonStyle(.dockSecondary)
+                            .disabled(atlas == nil && (isLoading || model.profileScopeUnavailable))
+                    }
+                }
             } else {
                 HStack(spacing: 8) {
                     Text(pageSummaryText)
@@ -292,10 +309,16 @@ struct ArtifactsInspectorView: View {
                 .dockPadding(.horizontal, contentHorizontalPadding)
                 .dockPadding(.vertical, 8)
             }
-            pageToolbar
-            pageContent
+            if let atlas, atlas.matches(model) {
+                AtlasWorkspace(model: model, library: atlas, open: onOpenSession)
+            } else {
+                pageToolbar
+                pageContent
+            }
         }
         .background(Color.dockCanvas)
+        .onChange(of: model.profileScopeID) { atlas = nil }
+        .onChange(of: model.gatewaySettings.id) { atlas = nil }
     }
 
     private var pageToolbar: some View {

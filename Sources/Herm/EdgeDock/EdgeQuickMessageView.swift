@@ -12,6 +12,7 @@ struct EdgeQuickMessageView: View {
     @State private var focused = false
     @DockChromeTheme private var chrome
     @State private var choosingDestination = false
+    @State private var deferredRecord: UUID?
     @State private var composerHeight = ComposerLayout.minHeight
     @State private var confirmingReview = false
     @State private var confirmingDiscard = false
@@ -144,6 +145,7 @@ struct EdgeQuickMessageView: View {
     @ViewBuilder private var messageComposer: some View {
         if inline {
             VStack(spacing: ComposerLayout.rowSpacing) {
+                recoveryOffer
                 draftEditor
                     .dockPadding(.top, 4)
                     .clipShape(DockThemeShape(cornerRadius: DockSkinPresentation.current.composerRadius, role: .pane))
@@ -162,6 +164,7 @@ struct EdgeQuickMessageView: View {
         } else {
             VStack(spacing: DockSpacing.control) {
                 Divider()
+                recoveryOffer
                 attachmentTray
                 HStack(alignment: .bottom, spacing: DockSpacing.control) {
                     attachmentMenu
@@ -173,10 +176,45 @@ struct EdgeQuickMessageView: View {
         }
     }
 
+    @ViewBuilder private var recoveryOffer: some View {
+        if state.quickDraft.isEmpty, !hasAttachments, !state.quickNeedsReview {
+            let destination = state.captureRecord().destination
+            let drafts = state.recoverableDrafts
+            let match = drafts.first { $0.destination.key == destination.key }
+            if let record = match ?? (startsNewSession && destination.projectPath == nil ? drafts.first : nil),
+                deferredRecord != record.id
+            {
+                VStack(alignment: .leading, spacing: 4) {
+                    let project = record.destination.projectPath.map { URL(fileURLWithPath: $0).lastPathComponent }
+                    Text(
+                        [
+                            record.destination.profileID ?? destinationName, model.gatewaySettings.name,
+                            record.destination.title, project,
+                        ].compactMap { $0 }.joined(separator: " · ")
+                    )
+                    .dockFont(.metadata).lineLimit(2)
+                    HStack {
+                        Button("Continue") { state.restoreQuickDraft(record) }.buttonStyle(.dockSecondary)
+                        Button("Start fresh") { deferredRecord = record.id }.buttonStyle(.dockLink)
+                    }
+                }.disabled(state.quickSending || state.quickPreparing > 0)
+            }
+        }
+    }
+
     private var hasAttachments: Bool { !state.quickFiles.isEmpty || !state.quickSources.isEmpty }
 
     @ViewBuilder private var attachmentTray: some View {
         if hasAttachments {
+            if state.quickDraft.isEmpty, state.quickSources.isEmpty, state.quickFiles.allSatisfy({ $0.kind == .image }),
+                !state.quickSending, state.quickPreparing == 0, !state.quickNeedsReview
+            {
+                ImageDraftOptions { prompt in
+                    guard state.quickDraft.isEmpty, !state.quickSending, !state.quickFiles.isEmpty else { return }
+                    state.quickDraft = prompt
+                    focused = true
+                }.buttonStyle(.dockSecondary)
+            }
             ScrollView {
                 attachments.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -430,8 +468,14 @@ struct EdgeQuickMessageView: View {
                     state.removeQuickFile(file)
                 }
             }
-            ForEach(state.quickSources, id: \.self) { source in
-                Text(source).lineLimit(1).truncationMode(.middle).foregroundStyle(Color.dockSecondaryText)
+            Text("Herm → \(model.gatewaySettings.name) · \(destinationName)").foregroundStyle(Color.dockSecondaryText)
+            ForEach(Array(state.quickSources.enumerated()), id: \.offset) { index, source in
+                HStack {
+                    Text("Text: \(source)").lineLimit(1).truncationMode(.middle).foregroundStyle(
+                        Color.dockSecondaryText)
+                    Button("Remove") { state.removeQuickSource(at: index, matching: source) }
+                        .buttonStyle(.dockLink).disabled(state.quickSending || state.quickNeedsReview)
+                }
             }
         }.dockFont(.metadata)
     }

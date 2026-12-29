@@ -205,8 +205,20 @@ struct EdgeResultPeek: View {
             Divider().overlay(Color.dockBorderLight)
             HStack {
                 Button("Reply", action: reply).buttonStyle(.dockCompact)
-                if localComparison != nil, reviewInWorkspace != nil {
-                    Button("Review changes") { reviewInWorkspace?(localComparison) }.buttonStyle(.dockCompact)
+                if let captured = localComparison, reviewInWorkspace != nil {
+                    Button("This turn") {
+                        Task {
+                            let verified = await ObservedRequestChanges.shared.current(
+                                for: target.session, replyID: content?.revisionID)
+                            guard localComparison?.id == captured.id else { return }
+                            guard let verified, verified.id == captured.id else {
+                                localComparison = nil
+                                error = "The working copy changed. Review current Git changes instead."
+                                return
+                            }
+                            reviewInWorkspace?(verified)
+                        }
+                    }.buttonStyle(.dockCompact).help("Verified local interval, including edits outside Herm")
                 }
                 if localComparison == nil, reviewInWorkspace != nil,
                     GatewayConnectionStore.isLocalBackend,

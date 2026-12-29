@@ -1332,6 +1332,52 @@ diagnostics, history, and setup guidance follow it.
   belong inside the affected section with stable placement; they must not
   reflow unrelated content.
 
+### Connected workspaces
+
+This is the default for **new features and changes to existing screens**. Start
+with the question someone has when they open the feature. Give them a way to
+see the answer and act on it in the same place. Keep the working list, editor
+or inspector when it already handles the next step well.
+
+| User question | Interaction to build | Working example |
+| --- | --- | --- |
+| What happened before this failed? | Scrub a timeline across aligned tracks. Pin a comparison point and inspect the selected event. | [Time Machine](docs/media/time-machine.webp), `ConversationTimeMachineTimeline.swift` |
+| What does this depend on? | Trace connected nodes. Highlight the selected path and show its evidence beside it. | [Knowledge graph](docs/media/knowledge-network.webp), `KnowledgeGraphView.swift` |
+| Which outputs belong together? | Arrange, zoom and select items on a canvas. Keep source links distinct from notes. | [Artifact canvas](docs/media/artifact-canvas.webp), `ArtifactsInspectorView.swift` |
+| What changes if I move this step? | Edit a node or date and preview the consequence before applying it. | [Roadmap](docs/media/roadmap-schedule.webp), `ProjectRoadmapTrace.swift` |
+| Where is work concentrated? | Show relative size and exact counts. Select a category to filter or jump to its rows. | [Change map](docs/media/change-map.webp), `TaskCurrentWorkView.swift` |
+| Is this the right destination? | Preview the selected result without navigating. Confirm to open it. | [Command search](docs/media/command-preview.webp), `WorkspaceNavigator.swift` |
+
+#### How to apply the pattern
+
+1. **Choose one primary interaction.** A graph earns its space when the links
+   affect a decision. A single preference still needs only a control. Do not
+   turn every screen into a dashboard or leave a chart disconnected from its data.
+2. **Bind both views to one state.** Selection updates the existing detail,
+   editor or results. Keep the current gateway, scope, search and sort. Provide
+   a clear way back. Inspecting an item must never start a run or send a draft.
+3. **Make the meaning visible.** Use Herm typography, surface roles and status
+   colors, including imported themes. Pair color with labels, shapes or icons.
+   Use motion to follow a change, with a reduced-motion path. Keep missing data
+   distinct from zero and explain how to recover from an empty result.
+4. **Keep the action reachable.** At narrow widths wrap controls or move the
+   inspector below the work. Offer a keyboard and VoiceOver route to the same
+   selection as a gesture. Show focus separately from selection.
+5. **Document the behavior in the owning surface section.** State the question,
+   data source, selection effect, return path, narrow layout and missing-data
+   behavior. Include a concrete example, not just a list of component names.
+
+Keep the work visible while the selection changes. Maps use the viewport for
+panning and zooming; the inspector describes the selected item. Distinguish
+recorded links from user annotations without relying on color. In the timeline,
+keep the comparison anchor dashed and the playhead solid. Keyboard focus
+strengthens the selected column. Scrubbing changes only the inspected record.
+
+Keep the same selection when switching roadmap views. Preview a proposed date
+before applying it. A draft branch or approval is not a scheduled operation.
+Use reported command outcomes and durations; missing evidence stays unknown.
+A workspace miniature reflects content structure, not a capture of private text.
+
 ### Lists, statuses, and empty states
 
 - Every row needs a stable semantic ID from Hermes or a locally owned
@@ -1489,6 +1535,22 @@ If the UI is busy, keep the newest waiting image at the same size and retain a
 fallback frame during viewport changes. Preserve browser event order, page state,
 and input while the preview catches up.
 
+Keep emulated CSS dimensions, recent widths and visual fit per browser tab.
+Changing visual scale keeps CSS dimensions fixed. Return to original restores
+the starting width and scale. An emulated preview is not a device test.
+Recording summaries align numbered steps with thumbnails and viewport details.
+The storyboard orders selected notes independently of their stable pin numbers.
+Preview exactly which notes, screenshots, viewport measurements and element
+details will enter the unsent draft. Note only excludes page data. Before leaving
+through browser controls or a same-tab link, offer Add to draft, Discard or Stay.
+Independent navigation detaches notes and disables their selectors and screenshots.
+Only an additional WebKit tab can record. Start explicitly and keep Stop visible.
+Review the short, local frame sequence, remove sensitive frames and add only
+selected steps as a PNG to the draft. Never capture a shared agent canvas.
+Hidden tab resources reports WebKit resource sizes and DOM counts, not CPU or
+live memory. Only an explicitly selected, rechecked idle static local preview
+can unload. Reopening it reloads the original file.
+
 The model chip shows the current thinking effort beside the model name and a lightning icon when Fast is enabled. The speed switch moves immediately and indicates a pending change; the chip reflects the confirmed setting, and a failed change restores the switch. The picker stays open for model selection and catalog refresh, with vertical insets around its contents. The model picker keeps provider marks beside a search field and compact model list. Matching leading circles mark model choices, with a check identifying the active model; available thinking effort choices wrap into a compact grid below the choices, with a check and contour identifying the selected effort, with fast and catalog actions separated by a divider.
 
 Ask for confirmation when Hermes warns that switching models would drop a large
@@ -1623,6 +1685,10 @@ this template, using bold run-in labels:
 Older sections are migrated to the template when they are next changed.
 
 ### Side activity notch
+
+Quiet’s menu can collect routine completions in the local Activity digest without delaying decisions. Show the reporting gateway, event kind, source and time. Open source follows the captured reference; Later keeps the digest intact.
+
+Talk to Herm names the live call. Dictate into draft names the editable transcription. Before a screen-aware voice turn leaves the Mac, identify the captured app, gateway and profile. Include only checked window metadata, text and screenshot sources. Sending speech alone omits all screen context.
 
 The macOS Focus notification filter uses notification metadata to identify
 approvals, failures, and routine notices. The filter affects system delivery.
@@ -1901,7 +1967,7 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   read explicitly shows "Kanban is unavailable" when no cards are cached.
 - The footer holds Quick message and Open Herm actions. Quick message replaces
   the preview with a compact drafting panel. Entering Quick message starts a
-  new session, even when another chat is selected or busy; acknowledged sends keep
+  new session, even when another chat is selected or busy. Continue previews the latest draft in the same profile and gateway; Start fresh leaves its saved copy alone. Acknowledged sends keep
   that destination for follow-ups until the user chooses another destination.
   Each session row also has Reply, which opens a composer beneath that row
   and captures the session identity and profile. Command-Return submits either
@@ -2245,6 +2311,8 @@ The While quiet header pairs a back arrow with the retained count. Two-line rows
 show status, a gateway- and profile-matched chat title or short chat reference,
 profile and event detail, and the event time or date. Only actionable rows show
 a chevron. Keep the full reference in help and accessibility text.
+Stack repeated updates from the same gateway, profile, board and source. Show newest first. Expanding
+a stack changes no read state, and opening a child reviews only that event under its normal read rules.
 
 The digest replaces the preview body and keeps its surrounding slots. It holds
 at most 50 origin/event references and an overflow count, persisted with quiet
@@ -2644,6 +2712,14 @@ No percentages, invented timelines, or resource meters are shown.
 
 ### Navigation sidebar
 
+Command Center lists Open work from the current layout before actions. Match exact
+titles first. Arrows and hover change the scope preview only; Return activates the
+highlighted result. Do not index browser history, transcript text or closed tabs.
+
+**Connection paths.** In Gateway connections, expand Machines, agents and live panes to answer “Which machine owns this chat, and can I open it now?” Each path joins a machine to its named Hermes Agent gateway using existing connection and reconciliation state. Select a path by click, keyboard or VoiceOver to highlight it and reveal its reported bots, verified process owner, active chats, decisions and mounted visible transcripts below. Select it again to return or select another path to switch details without switching gateways. Long paths wrap onto two levels. For example, a reconciling remote gateway has a dashed link and shows last known activity with chat links disabled until online. Missing inventories stay unavailable. Opening a chat uses its original gateway; inspection never starts a refresh.
+
+Gateway connections expands by machine and gateway. List reported agents, active chats and decisions with their owners. Open a chat through its original gateway only. Separate reconciliation from transport health and message delivery. Count mounted visible transcripts on demand and explain what they follow without adding a poller or a performance mode.
+
 The desktop shell lays out the Chats list, current page, and session inspector in
 the window's SwiftUI host. It commits final widths immediately when visibility
 changes. The narrow divider has a wider grab area and can be adjusted with VoiceOver.
@@ -2652,10 +2728,12 @@ its scroll position. Open chat columns reflow during the drag on separate ticks.
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
 
 Below search, group the sliders icon, current view name, and down caret into one compact, unboxed menu on the left. Keep 10pt of horizontal padding on each side inside the hover area. Align the view actions on the right.
-The menu defaults to All, restores the saved view, and offers All, Inbox, Agents & Groups, Sessions only,
+The menu defaults to All, restores the saved view, and offers All, Inbox, Done, Agents & Groups, Sessions only,
 Projects only, and Runs. Selecting a view clears search and exits
 Pinned. Use an icon-only pin with a tooltip and accessible name in Inbox, Sessions only, and Projects only.
 Use overlapping chat bubbles for All in the menu. Reserve the four-square grid for Chat tiles.
+Done filters loaded conversations to read, idle history with a seen time covering the last update. New
+activity removes the match. Switch to Inbox for the unfiltered list. Neither view archives chats or changes files.
 Anchor transient bot activity near the lower edge of search. Stack notices downward
 across gateways and clip the overlay to the session pane, clear of the window toolbar.
 In All, stack independently scrolling sections with sticky, draggable Pinned, Recents, Agents & Groups, Projects, and Automations headers. Keep each header outside its scroll viewport so Glass clips rows at the edge without fading a whole folder or directory. Omit gateway headings in All and show directory rows regardless of gateway collapse state in Agents & Groups. Start with Recents expanded and Automations collapsed. Keep actions in each expanded header. Drag the boundary below an expanded section to resize it (row-resize cursor); the next sections share what is left and always keep their headers. Double-click the boundary to return to the automatic split. Resized heights persist.
@@ -2666,6 +2744,11 @@ Use underlined 11pt metadata text for Chats pagination links, brightening to pri
 Inbox, Sessions only, and Projects only offer the layout menu beside Pinned.
 Hide the layout menu during search and in Pinned. Group the switcher menu under Agent layout and Agent order.
 In Projects only, put Sort, Add, and Refresh in the view toolbar alongside the pin.
+Keep the folder and project name together on every gateway. The chat view menu can switch all folders
+to neutral ink. Its chat completion menu mutes one gateway on this Mac for one hour and shows the local
+expiry alongside Unmute. This never silences decisions or failures.
+Collapsed project folders show the most urgent loaded request beside their count. Opening the folder
+puts that chat first, even beyond the first page, without expanding other folders or changing saved order.
 In All and Projects only, drag the project icon or name within its gateway. Dim the source, show a folder preview, and mark the insertion edge. Use folder spring motion unless Reduce Motion is enabled. A successful move switches to Manual order from the visible order. Clicking toggles disclosure. Keep trailing actions outside the drag target. Preserve hidden profile positions and keep session ordering independent.
 Newest first uses the newest loaded session in each project without fetching collapsed histories. Show the agent-filtered project tree directly below the picker, with a disclosure for each folder. Switching between Horizontal list, Agent picker,
 and Agent rail preserves the view. Default to the horizontal list. Keep it pinned above the
@@ -2685,15 +2768,26 @@ matching sessions and that agent’s message headers on the same gateway. Keep u
 and activity marks visible. Align agent and group timestamps at the trailing edge.
 Use 14pt glyphs in 28pt square targets with 2pt spacing for trailing Chats view actions. Share the bare icon hover treatment and horizontal ellipsis. Fill the pin when Pinned is active.
 In Inbox, show conversations directly without a Recents heading, count, or disclosure.
+Snooze a primary chat for an hour, a day, tomorrow at 9 AM local time, or a chosen future date and time.
+Show the deadline with Undo. In Snoozed, order by earliest deadline, include the profile, session ID and
+time left, and offer Wake now. The reminder context menu can add another hour. Neither waking nor undoing changes the unread flag. Fresh decisions and
+failures wake their own chat; reconnect replay does not.
 Place Mark all as read and Refresh before the pin and layout controls in the Inbox toolbar.
 With an agent selected, show Main chat above the list and keep both actions in its context menu.
 Offer Open main chat in the horizontal avatar context menu.
+Session hover reads only the cached reply, delivered filename and current question or failure. Hide session
+previews removes this content from rows and hover help. Hover never acknowledges the chat. Review chat
+opens a failed session without sending anything. Rename and archive errors stay beside the affected row.
 Drag an avatar or its label horizontally to reorder it without selecting it. Keep the lifted item under the pointer as neighbors
 move. Holding at either horizontal edge scrolls the list. Share the rail’s
 per-gateway and All gateways orders, including VoiceOver adjustments.
 The picker replaces the list in the same area and
 filters by agent. Keep a selected agent visible with a clear action across views.
 The rail replaces both inline presentations. Show Needs you above the menu only for actionable requests.
+Stack live requests by urgency across connected gateways. The collapsed stack names the highest priority
+reason; opening it reveals that child first. Emphasize a new count once unless Reduce Motion is on.
+Next decision cycles through live rows. Confirm the remote host before navigating, recheck the destination
+and never submit a reply or decision. Opening one item leaves the other requests in place.
 Use a filled amber warning triangle and a matching count beside Needs you. Align request avatars under the triangle and titles under the heading. Keep the reason and agent on a separate line. Leave space around the divider above the view menu.
 
 In Agents & Groups, mix folders, rooms, and agents at the top level per gateway.
@@ -3044,6 +3138,10 @@ An explicit refresh can supersede an older background poll after a session mutat
 
 ### Pinned messages
 
+The bookmark editor keeps a short label, optional accent and excerpt offset
+with the existing pin reference. Derive the 160-character excerpt from the
+loaded row; do not save a second copy of the conversation or guess a match.
+
 Message pins are Hermes-owned bookmarks, separate from conversation pins and
 model context. Completed user and assistant messages with verified stored row
 identities offer Pin/Unpin in their existing action row. An unpersisted or
@@ -3072,6 +3170,8 @@ the local projection and fence late responses from the previous selection.
 Older Hermes runtimes must show support as unavailable, never local-only pins.
 
 ### Settings workspace
+
+**Preview before applying.** In Settings → Appearance → Density and Chat → Layout, answer “What will Chats look like if I change this?” with one shared layout miniature. Selecting Compact, for example, tightens the preview’s native insets without shrinking the text or changing Herm. The other setting follows its applied value: List shows Sessions beside Chat, while Tiles shows reply panes side by side. The preview uses the active skin and structural marks, never session content or invented activity. The applied value stays visible. Choose it again or leave the section to discard a preview. Only Apply writes the named preference; the chat default takes effect when opening Chats, not by switching the current view. Missing preferences use Herm’s existing Default and List fallbacks. At narrow widths the picker moves below the description. Keyboard and VoiceOver users can select the same options and read the preview’s layout and spacing without relying on motion or color.
 
 **Bot appearance** follows Density in the rail’s gear menu and in
 Settings → Appearance. The same picker appears in Agents & Groups and
@@ -3313,6 +3413,8 @@ opens at the top when the category changes.
 
 ### Quota workspace
 
+**Usage and provider comparisons.** Activity → Spend answers “When did consumption rise, and which provider accounted for more of the period’s usage?” In Cost & tokens, select a daily bar or drag across reported dates. From and Through offer the same selection by keyboard or VoiceOver; All days restores the report. The end markers, conversation totals and cumulative USD points follow the selected session-start days. For example, selecting June 8–10 with no June 9 record counts two days, not three. Baseline dots distinguish reported zeros from gaps. Providers compares two billing identities across the whole report, including background work. Each bar uses the provider total for its own row; no daily provider breakdown is inferred. In Quota, Compare providers shows two accounts’ latest windows, limits and resets under their gateway identities. A credit balance stays in its reported units, never on a percentage scale. Accounts returns to management. Both comparisons require two records, stack at narrow widths and use existing refresh and unavailable states. Selection never requests data or changes a provider.
+
 Quota’s All filter uses one toolbar, overview and account list. Each account
 uses the same gateway pill as Chats. Manage selects the gateway that owns that account and opens its
 quota controls. Only individual gateways report a count of available providers.
@@ -3451,7 +3553,14 @@ is never rendered as a fabricated meter or percentage.
 
 ### Automation
 
+**Run history.** Which run failed, and what did Hermes record? Run history plots all loaded executions for the selected owner and schedule in order, oldest first, not by elapsed time. Checks sit above the line, failures below it, and running or unconfirmed outcomes on it. Select a mark or row, or choose Latest failure and then Next failure to cycle through older failures. For example, select a failed upload to read its error, check the reported status and compare its output with the preceding run without leaving the timeline. The inspector shares Started, Reported status and Run error with the workflow’s Last run view. These are recorded facts, not inferred workflow steps. Missing reports and vanished runs stay unavailable. At narrow widths scroll the timeline horizontally above the output. Keyboard and VoiceOver users can activate the same buttons. Close returns to the highlighted history entry. Inspection never starts a run.
+
 Group Copy run output and Close as icon controls in the output header.
+
+Workflow studio in custom creation connects the schedule to one prompt and the
+owner’s delivery targets. Added instructions join that prompt in order. Conditions,
+parallel branches and approvals remain selectable draft text and block scheduling:
+the cron contract cannot enforce them. Blueprint creation uses its own fields.
 
 Confirmed runs use the existing status slot for Starting, Running, and unavailable or uncertain feedback. Refresh inventory and history while the selected automation is visible without treating a pending request as a confirmed execution.
 
@@ -3503,6 +3612,13 @@ Per-job history uses Hermes-returned session identities and script-output
 previews; reports stay attached to their owning job and profile.
 
 ### Session inspector
+
+Search the + picker with open tabs first; Return prefers an exact open title.
+Escape cancels without selecting. Control-Command-T opens inspector recents;
+arrows preview, Return commits. Hover and focus show a bounded turn pattern,
+change counts or a GitHub reference, never captured page pixels or message text.
+Control-Command-[ and ] move between visible workspace regions. Terminal input,
+marked text and dialogs take precedence. Shortcut search accepts task synonyms.
 
 Message and trace headers use the toolbar copy icon. Copying a truncated trace includes the full field.
 
@@ -3791,7 +3907,12 @@ the number it waits on. Titles are always the document's words, never generated:
 (`**Name:** rest`, punctuation inside or after the emphasis) is the title and the rest a
 one-line metadata summary; a hard-wrapped item joins its continuation lines; a title over
 72 characters breaks at its first clause (` — `, `: `, `. `, `; `) into title and summary.
-Selecting a row shows both in full. Rings and hollow status circles appear only where the
+Selecting a row shows both in full. Purpose traces the document title, phase and parent
+steps. Parent links reveal the selected step. Project roadmap in Plan actions shares
+selection across dependencies, proposed dates, status columns and phase milestones.
+Reject missing, duplicate, self and cyclic dependencies before adding a proposal.
+Copy proposals explicitly; neither dates nor links edit the document. Reload clears them.
+Rings and hollow status circles appear only where the
 document states status, so a design spec reads as structure, not as unstarted work. A
 checklist plan maps as written; a reading without stated status must keep every
 phase-level section, or the parser falls back to an outline (sections as steps, their
@@ -3886,6 +4007,8 @@ percentages or a sequence of stages. Click or drag to move the visible trace
 range and release Live. The map shares the playhead during replay. The trace
 keeps worker scope and the expandable tree in one `dockCard`. Its controls include
 search (⌘F focuses, Esc clears), Fit/Zoom, Next error within the current scope,
+Trace failure for a selected error (links back through unique parent rows;
+an earlier failed sibling is a possible link only when its end precedes the error),
 and a Live toggle (compact button
 with a success-colored dot when on). Live defaults on, keeps the last waterfall
 row (bottom-anchored) and the playhead in view, and turns off on any user wheel or trackpad
@@ -3917,6 +4040,14 @@ speed (0.5–4×), the coverage slot, and the legend. Unnamed delegates are titl
 their goal's first line. Bots and temporary subagents get separate Activity lanes. Bots use `SessionBotParticipants` to include explicitly attributed replies and direct Bot calls across the selected requests; All activity shows unique profile identities from all loaded requests. Chat uses the same author lookup. Plain-text mentions do not establish participation. Transcript-only appearances carry unavailable timing; no inferred delegation links or execution intervals are drawn. Direct dispatches retain exact job/profile/session references.
 
 The on-demand Subagents tab uses one continuous canvas across skins. Separate roster and details with a single hairline. The tab supplies the title. Place the status filter and clock above workers, and Timeline and Expand beside Overview and Activity. Worker rows use the shared list selection treatment, with each worker’s stable identity accent confined to its icon. A worker with a matching profile in the session gateway’s Bot roster uses that Bot’s display name and avatar. The shared Overview and Activity header pairs the selected worker’s title with the matching Bot’s 36pt avatar. Wrap reported profile, model, route and role beneath the title. Use the shared provider mark for recognized model families and a CPU glyph otherwise. Each field exposes its label and full value on hover and to VoiceOver. Pair status glyphs with labels and a one-line result, activity or assignment preview. Run bars share a clock range across all workers, including filtered rows. Omit bars for missing or invalid intervals. Only connected running workers extend to the current time. At 720pt and above, show a scrolling roster beside the selected worker. Narrow layouts stack up to three rows above details. Overview leads with the assignment, followed by the result or latest action and up to three recent events. Align disclosure titles and body text on the same edge. Omit repeated assignment titles and keep worker metadata together. Activity search matches event titles, tools, context, inputs, results and outcomes. Activity shows the full event history along a vertical line with tool and file markers. Expand uses `DockExpandedPage` with a sheet fallback.
+Agent network groups the session’s workers by reported parent or launch call.
+Show up to five recent handoffs with a persistent source and destination only
+when a successful event reports both. The arrow moves once unless Reduce Motion
+is on. Leave unlinked workers separate. Selecting a node opens its
+overview. Keep blocked, failed, cancelled and interrupted distinct. A chat worker
+opens a read-only preview anchored to its step. Its journal can show the recorded
+child conversation only for the exact archive key. Neither preview sends input.
+
 Files in the Subagents journal replaces the roster and detail with a session-wide
 map. Use solid lines for reported writes and dashed lines for reads alone.
 Place shared writes first and keep exact paths distinct. Selection highlights
@@ -4152,6 +4283,8 @@ routes, images, and locations; the offline HTML host does not gain network or
 device privileges for them.
 
 ### Kanban
+
+**Card dependencies.** What does this card wait for, and what needs it next? Select a card with a click, Return or Space. The board uses the open inspector’s Hermes parent and child IDs, not counts or status guesses. Solid arrows lead from prerequisites into the selection; dashed arrows lead to dependent cards. For example, choose **Waits on** on a blocked publication to open its cover proof in Review. The two menus count links in the current view, including cards in collapsed or scrolled lanes. Choosing one reveals its lane and changes the same inspector without clearing filters. Cards outside the result stay in Dependencies; missing details draw no paths. Closing the inspector clears the trace. Narrow windows keep the inspector’s stacked map and Close returns to the board. VoiceOver names the relationships and selection; the connectors are static and stay out of drag gestures.
 
 A fixed search row below the board controls shows matches out of loaded tasks,
 a focus menu, reset, and a Board/List segmented track. Both layouts share
@@ -4395,6 +4528,13 @@ All tasks and project scopes offer a Plan outline / Current work switch. Current
 
 The Plan outline / Current work switch stays at the leading edge of the same centered reading column in both views, with the same top inset. Current work adds search and filter on the right, or below the switch when space is tight. The Filter menu can sort each status group by creation date. Tasks without a reported creation date appear last in either direction. An empty filtered result offers Clear filters. Local pins store the criteria and sort order for reuse in the current scope. Counts reflect matching rows. Clear resets the view without removing a pin. Needs you uses theme-aware cards with status icons and an explicit detail action.
 
+In Current work, the strip answers “Where are these tasks concentrated?” Each
+segment represents a share of loaded tasks after search, owner and priority
+filters, before the status filter. Select a labeled count to show and expand
+that group. Select it again to clear only status. The other counts stay visible;
+the selected label is underlined and announced. Labels wrap in narrow panes.
+Omit the strip for an empty scope or one unfiltered status. This never moves a task.
+
 Current work status headings use compact lane pills and keep their counts
 separate. A Bot owner is named with its avatar first in both the list and the
 owner filter, including when the narrow layout puts ownership below the title.
@@ -4605,6 +4745,14 @@ probe per sweep; a loaded board also enables them, so a slow probe cannot leave
 the menu bare.
 
 ### Bots
+
+**Agent faces.** In All agents, roster rows and connected peers always show the built-in Herm face. Use the profile’s Agent appearance override or the selected default, even when the gateway has a saved image. Keep uploads intact.
+
+**Shared workspaces.** In All agents, “Who shares this agent’s workspaces?” is answered by expanding a profile in its gateway roster. The highlighted row anchors the portrait and a branching map beside it, stacked below at narrow widths. A folder uses the reported section ID; a saved group uses local profile memberships from that gateway’s loaded rooms. For example, selecting Finch under Studio follows the branch to Finch’s profile without opening a chat. Select the expanded row to return to the compact roster; the chat button opens the agent’s main chat directly. Keyboard and VoiceOver use the same buttons. Neither shared membership nor gateway proximity implies delegation. Only visible peers appear. Without links, keep the profile, model, capability and recent-session evidence and point to Groups for updated membership. Stale rosters mark the portrait not current; empty rosters offer filter clearing or refresh without inventing counts.
+
+The Agents grid’s profile button opens a read-only portrait without switching chats.
+Keep identity, enabled capabilities and the recent session on the card’s gateway.
+Only a current live-session report establishes busy or idle, never a recent timestamp.
 
 Chats owns the only conversation sidebar. Under search, show **Needs you** only for actionable sessions across agents in the current gateway scope. Use the warning token only for the count. Keep the disclosure and All agents scope muted. Align request titles with session titles and show the reason before the small agent avatar and name on the second line. Open the exact owning session. The roster is separate from the scope picker: All agents shows **Agents**, while a single profile keeps its main chat shortcut. The plus action starts a separate session. Keep folders and picker ordering on their owning gateway. Show group chats alongside agents and match scoped rooms by local membership, not remote handles. Never auto-open an agent when the roster refreshes.
 
@@ -4980,7 +5128,55 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
+Below a finished reply, Turn summary discloses the reported duration, model,
+tools, changed paths, last test result and token delta. Omit unknown fields and
+the entire disclosure when there is no receipt. Do not infer tests from prose.
+
+The clock in Find a message opens Time Machine. A dashed outline marks the
+comparison baseline, a solid outline the current turn. Warnings mark failures. Scrub loaded, finished messages
+in transcript order. The filmstrip uses recorded images or text and output excerpts.
+Compare from here holds one message beside the selected chat, agents, tools, files
+and outputs. Missing fields mean not recorded, not unchanged. Go to turn jumps by
+the original message ID within its owning workspace. Failure traces distinguish
+reported errors and explicit launch dependencies from possible explanations.
+The review never runs commands, reloads file contents or reconstructs snapshots.
+
+Image-only attachments offer editable prompts, never automatic analysis. Show the active provider’s rate-limit window and refresh time in the model menu, separate from context. Local queue rows explain gateway and approval waits. Bind approval previews to the original session, profile, request and generation. Recheck uncertain delivery before an explicit resend.
+
+The context ring and static percentage use the reported window. At 80% add a Near limit warning. Keep compaction thresholds separate. The popover maps category and file estimates separately, with a keyboard source picker and the last 24 observed changes or compactions in this pane. Never infer a compaction from a decrease alone.
+
 File delivery rows use a Download icon and keep Open and Open diff labeled.
+
+Number local follow-ups in send order. Drag previews an insertion gap; only
+drop changes order. Edit saves in place, unlike Move into composer. If the
+item started or changed, offer a separate text draft. Edit last queued
+(⌥⌘↑) requires an unselected caret at the start, outside composition and
+completion. Pause and Resume affect only local items in this conversation.
+Show remotely accepted work separately. The send menu and accessible name
+describe the next action, never an anticipated delivery receipt.
+
+Keep editable restores a converted paste of at most 128 KiB at its original
+caret if the draft is unchanged. Show original locates a unique quote in the
+loaded message; the reply note belongs to the outgoing text. Recalled live
+prompts offer text snippets and images separately. Never reopen files from
+history. A thumbnail stack expands in selection order; preparation status
+does not depend on its animation. A pasted local saved-prompt reference
+previews the destination and text before insertion. Clarification card
+answers belong to the current question, not the ordinary draft.
+
+Chat search offers Has draft and Queue paused for loaded sessions on the
+selected gateways. Keep recent rows in place under the pointer while unread
+state changes. Branch in split opens beside the parent, or as a tab at the
+column limit. The child links back to the source message.
+
+Preview navigator events before jumping. Fold related messages from a user
+turn up to a long gap, failure, system notice or live answer. Expand at the
+anchor and reveal hidden jump targets. Use the response outline and Back
+for headings within an answer. Compare only observed saved versions with
+the same stored message identity. Briefly emphasize changed streaming text
+without requesting a scroll. Respect Reduce Motion. Group repeated completed
+steps in the activity ribbon, keep failures visible and expand for the trace.
+Evidence links expose their destination on hover and keyboard focus.
 
 Hermes connection, MCP setup, and catalog install cards appear at the transcript tail while their operation is open. Restore pending operations from the owning session and accept newer snapshots for the same operation. Browser authorization opens only from a card action. Use the same callout, status capsule, and action footer as approval and clarification cards. Name the app in the title for a single sign-in. Show the proposed action and target under the setup header for MCP and catalog requests. Setup choices use the same outlined rows as clarification choices, and decision buttons stack when the pane is narrow. Keep the command or server host visible for review, place supporting diagnostics under Technical details, and keep labels visible above secure fields as the user types. Saved tool results use compact read-only cards alongside the turn’s activity. Add the shared micro spacing above and below each saved tool result. Guided setup uses the same callout treatment, including a skip action when a Hermes Desktop preset or tour needs a different host.
 
@@ -5285,6 +5481,19 @@ confirmed fresh transcript. Session replacement and refresh retain the transcrip
 container and do not insert a status row above it.
 
 #### Split session panes
+
+The icon rail keeps the selected destination when the Chats list collapses.
+Workspace overview groups loaded chats by gateway identity. Filter by state,
+host, reported model or a mounted branch; follow the current project and chat
+back to its open preview. Recent destinations keep their original gateway.
+Drag one tile onto another to compare them without acknowledging unread replies,
+or select tiles in their menus and choose a fitting column diagram. Chat + tool
+pairs the focused session with Timeline or Artifacts when space permits. Existing
+splits offer numbered tab and column targets instead of replacing drafts.
+Restore last layout resolves saved identities against loaded chats only, skipping
+missing or detached chats. It restores no terminal and holds queued prompts.
+The divider menu locks one reference width; the readable minimum wins on resize.
+Double-click unlocks and equalizes. Inspector reflow preserves the visible row.
 
 Chat can split into up to three equal, flat columns separated by 1pt themed dividers.
 Every column is a tab group of sessions, and exactly one column is active. The
@@ -5961,6 +6170,24 @@ badges reuse the same ancestor status index until the working-tree snapshot chan
 
 ### Artifacts
 
+Choose Open Map in the fullscreen header for a temporary board of the active profile's
+indexed chats and outputs. The project picker filters the library, not existing
+cards. Pan the dotted surface or drag a card. Numbered outlines show selection
+order. Links show their relationship when there is space between cards. Ordered selection drives
+clusters, region notes, links, comparison and draft attachments. Solid arrows
+show recorded relationships; dashed arrows are manual. Only successful branch
+actions observed during this run provide parent references. Never infer a fork
+from similar text. Alternative titles are local to the board.
+
+Sources shows linked excerpts, support and contradiction, and findings still
+missing citations. Shelf groups recorded revisions in filmstrips. Expanding a
+thumbnail returns focus on close and skips motion with Reduce Motion. Compare
+shares one scroll and zoom space for both layers. A review pin belongs to the
+ordered pair and layout. Draft review shows citations, selected references and
+notes before opening a new chat, without sending. Generated revisions carry
+their source digest; plain file paths and URLs are live references, not snapshots.
+Closing the board discards its arrangement, local names, notes and pins.
+
 The fullscreen Artifacts destination is a two-pane output browser. Its fixed
 header and toolbar keep search, type scope, counts, and refresh visible while a
 lazy newest-first results list drives a selected detail pane. Images use an
@@ -6118,6 +6345,20 @@ Group the Copy hash and Open on GitHub icons beside the commit identifier.
   Interrupt discards a blocked paste and signals the foreground job. Verification
   waits for a complete exit receipt before reporting a result.
   User-entered commands never create verification evidence.
+- Find searches the active terminal’s bounded output literally. Error lines open
+  the same read-only excerpt without taking shell focus. Escape closes the
+  excerpt. Follow the selected occurrence as new output arrives.
+- Commands and snapshot groups known checks with their receipts. Do not infer
+  shell results from prompt text. Copy never runs a block. Local pins are
+  labeled, scoped to the terminal layout and insert only reviewed single-line
+  commands without Return. Restored layouts say New shell. Optional snapshots
+  keep line lengths and error positions only, never text or replayable input.
+- Compare open terminals by host, transport, shell and start folder. Include
+  the reported backend and branch only for a matching workspace. Never
+  enumerate environment variables, credentials or user profiles.
+- Previews lists reachable listeners from the active shell. Each endpoint
+  opens its preview, refocuses the shell or reveals the bound repository.
+  Failed refreshes mark retained entries stale and disable preview navigation.
 - **Attach to chat** adds only the selected terminal output to the owning chat’s
   draft. Local, SSH and gateway terminals share a 32 KiB excerpt limit and mark
   truncated output. In local terminals, **Open in Herm** sends an HTTP(S) link
@@ -6229,6 +6470,20 @@ Group the Copy hash and Open on GitHub icons beside the commit identifier.
   stale marker. Never infer support from a Hermes version string alone.
 
 ### Pull requests and Issues metadata
+
+**Review history.** What changed between a review request and approval? In PR Summary, Activity aligns the loaded pull request history, commits, reviews and comments in event order, one column per record rather than elapsed time. For example, scrub from Changes Requested to the following commit to inspect its message, then select the SHA to open its diff. Selecting a column only focuses the existing Activity feed on that record. View review threads opens the PR’s Reviews tab, not a guessed thread. Return to Summary and choose Show all, or press Escape on the timeline, to restore the feed. Left and Right, the step buttons and VoiceOver adjustments follow the same order. Narrow panes show fewer columns with the inspector below. A single record needs no ruler. Missing timestamps stay unknown, incomplete activity points to Refresh, and a missing selection restores the full feed. Inspection never refreshes, posts or changes the PR.
+
+The release train groups development, review, checks and release evidence for the
+selected PR. A merge alone does not verify a release. Show the published tag only
+when GitHub confirms ancestry. Show declared prerequisites separately from the
+proposed order; missing or cyclic dependencies block ordering. The pipeline uses
+literal workflow dependencies at the PR head. Keep check results separate from
+job names, which can differ for matrix builds. Verify selected failures against
+the current head before staging a chat draft. Never attach logs or trigger CI.
+
+The detail header copies the current number, owner/repository#number or canonical
+GitHub link. Never copy a page query or fragment. A successful write replaces the
+copy glyph with a check for 1.5 seconds without changing the control's bounds.
 
 On the standalone Pull Requests page, full-width search leads the list toolbar.
 The shared GitHub browse row names the current repository scope and lifecycle
@@ -6483,6 +6738,29 @@ Command-Shift-T reopening continue to apply. Empty state persists on restoration
 
 ### Native review and local workflows
 
+Repository universe opens from Source Control. Compare local worktrees and
+explicitly chosen repositories read-only. Show unavailable status rather than a
+clean count when a read fails. Keep the lexical index coverage visible. Source
+locations and relative imports link to the file that supplied the evidence;
+shared imports are not callers. Large tiles show their share of changed lines.
+History and PR treemaps use reported additions
+plus deletions. Binary files remain separate; a missing patch is not proof of
+binary content. The Tests lens compares two local JUnit reports in memory and
+prepares a focused request without executing it.
+
+The diff ruler separates additions, deletions and private notes. A click or the
+focused Go commands moves by hunk and announces the position. The note editor
+keeps keyboard ownership. Sending selected open notes keeps the private checklist;
+Submit review never includes it. Locate requires unique side and source context.
+For an ambiguous match, retain the excerpt and confirm a new selection before
+replacing the anchor. Local and PR tree filters identify their scope and count.
+HTML beside a diff is the local working copy with page scripts and network
+resources disabled. Long Markdown previews navigate by heading occurrence.
+
+This turn requires a verified local interval, including edits outside Herm. Show
+reported workers and their tool events at file scope only. Neither time nor a
+file report establishes who wrote a particular line.
+
 Shortcuts identify projects and sessions by gateway, profile, and record ID.
 A project shortcut opens a new session with editable prompt text. Task creation
 and approval answers require confirmation. Approval dialogs omit request details
@@ -6549,6 +6827,14 @@ Preview discovery is limited to
 Herm terminal process descendants and never opens a server automatically. Desktop
 capture stages one explicit window in a draft, with optional app text off by default.
 Capture failures retain the draft. Saved prompts restore for editing without sending.
+Prompt playground inserts typed context at `{{context}}` or appends it to saved text.
+Compare two recorded replies in the current chat by model and optionally exact input
+text. Show each original input beside its output. Never restore attachments, switch
+models or send requests from this preview.
+Goal tree expands one milestone at a time and traces its tasks to the goal.
+Decision tree compares alternatives, assumptions, cost and risk. Save draft plan records
+the comparison and only the chosen branch’s checklist as a new saved prompt. Neither
+editor changes the active composer or sends a message.
 
 PR watching stores stable references, respects notification preferences and quiet
 mode, and performs provider reads only. Changing window visibility adjusts the
@@ -6711,6 +6997,10 @@ themes, including Monochrome and E-Ink. Description prose stays within an
 
 ### Calendar workspace
 
+**Weekly workload.** Where can I fit work this week? Week aligns seven local days on one ruler. A solid bar shows timed events from enabled calendars; a split bar marks concurrent time. Two events from 9–11 and 10–12 count as three hours of events, one overlapping. Reminders and projected runs are points, not durations. All-day items count toward the day only. Search and type filters narrow counts, points and inspector rows, never the underlying event time. Select a time band by mouse, keyboard or VoiceOver to see the longest gap between events and inspect matching items in the existing agenda. Expand a future event to review Schedule prep; selection never submits a request. Choose the date or Whole day to return. Plan in chat always includes the complete day. Narrow windows drop the title preview and stack the inspector below the tracks. Missing access or a pending range shows a notice and dashes, not a guarantee of availability.
+
+The daily timeline separates projected starts, timed events, recorded claims and decisions. Mark simultaneous starts and collisions with timed events, not inferred durations. Today’s briefing combines overnight claims, pending decisions and upcoming items. Review action uses a local-output, one-time automation draft bound to the shown gateway and profile. Confirmation applies to scheduling, not execution.
+
 Use the Attach to chat icon beside the labeled task and scheduling actions in the item inspector.
 
 Calendar and Reminders permission requests require an explicit Connect or enable action.
@@ -6749,6 +7039,8 @@ selected-day lists mount individual rows on demand, keeping their existing day
 headers and selection. Apply the day selection treatment once to its header.
 
 ### Activity usage heatmap
+
+Select a reported day by square or menu to inspect work on the reporting gateway. Activity dates may differ from session-start usage dates. Work’s project trends follow its period and gateway and show linked chats and task completions only. Do not assign gateway-wide tokens to projects.
 
 Activity → Spend shows the yearly usage heatmap above the fixed 30-day spend report.
 Tokens, Cost, and API calls select the measured intensity; hovering a day shows
@@ -6955,6 +7247,23 @@ combinations of supported components. Simple answers still use Markdown.
 Timeline uses compact 36pt bot faces and shows bot context only after selection. Summary metrics and Steps controls wrap at narrow widths, placing search above the actions when needed. Steps offers Follow and Fit time actions and Next error navigation that wraps through failed steps. Replay is labeled, and bot/subagent sections remain separate.
 
 ### Integrations workspace
+
+**Skill requirements.** Skills → Installed asks “What does this skill need, and which capability is missing?” In the existing inspector, select a prerequisite to highlight its branch and read the declaring preview field alongside the selected profile’s inventory evidence. For example, a tool declared in `requires.tools` can appear in two toolsets: one disabled and one enabled but still needing setup. Inspect prerequisites follows a skill one level at a time; Back restores the parent and its selected evidence. Repeated skills stop the path. Narrow panes stack status below the name. Keyboard and VoiceOver use the same disclosure buttons. An unavailable or stale inventory cannot establish absence, and a command declaration does not establish installation. Discover uses the same read-only tree; inspection never changes a skill or toolset.
+
+**Memory sources.** Where did this memory come from, and what else connects to it? In Skills → Knowledge, select a topic to inspect its reported links. Choose a source such as Field notes to see that profile’s entries from the same source, newest first, with undated entries last. Selecting a date’s entry moves the graph selection; shared authorship never draws a link. Focus on connections keeps the topic centered while paging through its neighbors. Back restores the previous selection, page and search. The inspector moves below the map in narrow windows. Unknown sources have no link. Only Read memory requests a fingerprinted entry’s full text; changing entries clears it. Correction remains a separate confirmed action.
+
+Skills → Knowledge opens the selected profile’s learning graph. Keep connections
+inside that scope. Different values for the same explicit key are review hints,
+not findings. Flags last only for this visit. Open fingerprinted memories in
+the separate correction editor and reload after an acknowledged change.
+
+Inspect skills in both Installed and Discover before making changes. Follow
+declared prerequisites one level at a time. Missing previews or stale inventories
+are not evidence that a skill is self-contained. Inspection never installs it.
+
+Tools and Connectors → Map separates account access from profile toolsets and
+scheduled workflows. Join only explicit identifiers. Missing grant, health or
+dependency data remains unknown. Never show account IDs or credential values.
 
 The Models & tools settings link directly from the installed Skills and MCP
 inventories to their respective Integrations categories. The workspace’s
@@ -7677,6 +7986,13 @@ Density offers Default and Compact, stored as the workspace selection (1.1 / 0.9
 ## Review checklist
 
 Before considering a UI change complete, verify:
+
+- Show the primary interaction before and after selection and after returning.
+  Confirm that the visual, details and underlying records agree. Check empty,
+  failed and populated states. Test narrow and wide layouts, light and dark,
+  an imported theme, keyboard, VoiceOver and reduced motion. Report any gaps.
+- Identify whether screenshots show a running workspace or a component fixture.
+  A fixture proves that rendering only, not integration or live interactions.
 
 - The new state has a canonical owner and stable identity.
 - The compact view is useful without expanding every row.

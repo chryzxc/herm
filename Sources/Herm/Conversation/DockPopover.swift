@@ -63,6 +63,7 @@ struct DockPopover: View {
     @StateObject var hostPresentation = DockHostPresentation()
     @State private var recordingHost = DockMotionRecordingHost("workspace.tick")
     @StateObject var commandPalettePresentation = DockActionPalettePresentation()
+    @State var paletteOrigin = WorkspaceFocusReturn()
     @AppStorage("workspace.actions.v1") var actionData = Data()
     @State var editingAction: WorkspaceAction?
     @State var pendingRun: (WorkspaceAction, RichHostActionRouter.TerminalAction)?
@@ -409,18 +410,25 @@ struct DockPopover: View {
                         toggleSidebar: { isChatListCollapsed.toggle() },
                         toggleInspector: toggleInspectorPanel,
                         toggleActivity: toggleStatusActivity,
-                        showShortcutList: { isShowingShortcutList = true }
+                        showShortcutList: {
+                            paletteOrigin.capture()
+                            isShowingShortcutList = true
+                        }
                     ))
             )
+            .onChange(of: commandPalettePresentation.isPresented) { _, presented in
+                if presented { paletteOrigin.capture() }
+            }
             .dockSheet(
                 isPresented: Binding(
                     get: { commandPalettePresentation.isPresented },
                     set: { if !$0 { commandPalettePresentation.dismiss() } }
-                )
+                ), onDismiss: { paletteOrigin.restore() }
             ) {
                 DockActionPalette(
                     panes: commandPanes, repositoryAvailable: activeSessionRepositoryPath != nil,
-                    custom: visibleActions, terminalAvailable: localActionsAllowed && richHostRouter.terminal != nil
+                    custom: visibleActions, terminalAvailable: localActionsAllowed && richHostRouter.terminal != nil,
+                    openWork: { navigatorCommands(in: $0) }
                 ) {
                     command in
                     runDockAction(command)
@@ -463,7 +471,7 @@ struct DockPopover: View {
                     }
                 }
             }
-            .dockSheet(isPresented: $isShowingShortcutList) {
+            .dockSheet(isPresented: $isShowingShortcutList, onDismiss: { paletteOrigin.restore() }) {
                 HermShortcutList()
             }
             .environment(\.motionRecordingHost, recordingHost)

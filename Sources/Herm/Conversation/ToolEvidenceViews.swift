@@ -92,6 +92,8 @@ struct TurnOutcomesCard: View {
 
 /// Detail under one step: the sites a search returned, or why a command failed.
 struct ToolEvidenceDetail: View {
+    @State private var hoveredSource: URL?
+    @FocusState private var focusedSource: URL?
     static let visibleSources = 5
     let evidence: ToolEvidence
     @Environment(\.openURL) private var openURL
@@ -113,6 +115,14 @@ struct ToolEvidenceDetail: View {
                         .buttonStyle(.dockHover)
                         .help("\(source.title)\n\(source.url.absoluteString)")
                         .accessibilityLabel("Open \(source.title), \(source.host)")
+                        .focused($focusedSource, equals: source.url)
+                        .onHover { inside in
+                            if inside {
+                                hoveredSource = source.url
+                            } else if hoveredSource == source.url {
+                                hoveredSource = nil
+                            }
+                        }
                     }
                     if evidence.sources.count > Self.visibleSources {
                         Text("+\(evidence.sources.count - Self.visibleSources) more")
@@ -120,6 +130,12 @@ struct ToolEvidenceDetail: View {
                             .dockPadding(.vertical, 2)
                     }
                 }
+            }
+            if let url = hoveredSource ?? focusedSource, let source = evidence.sources.first(where: { $0.url == url }) {
+                VStack(alignment: .leading, spacing: DockSpacing.micro) {
+                    Text(verbatim: source.title).dockFont(.body).lineLimit(2)
+                    Text(verbatim: url.absoluteString).dockFont(.metadata).lineLimit(2).truncationMode(.middle)
+                }.foregroundStyle(Color.dockSecondaryText)
             }
             if !evidence.failureTail.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {

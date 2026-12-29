@@ -1,6 +1,9 @@
 import AppKit
+import Combine
 import SwiftTerm
 import SwiftUI
+
+extension TerminalView: WorkspaceTerminalResponder {}
 
 /// Each shell retains its screen and scrollback when switching tabs.
 @MainActor
@@ -126,6 +129,8 @@ struct SessionTerminalCanvas: NSViewRepresentable {
 }
 
 final class ContextTerminalView: TerminalView {
+    let reviewChanges = PassthroughSubject<Void, Never>()
+    var reviewingOutput = false
     var paletteRevision: Int?
     weak var actions: SessionTerminalCanvas.Coordinator?
     var presentationOwner: ObjectIdentifier?
@@ -141,6 +146,7 @@ final class ContextTerminalView: TerminalView {
     }
 
     func receiveOutput(_ bytes: ArraySlice<UInt8>) {
+        if reviewingOutput { reviewChanges.send() }
         if presentsOutput {
             feed(byteArray: bytes)
         } else {

@@ -41,6 +41,14 @@ struct ConversationMessageRowTests {
         #expect(first == second)
     }
 
+    @Test func approvalWaitOnlyAppliesToQueuedMessages() {
+        #expect(MessageDeliveryStatus.queued.presented(approvalPending: true).label == "Waiting for approval")
+        #expect(MessageDeliveryStatus.queued.presented(approvalPending: false) == .queued)
+        for status: MessageDeliveryStatus in [.sending, .accepted, .unconfirmed] {
+            #expect(status.presented(approvalPending: true) == status)
+        }
+    }
+
     @Test func deliveryPresentationParticipatesInRowEquality() {
         let message = ChatMessage(role: .user, text: "hello")
         func row(
@@ -54,7 +62,7 @@ struct ConversationMessageRowTests {
                 deliveryCheckAvailable: available, onDeleteQueued: deleteQueued)
         }
         let base = row(nil)
-        for status: MessageDeliveryStatus in [.sending, .accepted, .queued, .unconfirmed] {
+        for status: MessageDeliveryStatus in [.sending, .accepted, .queued, .waitingForApproval, .unconfirmed] {
             #expect(base != row(status))
         }
         #expect(row(.unconfirmed) != row(.unconfirmed, checking: true))
@@ -65,7 +73,7 @@ struct ConversationMessageRowTests {
 
     @Test func deliveryMetadataKeepsHeightAtNarrowWidth() {
         let message = ChatMessage(role: .user, text: "A message with delivery metadata")
-        let statuses: [MessageDeliveryStatus?] = [.sending, .accepted, .queued, nil, .unconfirmed]
+        let statuses: [MessageDeliveryStatus?] = [.sending, .accepted, .queued, .waitingForApproval, nil, .unconfirmed]
         let heights = statuses.map { status in
             let view =
                 ConversationMessageRow(

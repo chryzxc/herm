@@ -3,13 +3,15 @@ import SwiftUI
 extension SessionSubagentJournalProjection.Group {
     init(_ worker: HermesSubagent, connected: Bool) {
         self.init(worker)
-        if !connected && (self == .running || self == .waiting) { self = .notCurrent }
+        if !connected && (self == .running || self == .waiting || self == .blocked) { self = .notCurrent }
     }
 
     var marker: (icon: Ph, color: Color) {
         switch self {
         case .running: (.pulse, .dockInfo)
         case .failed: (.warningCircle, .dockDestructive)
+        case .blocked: (.warningCircle, .dockWarning)
+        case .cancelled, .interrupted: (.x, .dockSecondaryText)
         case .waiting: (.clock, .dockWarning)
         case .notCurrent: (.question, .dockSecondaryText)
         case .finished: (.checkCircle, .dockSuccess)
@@ -31,7 +33,7 @@ struct SessionWorkerTimeline {
                 end = completion
             } else if group == .running {
                 end = now
-            } else if group == .finished || group == .failed,
+            } else if group == .finished || group == .failed || group == .cancelled || group == .interrupted,
                 let duration = worker.durationSeconds, duration.isFinite, duration >= 0
             {
                 end = start.addingTimeInterval(duration)
@@ -57,8 +59,10 @@ struct SessionSubagentMap: View {
     let bots: [String: BotSummary]
     let avatars: [String: Data]
     let listHeight: CGFloat?
+    let activity: [AgentActivity]
     let select: (String) -> Void
     @State private var filter: Status?
+    @State private var showsNetwork = true
 
     private func status(_ worker: HermesSubagent) -> Status { Status(worker, connected: connected) }
 
@@ -70,29 +74,42 @@ struct SessionSubagentMap: View {
     var body: some View {
         let category = activeFilter
         let visible = workers.filter { category == nil || status($0) == category }
-        let live = connected && workers.contains { status($0) == .running && $0.startedAt != nil }
+        let live = !showsNetwork && connected && workers.contains { status($0) == .running && $0.startedAt != nil }
         TimelineView(.periodic(from: live ? .now : .distantFuture, by: 5)) { tick in
             let timeline = SessionWorkerTimeline(workers: workers, connected: connected, now: tick.date)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     statusMenu(category, count: visible.count)
                     Spacer(minLength: 4)
-                    if let domain = timeline.domain {
+                    if !showsNetwork, let domain = timeline.domain {
                         Text("\(time(domain.start)) – \(time(domain.end))")
                             .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).monospacedDigit()
                             .lineLimit(1).help("Time range shared by all worker bars")
                     }
+                    DockToolGroup {
+                        DockIconButton(icon: .gitBranch, label: "Agent network", isOn: showsNetwork) {
+                            showsNetwork = true
+                        }
+                        DockIconButton(icon: .clock, label: "Worker timing", isOn: !showsNetwork) {
+                            showsNetwork = false
+                        }
+                    }
                 }
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(visible) { worker in
-                                node(worker, timeline: timeline).id(worker.id)
+                        if showsNetwork {
+                            network(visible)
+                        } else {
+                            LazyVStack(spacing: 0) {
+                                ForEach(visible) { worker in
+                                    node(worker, timeline: timeline).id(worker.id)
+                                }
                             }
                         }
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: listHeight.map { min($0, CGFloat(min(visible.count, 3)) * 62) })
+                    .frame(height: listHeight.map { min($0, CGFloat(visible.count) * 62 + (showsNetwork ? 76 : 0)) })
+                    .onChange(of: showsNetwork) { proxy.scrollTo(selection) }
                     .onChange(of: visible.map(\.id), initial: true) { _, _ in proxy.scrollTo(selection) }
                     .onChange(of: selection) { _, id in proxy.scrollTo(id) }
                 }
@@ -108,6 +125,40 @@ struct SessionSubagentMap: View {
             }
         }
         .onChange(of: category) { _, value in filter = value }
+    }
+
+    private func network(_ visible: [HermesSubagent]) -> some View {
+        let index = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let handoffs = activity.reversed().lazy.compactMap { event -> SessionHandoff? in
+            guard let target = event.handoffTarget, DockModel.safeUserDiagnostic(target) == target,
+                let source = event.agentID, DockModel.safeUserDiagnostic(source) == source,
+                index[source] != nil || index[target] != nil || visible.count == workers.count
+            else { return nil }
+            return SessionHandoff(
+                id: event.id, source: source, destination: target,
+                confirmed: event.traceOutcome == "Succeeded"
+                    || (event.kind == "subagent.complete" && event.traceOutcome == nil))
+        }.prefix(5)
+        let nodes = visible.map { worker in
+            let group = status(worker)
+            let title = worker.profileID.flatMap { bots[$0]?.name } ?? SessionSubagentJournalProjection.title(worker)
+            let detail = SessionSubagentJournalProjection.preview(worker, title: title)
+            return SessionConstellation.Node(
+                id: worker.id, title: DockModel.safeUserDiagnostic(title), status: group.title,
+                parent: worker.parentID, call: worker.spawnCallID, live: group == .running,
+                detail: detail.map { DockModel.safeUserDiagnostic($0) }, tint: group.marker.color)
+        }
+        return SessionConstellation(
+            nodes: nodes, handoffs: Array(handoffs), selection: selection,
+            avatar: { id, size in
+                guard let worker = index[id] else { return AnyView(EmptyView()) }
+                let bot = worker.profileID.flatMap { bots[$0] }
+                return AnyView(
+                    SubagentAvatar(
+                        worker: worker, bot: bot, imageData: bot.flatMap { avatars[$0.id] },
+                        state: status(worker) == .running ? .running : .unknown, size: size, showsStatus: false))
+            }, select: select
+        ).dockFont(.body)
     }
 
     private func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .standard) }

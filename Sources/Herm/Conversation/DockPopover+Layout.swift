@@ -478,12 +478,17 @@ extension DockPopover {
     /// presentations, since both route through this shell.
     var desktopWorkspaceShell: some View {
         DockWorkspaceShell(
-            toolbarHeight: titlebarInset, rail: { sessionNavRail },
+            toolbarHeight: titlebarInset, rail: { sessionNavRail.background(WorkspaceRegion(kind: .rail)) },
             content: {
                 VStack(spacing: 0) {
                     DockWorkspaceSplit(
-                        leading: desktopLeadingPanel.equatable(),
-                        trailing: desktopTrailingWorkspace,
+                        leading: desktopLeadingPanel.equatable().background(
+                            WorkspaceRegion(kind: .list, visible: !isNarrowLayout && showsChatsPanel && !hidesChatList)),
+                        trailing: desktopTrailingWorkspace.background(
+                            WorkspaceRegion(
+                                kind: .content,
+                                visible: !isInspectorVisibleForDesktopWorkspace
+                                    || (!isNarrowLayout && !isInspectorMaximizedForLayout))),
                         leadingFraction: DesktopWorkspaceFractions.queue,
                         minimumLeadingWidth: 300,
                         minimumTrailingWidth: desktopTrailingMinimumWidth,
@@ -543,9 +548,39 @@ extension DockPopover {
         }
     }
 
+    func revealNavigatorPreview(_ id: UUID) {
+        guard let conversation = commandPanes.commandConversation else { return }
+        let key = WorkspaceIdentity.session(conversation)
+        let tabs = SessionMessageTabs.shared
+        guard tabs.workspace(key).tabs.contains(where: { $0.id == id && $0.content.navigatorTitle != nil }) else {
+            return
+        }
+        inspectorScope = .session
+        tabs.select(id, in: key)
+        ensureInspectorPanelVisible()
+    }
+
+    private func navigator(close: @escaping () -> Void) -> AnyView {
+        AnyView(
+            WorkspaceNavigator(
+                panes: commandPanes, primary: workspaceModel, gateways: gatewayWorkspaces, projects: workspaceStore,
+                canSplit: !isNarrowLayout, hideInspector: { if inspectorPanelIsVisible { toggleInspectorPanel() } },
+                revealTool: { showSessionRailInspector($0, conversation: commandPanes.commandConversation) },
+                reveal: revealNavigatorPreview, close: close))
+    }
+
     var sessionNavRail: some View {
         let isBotsActive = fullscreenSurface == .bots
-        return SessionNavRail(
+        let canShowOverview =
+            gatewayChatWorkspace != nil
+            || (fullscreenSurface == .conversation && sessionWorkspaceMode == .chat)
+        let overview: ((@escaping () -> Void) -> AnyView)?
+        if canShowOverview {
+            overview = { close in navigator(close: close) }
+        } else {
+            overview = nil
+        }
+        let rail = SessionNavRail(
             model: workspaceModel,
             controlCenter: controlCenter,
             pullRequestCenter: pullRequestCenter,
@@ -584,6 +619,7 @@ extension DockPopover {
             isFullscreen: isFullscreen,
             isHermesConnected: workspaceModel.isHermesConnected,
             hermesConnectionIssue: workspaceModel.hermesConnectionIssue,
+            openConnectedSession: { gateway, session in openKanbanChat(session, gateway: gateway) },
             // A failure lands in `hermesConnectionIssue` through the gateway.
             onReconnect: {
                 workspaceModel.prepareForManualReconnect()
@@ -591,26 +627,28 @@ extension DockPopover {
             },
             isDockedWindow: usesWindowChrome,
             onFullscreenToggle: toggleFullscreen,
-            onOpenWindow: onOpenWindow
+            onOpenWindow: onOpenWindow,
+            chatList: showsChatsPanel && !isNarrowLayout ? chatListCollapsed : nil,
+            overview: overview
         )
-        .underTitlebar(titlebarInset, separator: false)
-        .task(id: isWorkspaceVisible && hostPresentation.isVisible) {
-            guard isWorkspaceVisible, hostPresentation.isVisible else { return }
-            // Keep Chats status current even when its session list is unmounted.
-            while !Task.isCancelled {
-                let interval = workspaceModel.syncPolicy.inventoryInterval
-                try? await Task.sleep(for: .seconds(interval), tolerance: .seconds(1))
-                guard !Task.isCancelled else { return }
-                // Activity events already re-read the index; skip a redundant read.
-                guard workspaceModel.isHermesConnected, !workspaceModel.sessionIndexReadRecently(within: interval)
-                else {
-                    continue
+        return rail.underTitlebar(titlebarInset, separator: false)
+            .task(id: isWorkspaceVisible && hostPresentation.isVisible) {
+                guard isWorkspaceVisible, hostPresentation.isVisible else { return }
+                // Keep Chats status current even when its session list is unmounted.
+                while !Task.isCancelled {
+                    let interval = workspaceModel.syncPolicy.inventoryInterval
+                    try? await Task.sleep(for: .seconds(interval), tolerance: .seconds(1))
+                    guard !Task.isCancelled else { return }
+                    // Activity events already re-read the index; skip a redundant read.
+                    guard workspaceModel.isHermesConnected, !workspaceModel.sessionIndexReadRecently(within: interval)
+                    else {
+                        continue
+                    }
+                    await workspaceModel.loadSessions(quiet: true)?.value
                 }
-                await workspaceModel.loadSessions(quiet: true)?.value
             }
-        }
-        // The title strip above the rail is part of the sidebar, not the window canvas.
-        .background(DockThemePalette(theme: dockThemeStore.selectedThemeID).sidebarBackground)
+            // The title strip above the rail is part of the sidebar, not the window canvas.
+            .background(DockThemePalette(theme: dockThemeStore.selectedThemeID).sidebarBackground)
     }
 
     /// The outer split must leave room for the conversation's minimum plus

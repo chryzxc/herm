@@ -34,7 +34,9 @@ struct HermCommandRegistryTests {
             toggleSidebar: { performed.append(.toggleSidebar) },
             toggleInspector: { performed.append(.toggleInspector) },
             toggleActivity: { performed.append(.toggleActivity) },
-            showShortcutList: { performed.append(.showShortcutList) }
+            showShortcutList: { performed.append(.showShortcutList) },
+            cycleRegion: { performed.append($0 > 0 ? .nextRegion : .previousRegion) },
+            switchTabs: { performed.append(.switchTabs) }
         )
 
         for command in HermCommand.all {
@@ -93,10 +95,17 @@ struct HermCommandRegistryTests {
         #expect(ApprovalCardKeyAction.choice(for: .deleteKey, isFocused: true, isPending: true) == nil)
     }
 
+    @Test func stopAliasesResolveToTheRegisteredAction() {
+        for query in ["stop", "interrupt", "cancel"] {
+            #expect(HermCommand.all.filter { $0.matches(query) }.map(\.id) == [.stopGeneration])
+        }
+    }
+
     @Test func paletteLabelsUseTheRegisteredKeyEquivalents() {
         #expect(
             HermCommandRegistry.paletteCommands.map(\.keycap) == [
                 "⌘,", "⌘K", "⌘[", "⌘]", "⌘N", "⌘.", "⌘W", "⌃⌘S", "⌥⌘I", "⌘J", "⌘/",
+                "⌃⌘]", "⌃⌘[", "⌃⌘T",
             ])
     }
 }

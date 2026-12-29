@@ -135,6 +135,7 @@ struct ConversationTranscriptSnapshot: Equatable {
 @MainActor
 final class ConversationTranscriptSource: ObservableObject {
     @Published private(set) var snapshot: ConversationTranscriptSnapshot
+    private(set) var versions = ReplyVersions()
     private(set) var publicationCount = 0
     private(set) var evaluationCount = 0
     var rowProjectionCount: Int { mountedRows.buildCount }
@@ -484,6 +485,7 @@ final class ConversationTranscriptSource: ObservableObject {
         }
         HermPerformanceRecorder.mark("transcript.snapshotPublished")
         publicationCount += 1
+        versions.observe(snapshot, next)
         snapshot = next
         prefetch()
     }
@@ -491,6 +493,7 @@ final class ConversationTranscriptSource: ObservableObject {
     func resume() {
         isActive = true
         model.visibleTranscriptCoordinators.add(coordinator)
+        model.paneVisibilityChanges.send()
         if model.streamingText.presentationSuspended {
             model.streamingText.presentationSuspended = false
             if !model.streamingMessagePendingPresentationDelta.isEmpty { model.flushStreamingMessage() }
@@ -512,6 +515,7 @@ final class ConversationTranscriptSource: ObservableObject {
     func suspend() {
         isActive = false
         model.visibleTranscriptCoordinators.remove(coordinator)
+        model.paneVisibilityChanges.send()
         if model.visibleTranscriptCoordinators.allObjects.isEmpty {
             model.streamingText.presentationSuspended = true
         }
@@ -690,9 +694,10 @@ final class ConversationTranscriptSource: ObservableObject {
                 let id = messages[index].id
                 return storedReferences[id].map { (id, $0) }
             }, uniquingKeysWith: { first, _ in first })
+        let approvalPending = openApproval != nil && model.status == .needsApproval
         let deliveryPairs = pendingSends.compactMap { pending -> (UUID, MessageDeliveryStatus)? in
             guard let label = pending.deliveryStatus else { return nil }
-            return (pending.visibleMessageID ?? pending.message.id, label)
+            return (pending.visibleMessageID ?? pending.message.id, label.presented(approvalPending: approvalPending))
         }
         let deliveryStates = Dictionary(deliveryPairs, uniquingKeysWith: { first, _ in first })
         return ConversationTranscriptSnapshot(
@@ -764,10 +769,13 @@ extension ConversationTranscriptSource {
     }
 
     private func reply(to message: ChatMessage, selection: String? = nil) {
-        model.replyQuote = ReplyQuote(
+        var quote = ReplyQuote(
             author: message.botDisplayName ?? bots.botsByID[message.botProfileID ?? model.activeBotProfileID ?? ""]?
                 .name ?? "Herm",
             text: selection ?? GenerativeUIIntegration.readableText(message), isSelection: selection != nil)
+        quote.sourceID = message.id
+        quote.selection = selection
+        model.replyQuote = quote
     }
 
     func perform(_ kind: ConversationMessageActionKind, target: MessageNavigatorTarget) {

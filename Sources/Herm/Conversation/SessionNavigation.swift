@@ -403,6 +403,7 @@ enum SessionRailSection: String, CaseIterable, Codable, Transferable {
 struct SessionRailSectionReorder: ViewModifier {
     let section: SessionRailSection
     @ObservedObject var state: SessionNavigationState
+    let order: [SessionRailSection]
     @State private var rows = SidebarDropRows<SessionRailSection>()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -411,6 +412,11 @@ struct SessionRailSectionReorder: ViewModifier {
         content
             .contentShape(Rectangle())
             .draggable(section) { SidebarReorderDragPreview(title: section.title, icon: section.icon) }
+            .modifier(
+                SidebarMoveCommands(id: section, order: order) { target, after in
+                    state.moveSection(section, relativeTo: target, after: after)
+                }
+            )
             .sidebarDropRow(section, in: rows)
             .sidebarDropList(
                 rows, of: [type], enabled: true,
@@ -427,8 +433,10 @@ struct SessionRailSectionReorder: ViewModifier {
 }
 
 extension View {
-    func sessionRailReorder(_ section: SessionRailSection, state: SessionNavigationState) -> some View {
-        modifier(SessionRailSectionReorder(section: section, state: state))
+    func sessionRailReorder(
+        _ section: SessionRailSection, state: SessionNavigationState, order: [SessionRailSection]
+    ) -> some View {
+        modifier(SessionRailSectionReorder(section: section, state: state, order: order))
     }
 
     /// Keep the measured drop region fixed, even when several sections share the viewport.

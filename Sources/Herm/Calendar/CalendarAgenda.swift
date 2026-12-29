@@ -90,16 +90,19 @@ enum CalendarAgenda {
         let full: [Date: [CalendarItem]]
         let visible: [Date: [CalendarItem]]
         let conflicts: [Date: Set<String>]
+        let workload: [Date: CalendarWorkload]
     }
 
     static func project(_ request: Request, reusing previous: Projection?) throws -> Projection {
         try Task.checkCancellation()
         let full: [Date: [CalendarItem]]
         let conflicts: [Date: Set<String>]
+        let workload: [Date: CalendarWorkload]
         let inputs = request.inputs
         if let previous, previous.request.inputs == inputs {
             full = previous.full
             conflicts = previous.conflicts
+            workload = previous.workload
         } else {
             let excluded = Set(inputs.hiddenSources.split(separator: "\n").map(String.init))
             let items =
@@ -112,6 +115,15 @@ enum CalendarAgenda {
                 try Task.checkCancellation()
                 return overlappingEventIDs($0)
             }
+            var loads: [Date: CalendarWorkload] = [:]
+            var day = inputs.range.start
+            while day < inputs.range.end {
+                try Task.checkCancellation()
+                loads[day] = CalendarWorkload(day: day, calendar: inputs.calendar, items: full[day] ?? [])
+                guard let next = inputs.calendar.dateInterval(of: .day, for: day)?.end, next > day else { break }
+                day = next
+            }
+            workload = loads
         }
 
         var visible = full
@@ -123,7 +135,7 @@ enum CalendarAgenda {
                 if !matches.isEmpty { visible[day] = matches }
             }
         }
-        return Projection(request: request, full: full, visible: visible, conflicts: conflicts)
+        return Projection(request: request, full: full, visible: visible, conflicts: conflicts, workload: workload)
     }
 
     static func filtered(_ items: [CalendarItem], query: String, kind: Filter) -> [CalendarItem] {

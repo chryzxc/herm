@@ -8,6 +8,10 @@ extension EnvironmentValues {
     @Entry var fitsTranscriptHeight = false
 }
 
+extension Notification.Name {
+    static let preserveWorkspaceReader = Notification.Name("Herm.preserveWorkspaceReader")
+}
+
 /// The production transcript container is also mounted by native scroll fixtures.
 struct ConversationTranscriptView: View, Equatable {
     let model: DockModel
@@ -34,6 +38,10 @@ struct ConversationTranscriptView: View, Equatable {
     @StateObject var source: ConversationTranscriptSource
     /// Message a jump just landed on; shown with a brief spotlight so it is easy to find.
     @State private var spotlightMessageID: UUID?
+    @State private var historyReview: ConversationHistoryReview?
+    @State private var chapters = TranscriptChapters()
+    @State private var outline: ChatMessage?
+    @State private var comparison: [String] = []
     var coordinator: ConversationTranscriptCoordinator { source.coordinator }
     private let themeRevision: Int
     private let searchPresented: Bool
@@ -154,9 +162,17 @@ struct ConversationTranscriptView: View, Equatable {
                                         if message.id == snapshot.unreadDividerMessageID {
                                             unreadDivider
                                         }
-                                        messageRow(
-                                            message, changes: descriptor.changes, snapshot: snapshot,
-                                            defaultBot: defaultBot)
+                                        if !chapters.hidden.contains(message.id) {
+                                            messageRow(
+                                                message, changes: descriptor.changes, snapshot: snapshot,
+                                                defaultBot: defaultBot)
+                                            if let group = chapters.groups[message.id] {
+                                                Button("Expand chapter · \(group.count) messages") {
+                                                    chapters.expand(message.id)
+                                                    proxy.scrollTo(message.id, anchor: .top)
+                                                }.buttonStyle(.dockSecondary)
+                                            }
+                                        }
                                     }
                                     .opacity(spotlightMessageID == nil || spotlightMessageID == message.id ? 1 : 0.3)
                                     .conversationRowBounds(
@@ -264,8 +280,14 @@ struct ConversationTranscriptView: View, Equatable {
                             sessionID: snapshot.sessionID ?? "", isSearchPresented: $isShowingMessageSearch,
                             showsMap: showsMap, isLoadingHistory: snapshot.context.historyLoading,
                             searchHistory: { try await model.searchTranscript($0) },
+                            reviewHistory: reviewAction(snapshot),
                             onSelect: { jumpToMessage($0, proxy: proxy) }
                         )
+                        .popover(item: $historyReview) { review in
+                            historyPanel(review, proxy: proxy)
+                        }
+                        .onChange(of: snapshot.layoutSessionID) { _, _ in historyReview = nil }
+                        .onDisappear { historyReview = nil }
                         .frame(width: 286, height: viewport.size.height)
                         .dockPadding(.leading, 24)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -286,6 +308,17 @@ struct ConversationTranscriptView: View, Equatable {
                     if let id, !snapshot.isPreview, jumpToPinnedMessage(id, proxy: proxy) {
                         pinnedMessageJumpID = nil
                     }
+                }
+                .dockSheet(item: $outline) { message in
+                    ResponseOutline(passages: ResponseOutline.passages(GenerativeUIIntegration.readableText(message)))
+                }
+                .dockSheet(isPresented: Binding(get: { comparison.count > 1 }, set: { if !$0 { comparison = [] } })) {
+                    ReplyComparison(versions: comparison)
+                }
+                .onChange(of: snapshot.layoutSessionID) { _, _ in
+                    comparison = []
+                    chapters = TranscriptChapters()
+                    outline = nil
                 }
                 .onReceive(model.sidebarMessageJump.compactMap { $0 }.receive(on: DispatchQueue.main)) { id in
                     guard model.sidebarMessageJump.value == id else { return }
@@ -308,6 +341,9 @@ struct ConversationTranscriptView: View, Equatable {
         .onChange(of: hostVisible) { _, visible in
             if visible { source.resume() } else { source.suspend() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .preserveWorkspaceReader, object: model)) { _ in
+            if hostVisible { coordinator.preservePositionForResize() }
+        }
         .onChange(of: hostResizing) { _, resizing in
             if resizing {
                 coordinator.preservePositionForResize()
@@ -327,6 +363,29 @@ struct ConversationTranscriptView: View, Equatable {
         }
     }
 
+    private func reviewAction(_ snapshot: ConversationTranscriptSnapshot) -> (() -> Void)? {
+        guard !snapshot.isPreview, let sessionID = snapshot.sessionID else { return nil }
+        return {
+            guard model.sessionID == sessionID, model.sessionTranscriptPreview == nil else { return }
+            historyReview = ConversationHistoryReview(
+                owner: WorkspaceIdentity.session(model), messages: model.messages,
+                streamingID: model.streamingMessageIDForPresentation)
+        }
+    }
+
+    private func historyPanel(_ review: ConversationHistoryReview, proxy: ScrollViewProxy) -> some View {
+        ConversationTimeMachine(frames: review.frames, initial: review.frames.count - 1, tileStyle: .dockHover) { id in
+            guard review.owner == WorkspaceIdentity.session(model), model.sessionTranscriptPreview == nil,
+                jumpToPinnedMessage(id, proxy: proxy)
+            else { return false }
+            historyReview = nil
+            isShowingMessageSearch = false
+            return true
+        }
+        .id(review.id).buttonStyle(.dockSecondary).dockFont(.body).foregroundStyle(Color.dockPrimaryText)
+        .dockPadding(16).frame(width: 620, height: 540).dockMenuSurface()
+    }
+
     private func reset() {
         coordinator.synchronize(model: model)
         coordinator.onEarlierHistory = { [weak model] in model?.loadEarlierTranscriptIfAvailable() }
@@ -342,6 +401,7 @@ struct ConversationTranscriptView: View, Equatable {
     }
 
     private func jumpToMessage(_ item: MessageNavigatorItem, proxy: ScrollViewProxy) {
+        chapters.reveal(item.messageID)
         let mounted = coordinator.mountedRange
         coordinator.select(item, model: model) { messageID in
             withAnimation(
@@ -601,6 +661,34 @@ struct ConversationTranscriptView: View, Equatable {
             )
             .equatable()
             .generativeUIMessage(model: model, message: message)
+            .modifier(OutgoingMessageMotion(sending: context.deliveryStates[message.id] == .sending))
+            .contextMenu {
+                if !snapshot.isPreview && message.role == .user && chapters.groups[message.id] == nil
+                    && snapshot.context.streamingID == nil && !model.isSending
+                {
+                    Button("Collapse chapter from here") {
+                        chapters.collapse(
+                            after: message.id, messages: model.messages, streaming: model.streamingMessageID)
+                    }.disabled(model.messages.last?.id == message.id)
+                }
+                if !isStreaming && !snapshot.isPreview && message.role == .hermes && message.hasBodyText
+                    && message.systemEvent == nil && message.kanbanNotice == nil && !message.isError
+                {
+                    if let uid = context.storedReferences[message.id]?.uid,
+                        let versions = source.versions.saved[uid], versions.count > 1, versions.last == message.text
+                    {
+                        Button("Compare saved versions") { comparison = versions }
+                    }
+                    if message.text.contains("# ") {
+                        Button("Response outline") { outline = source.message(for: target) }
+                    }
+                    Button("Branch in split") {
+                        guard let current = source.message(for: target), generation == model.sessionResumeGeneration
+                        else { return }
+                        Task { await model.branchConversation(from: current, inSplit: true) }
+                    }.disabled(!model.sessionActionsReady)
+                }
+            }
         }
         // Outside the row, so a Bot's step updates never re-evaluate the reply.
         if let turn, turn.isAttached {

@@ -89,15 +89,53 @@ struct FileDocumentPreview<Source: View>: View {
                 } else if kind == .html {
                     FileHTMLPreview(html: text).id(text)
                 } else {
-                    ScrollView {
-                        MarkdownMessageView(markdown: text)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .dockPadding(DockSpacing.inspectorInset)
-                    }
+                    ReportPreview(text: text)
                 }
             }
         } else {
             source()
+        }
+    }
+}
+
+private struct ReportPreview: View {
+    let text: String
+    @State private var outline = false
+    @State private var sections: [ReportSection] = []
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 0) {
+                if !sections.isEmpty {
+                    Button("Outline") { outline = true }.buttonStyle(.dockSecondary)
+                        .dockPopover(isPresented: $outline, arrowEdge: .bottom) {
+                            ScrollView {
+                                LazyVStack(alignment: .leading) {
+                                    ForEach(sections) { section in
+                                        if let title = section.title {
+                                            Button("\(section.id + 1). \(title)") {
+                                                outline = false
+                                                proxy.scrollTo(section.id, anchor: .top)
+                                            }.buttonStyle(.dockLink)
+                                        }
+                                    }
+                                }.dockPadding(12)
+                            }.frame(width: 300, height: 320).dockMenuSurface()
+                        }
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading) {
+                        if sections.isEmpty { MarkdownMessageView(markdown: text) }
+                        ForEach(sections) { section in MarkdownMessageView(markdown: section.body).id(section.id) }
+                    }.frame(maxWidth: .infinity, alignment: .leading).dockPadding(DockSpacing.inspectorInset)
+                }
+            }
+        }
+        .task(id: text) {
+            sections = []
+            guard text.utf8.count >= 1500 else { return }
+            let parsed = await Task.detached(priority: .utility) { [text] in ReportSection.split(text) }.value
+            if !Task.isCancelled, parsed.compactMap(\.title).count > 1 { sections = parsed }
         }
     }
 }

@@ -196,6 +196,7 @@ struct SessionTraceCanvas: View {
     }
     @State private var selectedTurnID: String? = SessionTraceProjection.allTurnsID
     @State private var selectedRowID: String?
+    @State private var inspectingFailure = false
     @State private var selectionRevision = 0
     // Keep recorded work visible until the user folds a branch.
     @State private var disclosureOverrides = Set<String>()
@@ -468,6 +469,38 @@ struct SessionTraceCanvas: View {
                     query = ""
                     select(next)
                 }.buttonStyle(.dockSecondary)
+                if let selectedRowID, rows.contains(where: { $0.id == selectedRowID && $0.failed }) {
+                    Button("Trace failure") { inspectingFailure = true }
+                        .buttonStyle(.dockSecondary)
+                        .popover(isPresented: $inspectingFailure) {
+                            failurePath(selectedRowID).frame(width: 360, height: 260).dockMenuSurface()
+                        }
+                        .onChange(of: selectedRowID) { _, _ in inspectingFailure = false }
+                }
+            }
+        }
+    }
+
+    private func failurePath(_ id: String) -> some View {
+        let events =
+            currentTurn?.rows.map { row in
+                SessionFailurePath.Event(
+                    id: row.id, parent: row.parentID, title: row.title, failed: row.failed,
+                    start: row.timing == .unavailable ? nil : row.start,
+                    end: row.timing == .unavailable ? nil : row.end)
+            } ?? []
+        return ScrollView {
+            if let path = SessionFailurePath(id: id, events: events) {
+                SessionFailurePathView(
+                    path: path,
+                    select: { target in
+                        inspectingFailure = false
+                        if currentTurn?.rows.contains(where: { $0.id == target }) == true { revealStep(target) }
+                    }, display: { DockModel.safeUserDiagnostic($0) }
+                )
+                .buttonStyle(.dockLink).dockFont(.body).dockPadding(14)
+            } else {
+                Text("Failure no longer available").dockPadding(14)
             }
         }
     }

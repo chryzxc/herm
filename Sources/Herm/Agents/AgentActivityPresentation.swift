@@ -6,6 +6,7 @@ enum AgentActivityPhase: String, Equatable {
     case complete
     case failed
     case interrupted
+    case cancelled
 }
 
 enum AgentActivityPresentation {
@@ -75,6 +76,7 @@ enum AgentActivityPresentation {
         let lower = eventKind.lowercased()
         if lower.contains("error") || lower.contains("fail") { return .failed }
         if lower.contains("interrupt") { return .interrupted }
+        if lower == "subagent.cancelled" || lower == "subagent.canceled" { return .cancelled }
         if lower.contains("complete") || lower.contains("finish") { return .complete }
         if lower.contains("queue") || lower.contains("spawn_requested") { return .pending }
         if lower.hasPrefix("subagent.") { return isActive ? .running : .pending }
@@ -88,6 +90,7 @@ enum AgentActivityPresentation {
         case .complete: return "Complete"
         case .failed: return "Failed"
         case .interrupted: return "Interrupted"
+        case .cancelled: return "Cancelled"
         }
     }
 

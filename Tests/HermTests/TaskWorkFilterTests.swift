@@ -4,6 +4,17 @@ import Testing
 @testable import Herm
 
 struct TaskWorkFilterTests {
+    @Test func statusBreakdownPreservesOtherCriteria() {
+        var filter = TaskWorkFilter(
+            query: "  abc ", owner: "Rook", status: "Review", priority: "2", creationOrder: .oldestFirst)
+        let scope = filter.statusScope
+        #expect(scope == TaskWorkFilter(query: "abc", owner: "Rook", priority: "2", creationOrder: .oldestFirst))
+        filter.toggleStatus("Blocked")
+        #expect(filter.status == "Blocked")
+        filter.toggleStatus("Blocked")
+        #expect(filter.normalized == scope)
+    }
+
     @Test func savedCriteriaFollowCurrentTaskFields() throws {
         let pin = TaskWorkFilter(query: "  TaSk-7 ", owner: "Rook", status: "Review", priority: "2").normalized
         let restored = try JSONDecoder().decode(TaskWorkFilter.self, from: JSONEncoder().encode(pin))

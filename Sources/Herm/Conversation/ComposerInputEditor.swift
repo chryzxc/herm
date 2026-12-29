@@ -10,6 +10,7 @@ struct ComposerInputEditor: NSViewRepresentable {
     let isFocused: Bool
     let onSubmit: () -> Void
     let onCompletionKey: (ComposerCompletionKey) -> Bool
+    var onInstallInput: ((ComposerInputTextView) -> Void)?
     var onEmptyReturn: (() -> Bool)? = nil
     var onFollowUpSuggestion: (() -> String?)? = nil
     var onFirstResponderChanged: ((Bool) -> Void)? = nil
@@ -39,6 +40,7 @@ struct ComposerInputEditor: NSViewRepresentable {
         scrollView.horizontalScrollElasticity = .none
 
         let textView = ComposerInputTextView()
+        onInstallInput?(textView)
         textView.delegate = context.coordinator
         textView.onPrepareForInput = { [weak coordinator = context.coordinator] textView in
             coordinator?.prepareForNativeInput(in: textView)
@@ -90,6 +92,7 @@ struct ComposerInputEditor: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? ComposerInputTextView else { return }
+        onInstallInput?(textView)
         context.coordinator.parent = self
         // AppKit resets the style when the system scroller preference changes.
         if scrollView.scrollerStyle != .overlay { scrollView.scrollerStyle = .overlay }

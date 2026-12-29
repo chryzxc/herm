@@ -920,7 +920,7 @@ struct GatewayWorkspaceTests {
         let view = VStack(alignment: .leading, spacing: 16) {
             DockMenuPanel(content: ChatDestinationRows(router: router) { _ in })
             DockMenuPanel(content: BotDestinationRows(router: router, choice: remote) { _ in })
-            DockMenuPanel(content: ExistingSessionRows(router: router, choice: remote) { _ in })
+            DockMenuPanel(content: ExistingSessionRows(router: router, choice: remote, onNew: {}) { _ in })
             Spacer()
         }
         .dockPadding(12)

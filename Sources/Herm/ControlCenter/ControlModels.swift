@@ -205,6 +205,8 @@ struct ApprovalPresentation: Equatable {
     var requestID: String? = nil
     /// Hermes' safety check denied this; the owner may still override it once.
     var smartDenied = false
+    /// A separate action body is for the in-app review only, never a notification.
+    var actionPreview: String?
 
     static func from(payload: [String: Any]) -> ApprovalPresentation {
         let command = stringValue(in: payload, keys: ["command", "cmd"])
@@ -232,6 +234,7 @@ struct ApprovalPresentation: Equatable {
             }
             choices.append(ApprovalChoice.deny)
         }
+        let preview = stringValue(in: payload, keys: ["details"])
         return ApprovalPresentation(
             title: title,
             detail: detail,
@@ -239,7 +242,8 @@ struct ApprovalPresentation: Equatable {
             reason: command != nil && description != detail ? description : nil,
             choices: choices,
             requestID: stringValue(in: payload, keys: ["request_id"]),
-            smartDenied: smartDenied
+            smartDenied: smartDenied,
+            actionPreview: preview == detail ? nil : preview
         )
     }
 

@@ -40,6 +40,11 @@ extension SessionPaneDrag {
 }
 
 extension QuickDestination {
+    var navigatorKey: NavigatorLayout.Key? {
+        guard groupRoomID == nil, let sessionID, !sessionID.isEmpty else { return nil }
+        return .init(gateway: gatewayID, profile: profileID ?? "default", session: sessionID)
+    }
+
     // ponytail: rooms ride the session-keyed tab model behind an id prefix; give tabs a
     // real kind if more non-session tab types appear.
     static let groupRoomPrefix = "group-room:"
@@ -110,6 +115,7 @@ enum SessionPaneResolution: Equatable {
 @MainActor
 final class SessionPaneStore: ObservableObject {
     static let shared = SessionPaneStore()
+    var branchLinks: [String: ConversationBranchLink] = [:]
     nonisolated static let maxColumns = 3
     /// The unsplit primary column keeps this id once split, so it never re-animates in.
     nonisolated static let baseColumnID = "session-pane-base"
@@ -162,8 +168,75 @@ final class SessionPaneStore: ObservableObject {
     /// Sidebar status of every open tab; bound by the window shell.
     let tabStatus = SessionPaneTabStatusModel()
     private var showsBotsLayout = false
-    private var parkedLayouts: [Bool: (panels: [Panel], activeIndex: Int)] = [:]
+    private var parkedLayouts: [Bool: (panels: [Panel], activeIndex: Int, shares: [CGFloat])] = [:]
     private var layoutRestoreTask: Task<Void, Never>?
+    var columnShares: [CGFloat] = []
+    var rowWidth: CGFloat = 0
+    private(set) var recentChats: [NavigatorLayout.Key] = []
+    var currentChat: QuickDestination? {
+        if let activePanel { return activePanel.selected }
+        return runtime?.navigationSessionID.map(primaryDestination)
+    }
+
+    func recordVisit() {
+        guard let key = currentChat?.navigatorKey else { return }
+        recentChats.removeAll { $0 == key }
+        recentChats.insert(key, at: 0)
+        recentChats = Array(recentChats.prefix(8))
+    }
+
+    func preserveReaders() {
+        let conversations = panels.compactMap { workspaceConversation(for: $0) ?? $0.chat.conversation }
+        for model in panels.isEmpty ? [runtime].compactMap({ $0 }) : conversations {
+            NotificationCenter.default.post(name: .preserveWorkspaceReader, object: model)
+        }
+    }
+    private var layoutKey: String? {
+        runtime.map { "chat-columns:\($0.gatewaySettings.id):\(showsBotsLayout ? "bots" : "chats")" }
+    }
+
+    var lastLayout: NavigatorLayout? {
+        guard let layoutKey, let data = WorkspacePresentationStore.shared.defaultsData(layoutKey) else { return nil }
+        return try? JSONDecoder().decode(NavigatorLayout.self, from: data)
+    }
+
+    func rememberLayout() {
+        guard let layoutKey, panels.count > 1 else { return }
+        let columns = panels.map { $0.tabs.compactMap(\.navigatorKey) }
+        let selections = panels.compactMap { $0.selected?.navigatorKey }
+        guard selections.count == panels.count else { return }
+        let layout = NavigatorLayout(
+            columns: columns, selections: selections, active: activeIndex,
+            shares: Self.fractions(columnShares, count: panels.count))
+        if let data = try? JSONEncoder().encode(layout) {
+            WorkspacePresentationStore.shared.saveData(data, identity: layoutKey)
+        }
+    }
+
+    /// Assemble from a fresh inventory only. Never replace a live split and its parked drafts.
+    func install(_ layout: NavigatorLayout, inventory: [NavigatorLayout.Key: QuickDestination]) -> Int {
+        guard panels.isEmpty, let runtime else { return 0 }
+        let available = inventory.filter { key, tab in
+            key == tab.navigatorKey && owner(of: tab) != nil && ConversationWindowStore.shared.window(for: tab) == nil
+        }
+        let resolved = layout.resolved(available: Set(available.keys))
+        guard !resolved.columns.isEmpty else { return 0 }
+        let tabs = resolved.columns.map { keys in keys.compactMap { available[$0] } }
+        let ids = tabs.flatMap { $0.compactMap(\.paneID) }
+        guard Set(ids).count == ids.count else { return 0 }
+        let primary = runtime.navigationSessionID.flatMap { primaryDestination($0).navigatorKey }
+        let base = resolved.columns.firstIndex { column in primary.map(column.contains) ?? false } ?? 0
+        columnShares = resolved.shares
+        panels = tabs.indices.map { index in
+            Panel(
+                id: index == base ? Self.baseColumnID : UUID().uuidString, tabs: tabs[index],
+                selectedID: available[resolved.selections[index]]?.paneID)
+        }
+        activeIndex = resolved.active
+        for index in panels.indices { load(index, passive: true) }
+        updateFocusedProjection()
+        return ids.count
+    }
 
     var activePanel: Panel? { panels.indices.contains(activeIndex) ? panels[activeIndex] : nil }
 
@@ -422,12 +495,18 @@ final class SessionPaneStore: ObservableObject {
     }
 
     func select(_ sessionID: String, in panelID: String) {
-        if let index = panels.firstIndex(where: { $0.id == panelID }) { select(sessionID, at: index) }
+        guard let index = panels.firstIndex(where: { $0.id == panelID }) else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { select(sessionID, at: index) }
     }
 
     /// Makes a column's session the main one (inspector, sidebar and modes follow it).
     func activate(_ sessionID: String, in panelID: String) {
-        if let index = panels.firstIndex(where: { $0.id == panelID }) { activate(sessionID, at: index) }
+        guard let index = panels.firstIndex(where: { $0.id == panelID }) else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { activate(sessionID, at: index) }
     }
 
     /// Every column is its own session: picking a tab switches only that column. The
@@ -553,9 +632,9 @@ final class SessionPaneStore: ObservableObject {
                 panel.chat.park()
             }
         }
-        parkedLayouts[showsBotsLayout] = (panels, activeIndex)
+        parkedLayouts[showsBotsLayout] = (panels, activeIndex, columnShares)
         showsBotsLayout = bots
-        (panels, activeIndex) = parkedLayouts.removeValue(forKey: bots) ?? ([], 0)
+        (panels, activeIndex, columnShares) = parkedLayouts.removeValue(forKey: bots) ?? ([], 0, [])
         let remaining = panels.indices.filter { $0 != activeIndex }.map { panels[$0].id }
         let parkedProjection = panels.first { $0.chat.conversation != nil }?.chat
         let focused = panels.indices.contains(activeIndex) ? load(activeIndex, reusingParked: true) : nil
@@ -590,6 +669,8 @@ final class SessionPaneStore: ObservableObject {
         layoutRestoreTask?.cancel()
         for panel in panels + parkedLayouts.values.flatMap(\.panels) { panel.chat.shutdown() }
         parkedLayouts.removeAll()
+        recentChats.removeAll()
+        columnShares = []
         panels = []
         activeIndex = 0
         updateFocusedProjection()
@@ -624,7 +705,7 @@ final class SessionPaneStore: ObservableObject {
     }
 
     @discardableResult
-    private func load(_ index: Int, reusingParked: Bool = false) -> Task<Bool, Never>? {
+    private func load(_ index: Int, reusingParked: Bool = false, passive: Bool = false) -> Task<Bool, Never>? {
         guard let destination = panels[index].selected else { return nil }
         let chat = panels[index].chat
         if let runtime = workspaceConversation(for: panels[index]) {
@@ -632,6 +713,11 @@ final class SessionPaneStore: ObservableObject {
             if let session = destination.session,
                 runtime.navigationSessionID.flatMap({ primaryDestination($0).paneID }) != destination.paneID
             {
+                if passive {
+                    runtime.holdQueuedPromptsForExternalNavigation(sessionID: session.id, profileID: session.profileID)
+                    return runtime.startSessionResume(
+                        session, reportFailure: true, profileID: session.profileID, reviewUnread: false)
+                }
                 runtime.resumeSession(session, profileID: session.profileID)
                 return runtime.sessionResumeTask
             }
@@ -653,7 +739,7 @@ final class SessionPaneStore: ObservableObject {
         }
         let task =
             reusingParked && chat.reuseWarm(destination, runtime: runtime)
-            ? nil : chat.startLoad(destination, runtime: runtime)
+            ? nil : chat.startLoad(destination, runtime: runtime, passive: passive)
         updateFocusedProjection()
         return task
     }

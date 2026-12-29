@@ -20,7 +20,15 @@ and `GEMINI.md` are symlinks to it. Shared skills live in `.agents/skills/`;
 
 If `graphify-out/` or `.codegraph/` exists locally, query it before grepping.
 
-`DESIGN.md` is about 4,000 lines; do not skim it whole. Before a UI change, run
+For every new feature or change to an existing screen, read
+[Connected workspaces](DESIGN.md#connected-workspaces) first. Name the user’s
+question, the visual interaction that answers it, and what selecting an item
+changes. Start from a working Herm example. A plain list of cards with a new
+heading is not enough when time, relationships or distribution drive the task.
+Record the choice in the surface spec and check the rendered interaction against
+[the review checklist](DESIGN.md#review-checklist).
+
+Do not skim the whole design file. Before a UI change, run
 `grep -n '^##' DESIGN.md`, read the Design system and Layout and interaction
 rules entries for the components you use, then the `###` section of the surface
 you touch. Put new specs inside that surface section, never at the top or end

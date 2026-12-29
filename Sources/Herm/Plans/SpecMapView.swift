@@ -96,6 +96,8 @@ struct SpecMapView: View, Equatable {
     @State private var collapsed: Set<String> = []
     @State private var picked: Set<String> = []
     @State private var showingExpanded = false
+    @State private var showingRoadmap = false
+    @State private var roadmap = RoadmapDraft()
     @State private var showsSearch = false
     @State private var query = ""
     @State private var scrollTarget: String?
@@ -195,6 +197,7 @@ struct SpecMapView: View, Equatable {
         }
         .onChange(of: collapsed) { _, ids in if let storageKey { SpecMapFolds.save(ids, for: storageKey) } }
         .onChange(of: map) { old, map in
+            roadmap = RoadmapDraft()
             // Ids follow lines: carry selection, picks and folds by title when text moved.
             selectedID = selectedID.flatMap { map.matching($0, from: old) }.flatMap { map.node($0)?.id }
             picked = Set(picked.compactMap { map.matching($0, from: old) }.filter { map.node($0) != nil })
@@ -204,6 +207,25 @@ struct SpecMapView: View, Equatable {
         }
         .onChange(of: query) { refreshSearch() }
         .onChange(of: selectedID, initial: true) { resolveOpenFiles() }
+        .dockSheet(isPresented: $showingRoadmap) {
+            DockModal(
+                title: "Project roadmap", subtitle: "Copy proposals before leaving the plan. The file stays unchanged.",
+                width: 680
+            ) {
+                ProjectRoadmap(map: map, selected: $selectedID, draft: $roadmap)
+                    .buttonStyle(.dockSecondary).frame(height: 410)
+            } footer: {
+                Button("Copy proposal") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(roadmap.proposal(map), forType: .string)
+                }.buttonStyle(.dockSecondary).disabled(roadmap.links.isEmpty && roadmap.dates.isEmpty)
+                Spacer()
+                Button("Back to map") { showingRoadmap = false }.buttonStyle(.dockPrimary)
+            }
+        }
+        .onChange(of: showingRoadmap) { _, open in
+            if !open, let selectedID { select(selectedID) }
+        }
         .dockSheet(isPresented: $showingExpanded) {
             DockExpandedPage(title: map.title, subtitle: "Plan", close: { showingExpanded = false }) {
                 SpecMapView(
@@ -398,6 +420,11 @@ struct SpecMapView: View, Equatable {
     @ViewBuilder
     private var moreMenu: some View {
         let zoomLimits = SpecMapViewport(zoom: viewport.zoom)
+        Button("Project roadmap") {
+            if selectedID == nil { selectedID = map.ordered.first?.id }
+            showingRoadmap = true
+        }
+        Divider()
         Button {
             fold([])
         } label: {
@@ -878,7 +905,19 @@ struct SpecMapView: View, Equatable {
             .accessibilityValue(node.subtasksTotal > 0 ? "\(node.subtasksDone) of \(node.subtasksTotal) subtasks" : "")
             .accessibilityAddTraits(isSelected || isPicked ? .isSelected : [])
             .accessibilityHint("Command-click to pick several steps")
-            if isSelected { expanded(node) }
+            if isSelected {
+                GoalPathView(
+                    goal: map.title, phase: map.lane(of: node.id)?.title,
+                    ancestors: GoalPath.ancestors(
+                        of: node.id,
+                        in: map.ordered.map { GoalPathItem(id: $0.id, title: $0.title, parentID: $0.parentID) }),
+                    select: select
+                )
+                .buttonStyle(.dockLink)
+                .dockPadding(.horizontal, 12)
+                .dockPadding(.bottom, 8)
+                expanded(node)
+            }
         }
         .dockCard(
             padding: 0, isActive: isSelected || isPicked, tint: isSelected || isPicked ? Color.dockAccent : nil,

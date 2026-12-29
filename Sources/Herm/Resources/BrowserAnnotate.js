@@ -12,6 +12,18 @@
   let enabled = false, picked = null, host = null, ui = null, page = '', limit = 0;
   let pending = null, placement = null;
   const markers = new Map();
+  let destination = null;
+  addEventListener('click', event => {
+    if (!event.isTrusted || enabled || !markers.size || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.('a[href]');
+    if (!link || link.download || (link.target && link.target !== '_self') ||
+        !['http:', 'https:'].includes(link.protocol)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    destination = link.href;
+    post({ type: 'navigation' });
+  }, true);
 
   function mount() {
     if (host) return;
@@ -279,6 +291,12 @@
   addEventListener('resize', schedulePins, { passive: true });
 
   window.__hermAnnotate = {
+    follow(epoch) {
+      if (epoch !== page || !destination) return;
+      const url = destination;
+      destination = null;
+      location.assign(url);
+    },
     setEnabled,
     done, keep,
     selection: () => String(getSelection() || '').slice(0, 4000),

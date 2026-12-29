@@ -48,6 +48,31 @@ enum SessionAttentionPolicy {
     static func preferred(_ lhs: SidebarSessionStatus, _ rhs: SidebarSessionStatus) -> SidebarSessionStatus {
         priority(lhs) >= priority(rhs) ? lhs : rhs
     }
+
+    /// Preserve recency for equal priorities and never fetch a collapsed history.
+    static func projectLead(_ rows: [HermesSession], status: (HermesSession) -> SidebarSessionStatus)
+        -> (index: Int, reason: String)?
+    {
+        var best = 0
+        var lead: (Int, String)?
+        for (index, row) in rows.enumerated() where !row.isHidden {
+            let state = status(row)
+            let rank = state == .failed ? 1 : priority(state) * 2
+            if rank > best {
+                best = rank
+                lead = (index, state.label)
+            }
+        }
+        return lead
+    }
+
+    static func revealing(_ index: Int?, in rows: [HermesSession]) -> [HermesSession] {
+        guard let index, index > 0, rows.indices.contains(index) else { return rows }
+        var result = rows
+        let lead = result.remove(at: index)
+        result.insert(lead, at: 0)
+        return result
+    }
 }
 
 extension HermesStatus {

@@ -770,12 +770,16 @@ struct DockActionPalette: View {
     let repositoryAvailable: Bool
     var custom: [WorkspaceAction] = []
     var terminalAvailable = false
+    var openWork: (SessionPaneStore) -> [NavigatorCommand] = { _ in [] }
     let select: (DockAction) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @ObservedObject private var preferences = CommandCenterPreferencesStore.shared
 
     @State private var liveWorking: (conversation: ObjectIdentifier, isWorking: Bool)?
+    @State private var queueEdit: LocalPromptEdit?
+    @State private var highlighted: String?
+    @FocusState private var searching: Bool
 
     private var commands: [DockActionDescriptor] {
         let isSecondaryGateway = panes.commandGatewayID != nil
@@ -804,55 +808,92 @@ struct DockActionPalette: View {
                 unavailableReason: available ? nil : "Needs local session", requiresConfirmation: item.kind == .terminal
             )
         }
-        return DockActionRegistry.search(
-            query, descriptors: descriptors + workspace, recentIDs: preferences.recentActionIDs)
+        let choices = descriptors + workspace
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if term.contains("⌘") {
+            return choices.filter {
+                HermCommandRegistry.equivalent(for: $0.action)?.keycap.lowercased() == term.lowercased()
+            }
+        }
+        return DockActionRegistry.search(term, descriptors: choices, recentIDs: preferences.recentActionIDs)
+    }
+
+    private var actionRows: [NavigatorCommand] {
+        commands.map { command in
+            let detail = command.isAvailable ? command.subtitle : command.unavailableReason ?? command.subtitle
+            return NavigatorCommand(
+                id: command.id, title: command.title,
+                detail: command.requiresConfirmation ? detail + " · Requires confirmation" : detail,
+                icon: command.icon, category: command.category, enabled: command.isAvailable,
+                shortcut: HermCommandRegistry.equivalent(for: command.action),
+                live: command.action == .stop || command.action == .focusComposer
+                    ? NavigatorLivePreview(panes.commandConversation, for: panes.currentChat?.navigatorKey) : nil
+            ) {
+                if case .workspace = command.action {
+                    // Recorded only after confirmation.
+                } else {
+                    preferences.recordAction(command.id)
+                }
+                select(command.action)
+            }
+        }
+    }
+
+    private func commit(_ row: NavigatorCommand?) {
+        guard let row, row.enabled else { return }
+        dismiss()
+        row.run()
     }
 
     var body: some View {
         let conversation = panes.commandConversation
-        DockModal(
-            title: "Command Center", subtitle: "Search actions  ·  ⌘K", width: 480, contentPadding: 16
-        ) {
-            DockTextField("Search actions", text: $query)
-                .textFieldStyle(.dockGlass)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(commands) { command in
-                        Button {
-                            guard command.isAvailable else { return }
-                            if case .workspace = command.action {
-                                // Record only after the workspace action passes its confirmation.
-                            } else {
-                                preferences.recordAction(command.id)
-                            }
-                            select(command.action)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 9) {
-                                DockIcon(command.icon).frame(width: 16)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(command.title).dockFont(.navigation, weight: .medium)
-                                    Text(
-                                        command.isAvailable
-                                            ? command.subtitle : (command.unavailableReason ?? command.subtitle)
-                                    )
-                                    .dockFont(.metadata).lineLimit(1)
-                                }
-                                Spacer()
-                                Text(command.category.uppercased()).dockFont(.compactStatus, weight: .regular)
-                            }
-                            .foregroundStyle(command.isAvailable ? Color.dockPrimaryText : Color.dockMetadataText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .dockPadding(.horizontal, 6)
-                            .dockPadding(.vertical, 4)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.dockPress)
-                        .disabled(!command.isAvailable)
+        let open = NavigatorCommand.matches(query, in: openWork(panes))
+        let actions = actionRows
+        let rows = open + actions
+        let current =
+            rows.first { $0.id == highlighted }
+            ?? rows.first { $0.title.localizedCaseInsensitiveCompare(query) == .orderedSame } ?? rows.first
+        let window = NSApp.keyWindow?.sheetParent ?? NSApp.keyWindow
+        let bounds = window?.contentView?.bounds.size ?? CGSize(width: 850, height: 660)
+        let width = min(780, max(320, bounds.width - 44))
+        DockModal(title: "Command Center", width: width, contentPadding: 12) {
+            DockSearchField(
+                placeholder: "Search open work and actions", text: $query, focus: $searching, onEscape: { dismiss() }
+            )
+            .onAppear { searching = true }
+            .onChange(of: query) { highlighted = nil }
+            .onSubmit { commit(current) }
+            .onMoveCommand { direction in
+                guard direction == .up || direction == .down,
+                    let index = rows.firstIndex(where: { $0.id == current?.id })
+                else { return }
+                highlighted = rows[(index + (direction == .down ? 1 : -1) + rows.count) % rows.count].id
+            }
+            NavigatorCommandBrowser(
+                rows: rows, current: current, hover: { highlighted = $0 }, commit: { commit($0) },
+                clear: {
+                    query = ""
+                    searching = true
+                }
+            ).frame(height: min(390, max(245, bounds.height - 220)))
+            HStack {
+                Text("↑ ↓  Select     Esc  Close").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                Spacer()
+                if let conversation, let last = conversation.currentSessionQueuedPrompts.last,
+                    query.isEmpty || "Edit last queued".localizedCaseInsensitiveContains(query)
+                {
+                    Button("Edit last queued") {
+                        guard conversation.composer.atQueueEditBoundary,
+                            conversation.currentSessionQueuedPrompts.last?.id == last.id
+                        else { return }
+                        queueEdit = LocalPromptEdit(last)
                     }
+                    .buttonStyle(.dockSecondary)
+                    .disabled(!conversation.composer.atQueueEditBoundary)
+                    .help("Place the caret at the start of the draft, then press ⌥⌘↑")
+                    .popover(item: $queueEdit) { LocalPromptEditor(model: conversation, edit: $0) }
                 }
             }
-            .frame(maxHeight: 350)
         }
         .onReceive(
             conversation?.$status.map { $0 == .working }.removeDuplicates().eraseToAnyPublisher()

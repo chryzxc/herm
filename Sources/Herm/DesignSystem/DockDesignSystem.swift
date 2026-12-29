@@ -517,7 +517,7 @@ struct DockCopyButton: View {
     var iconSize: CGFloat = 14
     var color: Color = .dockSecondaryText
     var confirmationColor: Color = .dockSuccess
-    let action: () -> Void
+    private let action: () -> Bool
 
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -542,7 +542,7 @@ struct DockCopyButton: View {
         self.confirmationColor = confirmationColor
         self.action = {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(value, forType: .string)
+            return NSPasteboard.general.setString(value, forType: .string)
         }
     }
 
@@ -561,7 +561,11 @@ struct DockCopyButton: View {
         self.iconSize = iconSize
         self.color = color
         self.confirmationColor = confirmationColor
-        self.action = action
+        self.action = {
+            let previous = NSPasteboard.general.changeCount
+            action()
+            return NSPasteboard.general.changeCount != previous && !(NSPasteboard.general.types ?? []).isEmpty
+        }
     }
 
     var body: some View {
@@ -569,8 +573,7 @@ struct DockCopyButton: View {
             ZStack {
                 buttonLabel(isConfirmation: false)
                     .opacity(didCopy ? 0 : 1)
-                    .scaleEffect(didCopy ? 0.8 : 1)
-                    .offset(x: didCopy ? 3 : 0, y: didCopy ? -3 : 0)
+
                 buttonLabel(isConfirmation: true)
                     .opacity(didCopy ? 1 : 0)
             }
@@ -579,7 +582,10 @@ struct DockCopyButton: View {
         .help(didCopy ? "Copied" : accessibilityLabel)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(didCopy ? "Copied" : "")
-        .onDisappear { resetTask?.cancel() }
+        .onDisappear {
+            resetTask?.cancel()
+            didCopy = false
+        }
     }
 
     @ViewBuilder
@@ -620,8 +626,8 @@ struct DockCopyButton: View {
     }
 
     private func copy() {
-        action()
         resetTask?.cancel()
+        guard action() else { return setCopied(false) }
         setCopied(true)
         resetTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)

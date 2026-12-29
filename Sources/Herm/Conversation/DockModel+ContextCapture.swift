@@ -2,7 +2,7 @@ import AppKit
 
 extension DockModel {
     /// Paste as text (Command-Shift-V) remains available without attachment conversion.
-    func stageLargePaste() -> Bool {
+    func stageLargePaste(onConvert: (String, String) -> Void = { _, _ in }) -> Bool {
         guard let text = NSPasteboard.general.string(forType: .string), text.utf8.count >= 32 * 1024 else {
             return false
         }
@@ -15,6 +15,7 @@ extension DockModel {
             context.attachmentURL = url
             context.kind = .file
             attachedContexts.append(context)
+            onConvert(context.id, text)
         } catch {
             reportAttachmentError("The pasted text could not be attached; paste as text to keep it editable.")
             return false

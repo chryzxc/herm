@@ -33,13 +33,16 @@ struct ChatComposerView: View {
     @State private var isComposerFirstResponder = false
     @AppStorage(ComposerTypingSettings.followUpSuggestionsKey) private var followUpSuggestionsEnabled = true
     @State private var contextCaret = 0
+    @State private var convertedPaste: ComposerPasteRecovery?
     @State private var inspectingContext: ChatContext?
     @State private var contextPreviewOwner: String?
     @State private var showingSavedPrompts = false
+    @State private var promptLink: LocalPromptLink?
     @State private var showingConversationContext = false
     @State private var lostTurnConfirmation: LostTurnConfirmation?
     @State private var refreshingConversation: SessionComposerDraft.Key?
     @State private var historyMonitor: Any?
+    @State private var queueEdit: LocalPromptEdit?
     @State private var showingAttachmentPopover = false
     @State private var showingFilePicker = false
     @State private var attachmentPicker: AttachmentPopoverFilePicker = .files
@@ -63,7 +66,17 @@ struct ChatComposerView: View {
         let request = followUpRequest
         let suggestion = followUp?.request == request ? followUp : nil
         composerContent(suggestion: suggestion)
-            .onChange(of: model.composerDraftKey) { _, _ in lostTurnConfirmation = nil }
+            .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: model.pendingImages.map(\.id))
+            .animation(
+                DockMotion.disclosure(reduceMotion: reduceMotion), value: model.currentSessionQueuedPrompts.map(\.id)
+            )
+            .popover(item: $queueEdit) { LocalPromptEditor(model: model, edit: $0) }
+            .onChange(of: model.composerDraftKey) { _, _ in
+                lostTurnConfirmation = nil
+                queueEdit = nil
+                convertedPaste = nil
+                promptLink = nil
+            }
             .onReceive(model.composerPresentationChanges) { _ in presentationRevision &+= 1 }
             .onReceive(model.$messages) { messages in
                 // @Published emits before the model stores the new transcript.
@@ -151,6 +164,7 @@ struct ChatComposerView: View {
                 }
             }
             .dockSheet(isPresented: $showingSavedPrompts) { SavedPromptLibrary(model: model) }
+            .popover(item: $promptLink) { LocalPromptPreview(model: model, link: $0) }
             .dockSheet(isPresented: $showingConversationContext) { ConversationContextPicker(model: model) }
             .onAppear {
                 DebugLog.write("composer: appeared")
@@ -177,6 +191,18 @@ struct ChatComposerView: View {
                     let composerText = composer
                     historyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                         let editingModifiers: NSEvent.ModifierFlags = [.shift, .command, .option, .control]
+                        if event.keyCode == 126,
+                            event.modifierFlags.intersection(editingModifiers) == [.command, .option],
+                            !event.isARepeat, dockModel.isComposerEditing, composerText.atQueueEditBoundary,
+                            event.window?.firstResponder === composerText.inputView,
+                            !HermCommand.all.contains(where: {
+                                $0.key == .upArrow && $0.modifiers == [.command, .option]
+                            }),
+                            let last = dockModel.currentSessionQueuedPrompts.last
+                        {
+                            queueEdit = LocalPromptEdit(last)
+                            return nil
+                        }
                         // History navigation must not swallow Up/Down in other text fields.
                         if event.modifierFlags.intersection(editingModifiers).isEmpty,
                             dockModel.isComposerEditing,
@@ -273,7 +299,7 @@ struct ChatComposerView: View {
         let queuesAttachments =
             isSteeringTurn
             && (!model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty
-                || !model.attachedContexts.isEmpty || model.replyQuote != nil)
+                || !model.attachedContexts.isEmpty || model.replyQuote != nil || requiredContext != nil)
         let submitLabel = composerSubmitLabel(
             hasContent: hasComposerContent, queuesAttachments: queuesAttachments, isSteering: isSteeringTurn)
         // An idle composer with a queue left by a stopped turn sends the next one.
@@ -328,12 +354,13 @@ struct ChatComposerView: View {
                 DesktopActions(model: model)
                 ComposerSessionControlView(model: model)
                 PinnedWorkStrip(model: model)
+                ConversationBranchReturn(model: model)
                 if let controlCenter {
                     RunningProcessesStrip(control: controlCenter, model: model, isTurnActive: isResponding)
                 }
 
                 if !queuedPrompts.isEmpty {
-                    QueuedPromptList(model: model, prompts: queuedPrompts)
+                    QueuedPromptList(model: model, prompts: queuedPrompts) { queueEdit = LocalPromptEdit($0) }
                         .dockPadding(.horizontal, 12)
                         .dockPadding(.vertical, 8)
                         .transition(DockMotion.composerTray(reduceMotion: reduceMotion))
@@ -342,6 +369,7 @@ struct ChatComposerView: View {
                 pausedChatTray(canRecover: canResumeLostTurn && model.sessionActionsReady)
 
                 if let quote = model.replyQuote {
+                    if quote.sourceID != nil { ComposerQuoteSource(model: model, quote: quote) }
                     ReplyQuoteChip(quote: quote, showsAuthor: false) { model.replyQuote = nil }
                         .dockPadding(.horizontal, 12)
                         .dockPadding(.vertical, 6)
@@ -372,6 +400,7 @@ struct ChatComposerView: View {
                                 isFocused: isComposerFocused,
                                 onSubmit: submitComposerInput,
                                 onCompletionKey: completions.handleKey,
+                                onInstallInput: { composer.inputView = $0 },
                                 onEmptyReturn: {
                                     guard requiredContext == nil, let returnApprovalID else { return false }
                                     return model.allowOnceFromEmptyComposer(requestID: returnApprovalID)
@@ -383,7 +412,22 @@ struct ChatComposerView: View {
                                 onFirstResponderChanged: { isComposerFirstResponder = $0 },
                                 onDropFiles: stageAttachmentFiles,
                                 onPaste: {
-                                    if !NSEvent.modifierFlags.contains(.shift), model.stageLargePaste() { return true }
+                                    if !NSEvent.modifierFlags.contains(.shift),
+                                        let value = NSPasteboard.general.string(forType: .string),
+                                        let link = LocalPromptLink(value)
+                                    {
+                                        promptLink = link
+                                        return true
+                                    }
+                                    if !NSEvent.modifierFlags.contains(.shift),
+                                        model.stageLargePaste(onConvert: { id, text in
+                                            convertedPaste = ComposerPasteRecovery(
+                                                id: id, text: String(text.prefix(131073)), draft: composer.text,
+                                                caret: composer.inputView?.selectedRange().location ?? contextCaret)
+                                        })
+                                    {
+                                        return true
+                                    }
                                     return model.pasteImageFromPasteboard()
                                 },
                                 onFocusChanged: { focused in
@@ -449,81 +493,42 @@ struct ChatComposerView: View {
                         .clipped()
                     }
 
+                    if let index = composer.historyIndex { ComposerRecallPreview(model: model, index: index) }
+                    if let paste = convertedPaste,
+                        let context = model.attachedContexts.first(where: { $0.id == paste.id })
+                    {
+                        ConvertedPastePreview(paste: paste, unchanged: paste.draft == composer.text) {
+                            guard composer.text == paste.draft, let insertion = paste.insertion,
+                                model.attachedContexts.contains(where: { $0.id == paste.id })
+                            else { return }
+                            composer.pendingCaret = insertion.caret
+                            composer.text = insertion.text
+                            model.removeAttachedContext(context)
+                            convertedPaste = nil
+                            model.requestComposerFocus()
+                        }
+                        .dockFont(.metadata).buttonStyle(.dockSecondary)
+                    }
+                    if !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty || !model.attachedContexts.isEmpty
+                    {
+                        attachmentShelf.id(model.composerDraftKey)
+                    } else if model.messages.isEmpty, model.sessionTranscriptPreview == nil, model.replyQuote == nil,
+                        requiredContext == nil, !model.isRestoringSession, !isResponding, !dictation.isRecording,
+                        queuedPrompts.isEmpty, model.status == .idle
+                    {
+                        ComposerStartActions(
+                            attach: { handleAttachmentAction(.files) },
+                            prompts: { handleAttachmentAction(.savedPrompts) })
+                    }
                     if !model.pendingImages.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(model.pendingImages) { image in
-                                    HStack(spacing: 6) {
-                                        image.composerThumbnail(maximumPixelSize: 96)
-                                            .frame(width: 32, height: 32)
-                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                            .overlay {
-                                                if model.extractingImageTextIDs.contains(image.id) {
-                                                    DockLoadingIndicator().controlSize(.mini).accessibilityLabel(
-                                                        "Reading image text")
-                                                }
-                                            }
-                                        ComposerAttachmentRemoveButton(label: "Remove image") {
-                                            model.removePendingImage(image)
-                                        }
-                                    }
-                                    .composerAttachment()
-                                    .contextMenu {
-                                        Button("Add Text from Image to Message", icon: .textT) {
-                                            Task { await model.stageText(from: image) }
-                                        }
-                                        .disabled(model.extractingImageTextIDs.contains(image.id))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if !model.attachedContexts.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(model.attachedContexts) { context in
-                                    HStack(spacing: 7) {
-                                        Button {
-                                            contextPreviewOwner = WorkspaceIdentity.session(model)
-                                            inspectingContext = context
-                                        } label: {
-                                            HStack(spacing: 7) {
-                                                DockIcon(.chatCircleText).foregroundStyle(Color.dockAccent)
-                                                Text(context.title).dockFont(.body)
-                                                    .lineLimit(1).frame(maxWidth: 240, alignment: .leading)
-                                            }
-                                        }
-                                        .buttonStyle(.dockCompact)
-                                        .accessibilityLabel("Inspect context: " + context.title)
-                                        ComposerAttachmentRemoveButton(label: "Remove context: " + context.title) {
-                                            model.removeAttachedContext(context)
-                                        }
-                                    }
-                                    .composerAttachment()
-                                    .help("Inspect context")
-                                }
-                            }
-                        }
-                    }
-                    if !model.pendingPDFURLs.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(model.pendingPDFURLs, id: \.self) { pdfURL in
-                                    HStack(spacing: 7) {
-                                        DockIcon(.fileText)
-                                            .foregroundStyle(Color.dockAccent)
-                                        Text(pdfURL.lastPathComponent)
-                                            .dockFont(.metadata, weight: .medium)
-                                            .foregroundStyle(Color.dockPrimaryText)
-                                            .lineLimit(1).frame(maxWidth: 240, alignment: .leading)
-                                        ComposerAttachmentRemoveButton(label: "Remove PDF: " + pdfURL.lastPathComponent)
-                                        {
-                                            model.removePendingPDF(pdfURL)
-                                        }
-                                    }
-                                    .composerAttachment()
-                                }
-                            }
+                        if composer.text.isEmpty, model.pendingPDFURLs.isEmpty, model.attachedContexts.isEmpty,
+                            model.replyQuote == nil, requiredContext == nil, !dictation.isRecording
+                        {
+                            ImageDraftOptions { prompt in
+                                guard composer.text.isEmpty, !model.pendingImages.isEmpty else { return }
+                                composer.text = prompt
+                                isComposerFocused = true
+                            }.buttonStyle(.dockSecondary)
                         }
                     }
                     peerBotDeliveryLine
@@ -597,8 +602,8 @@ struct ChatComposerView: View {
                                     .buttonStyle(.dockHover)
                                     .dockToggleIndicator(dictation.isRecording, ink: .dockDestructive)
                                     .disabled(model.isRestoringSession || dictation.isStarting)
-                                    .help(dictation.isRecording ? "Stop dictation" : "Dictate")
-                                    .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")
+                                    .help(dictation.isRecording ? "Stop dictation" : "Dictate into draft")
+                                    .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate into draft")
                                 }
 
                                 conversationRefreshButton
@@ -668,6 +673,15 @@ struct ChatComposerView: View {
                                 .buttonStyle(.dockHover)
                                 .frame(width: 32, height: 32)
                                 .disabled(showStop ? !model.canRequestStop : submitDisabled)
+                                .contextMenu {
+                                    if !showStop && !speechInput.isRecording {
+                                        Button(submitLabel) { submitComposerInput() }.disabled(submitDisabled)
+                                    }
+                                    if let last = queuedPrompts.last {
+                                        Button("Edit last queued (⌥⌘↑)") { queueEdit = LocalPromptEdit(last) }
+                                            .disabled(!composer.atQueueEditBoundary)
+                                    }
+                                }
                                 .accessibilityLabel(
                                     speechInput.isRecording
                                         ? "Send voice prompt" : showStop ? stopLabel : submitLabel
@@ -851,6 +865,7 @@ struct ChatComposerView: View {
                 model.updateSessionModel(option)
             },
             effortModel: model,
+            quotaControl: controlCenter,
             effortSelection: reasoningVariantSelection
         )
         .disabled(!model.sessionActionsReady)
@@ -912,10 +927,29 @@ struct ChatComposerView: View {
 
     private func composerSubmitLabel(hasContent: Bool, queuesAttachments: Bool, isSteering: Bool) -> String {
         if let gateway = composer.peerBotMention?.peerGateway { return "Send to \(gateway.name)" }
-        if hasContent, model.status != .needsClarification, model.hasQueuedOrRedirectingPrompt || queuesAttachments {
-            return "Queue message"
+        let selected = composer.selectedBots
+        let recipients = selected.isEmpty ? botMode.bots.filter { !$0.isHidden } : selected
+        if requiredContext == nil, model.attachedContexts.isEmpty, model.pendingImages.isEmpty,
+            model.pendingPDFURLs.isEmpty, selected.count <= 1,
+            let request = ComposerMentionPresentation.botRelayRequest(
+                in: composer.text, profileIDs: recipients.map(\.id)),
+            let bot = recipients.first(where: { $0.id == request.profileID })
+        {
+            if !model.hasQueuedOrRedirectingPrompt { return "Send to \(bot.name)" }
+        } else if !selected.isEmpty {
+            return "Review Bot message"
         }
-        return isSteering ? DockSkinPresentation.current.steerLabel : DockSkinPresentation.current.submitLabel
+        if model.status == .needsClarification { return "Answer clarification" }
+        let count = model.currentSessionQueuedPrompts.count
+        if !hasContent && count > 0 { return "Resume" }
+        if model.hasQueuedOrRedirectingPrompt || queuesAttachments
+            || (isSteering
+                && (model.status != .working
+                    || ComposerSlashCommand(composer.text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil))
+        {
+            return count > 0 ? "Queue after \(count)" : "Queue message"
+        }
+        return isSteering ? "Steer now" : DockSkinPresentation.current.submitLabel
     }
 
     @ViewBuilder
@@ -989,6 +1023,20 @@ struct ChatComposerView: View {
 
     private var pasteImageAvailable: Bool {
         DockModel.pasteboardHoldsImageOnly(.general)
+    }
+
+    private var attachmentShelf: some View {
+        let profile = model.sessionProfileID ?? model.profileScopeID ?? "Launch profile"
+        return ComposerAttachmentShelf(
+            images: model.pendingImages, contexts: model.attachedContexts, pdfs: model.pendingPDFURLs,
+            destination: "Herm → \(model.gatewaySettings.name) · \(profile)", extracting: model.extractingImageTextIDs,
+            inspect: { context in
+                contextPreviewOwner = WorkspaceIdentity.session(model)
+                inspectingContext = context
+            },
+            extract: { image in Task { await model.stageText(from: image) } },
+            removeImage: model.removePendingImage, removeContext: model.removeAttachedContext,
+            removePDF: model.removePendingPDF)
     }
 
     private func handleAttachmentAction(_ action: AttachmentPopoverAction) {
@@ -1087,8 +1135,7 @@ struct ChatComposerView: View {
 }
 
 /// Context-window occupancy ring, matching Hermes desktop's context gauge.
-/// It fills toward the compaction trigger, which can sit far below the full window
-/// (200k of 1M), and falls back to the window when the trigger is unknown.
+/// It fills toward the reported window. The compaction trigger is shown separately.
 /// Compaction replaces the context icon until Hermes reports completion.
 private struct SessionContextRing: View {
     let model: DockModel
@@ -1096,7 +1143,6 @@ private struct SessionContextRing: View {
     /// "provider|model" of this chat's route; Hermes' trigger depends on both.
     let modelOptionID: String?
     @State private var presentationRevision = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingDetails = false
     @State private var confirmingCompaction = false
     @State private var details: SessionContextSummary?
@@ -1106,42 +1152,39 @@ private struct SessionContextRing: View {
 
     var body: some View {
         let _ = presentationRevision
+        let owner = model.contextOwner
         Group {
-            if let context = model.sessionContextUsage, context.sessionID == model.sessionID {
+            if let context = model.sessionContextUsage, context.sessionID == model.sessionID,
+                let capacity = ContextCapacity(used: context.used, window: context.max),
+                model.contextObservations.last.map({ $0.owner == owner }) ?? true
+            {
                 let trigger = triggerTokens(window: context.max)
-                let fraction = min(1, Double(context.used) / Double(trigger ?? context.max))
-                let percent = Int((fraction * 100).rounded())
+                let percent = capacity.percent
                 let compacting = model.compactingSessionID == model.sessionID
-                let tint: Color = compacting ? .dockAccent : fraction >= 0.8 ? .dockWarning : .dockMetadataText
-                let lineWidth: CGFloat = 2
-                let diameter = ComposerControlLabel.progressRingDiameter - lineWidth
+                let tint: Color = compacting ? .dockAccent : capacity.nearLimit ? .dockWarning : .dockMetadataText
                 Button {
                     dismissTask?.cancel()
                     showingDetails.toggle()
                 } label: {
-                    ZStack {
-                        Circle().stroke(Color.dockBorderLight, lineWidth: lineWidth)
-                        Circle()
-                            .trim(from: 0, to: fraction)
-                            .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: fraction)
+                    ContextCapacityLabel(
+                        capacity: capacity, diameter: ComposerControlLabel.progressRingDiameter, tint: tint,
+                        track: .dockBorderLight
+                    ) {
                         if compacting {
                             DockLoadingIndicator(size: 12)
                         } else {
                             DockIcon(.stackSimple, size: 12, color: tint)
                         }
                     }
-                    .frame(width: diameter, height: diameter)
-                    .frame(width: ComposerControlLabel.hitSize, height: ComposerControlLabel.hitSize)
+                    .dockFont(.metadata)
+                    .frame(minHeight: ComposerControlLabel.hitSize)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.dockHover)
                 .accessibilityLabel(
                     compacting
                         ? "Compacting context"
-                        : trigger == nil
-                            ? "Context \(percent) percent full" : "Context \(percent) percent of the way to compaction"
+                        : "Context \(percent) percent full" + (capacity.nearLimit ? ", near limit" : "")
                 )
                 .onHover { hovering in updateHover(hovering) }
                 .accessibilityAction(named: "Show context details") { showingDetails = true }
@@ -1158,8 +1201,11 @@ private struct SessionContextRing: View {
                         loadingDetails = true
                         await model.refreshCompactionPolicy()
                         async let fetchedUsage = model.fetchSessionUsageDetails()
-                        details = await model.fetchSessionContextDetails()
-                        usage = await fetchedUsage
+                        let result = await model.fetchSessionContextDetails()
+                        let reading = await fetchedUsage
+                        guard !Task.isCancelled, owner == model.contextOwner else { return }
+                        details = result
+                        usage = reading
                         loadingDetails = false
                     }
                 }
@@ -1168,15 +1214,16 @@ private struct SessionContextRing: View {
         .onReceive(
             Publishers.MergeMany(
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionContextUsage),
+                DockModel.change(model.$sessionProfileID), DockModel.change(model.$profileScopeID),
                 DockModel.change(model.$compactingSessionID), DockModel.change(model.compaction.$policy),
                 DockModel.change(model.compaction.$last), DockModel.change(model.$status))
         ) { _ in presentationRevision &+= 1 }
-        .task(id: model.sessionID) {
+        .task(id: owner) {
             model.refreshSessionTokenUsage()
             await model.refreshCompactionPolicy()
         }
         .onChange(of: showingDetails) { _, showing in if !showing { confirmingCompaction = false } }
-        .onChange(of: model.sessionID) { _, _ in
+        .onChange(of: owner) { _, _ in
             showingDetails = false
             details = nil
             usage = nil
@@ -1217,7 +1264,13 @@ private struct SessionContextRing: View {
             contextHeader(used: used, trigger: trigger, percent: percent)
             if let details {
                 if details.categories.contains(where: { $0.tokens > 0 }) {
-                    usageBar(details, scale: trigger ?? window)
+                    usageBar(details, scale: window)
+                    ContextTreemap(
+                        contributions: details.categories.map {
+                            ContextContribution(
+                                id: $0.id, label: $0.label, tokens: $0.tokens,
+                                source: "Hermes category: \($0.label) · \($0.id)")
+                        }, tint: segmentColor)
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(details.categories.enumerated()), id: \.element.id) { index, category in
                             if category.tokens > 0 {
@@ -1242,6 +1295,29 @@ private struct SessionContextRing: View {
                     .foregroundStyle(Color.dockMetadataText)
             }
             Divider().overlay(Color.dockBorderLight)
+            if let files = details?.files, !files.isEmpty {
+                DisclosureGroup("Context files") {
+                    ContextTreemap(
+                        contributions: files.filter(\.loaded).map {
+                            ContextContribution(
+                                id: $0.id, label: $0.label, tokens: $0.estimatedTokens,
+                                source: [$0.path, $0.note].compactMap { $0 }.joined(separator: " · "))
+                        }, tint: segmentColor)
+                    ForEach(files.filter { !$0.loaded || $0.estimatedTokens <= 0 }) { file in
+                        Text("\(file.path) · \(file.note ?? file.status)").textSelection(.enabled)
+                    }
+                }
+            }
+            DisclosureGroup("Observed growth and compactions") {
+                let owner = model.contextOwner
+                let history = model.contextObservations.filter { $0.owner == owner }
+                if history.isEmpty { Text("No changes observed in this pane.") }
+                ForEach(Array(history.reversed()), id: \.date) { entry in
+                    LabeledContent(
+                        entry.date.formatted(date: .abbreviated, time: .standard),
+                        value: entry.compacted ? "Compacted" : "\(entry.tokens) tokens")
+                }
+            }
             compactionSection(used: used, window: window, trigger: trigger)
             if let usage, usage.calls > 0 || usage.totalTokens > 0 {
                 Divider().overlay(Color.dockBorderLight)
@@ -1284,7 +1360,7 @@ private struct SessionContextRing: View {
         }
     }
 
-    /// Drawn against the compaction trigger when known, so the empty part is the room left before it.
+    /// Use the reported window, not the estimated compaction trigger.
     private func usageBar(_ details: SessionContextSummary, scale: Int) -> some View {
         GeometryReader { geometry in
             HStack(spacing: 1) {
@@ -1449,24 +1525,34 @@ private struct QueuedPromptList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: DockModel
     let prompts: [QueuedPrompt]
+    let edit: (QueuedPrompt) -> Void
     @State private var dropTargetID: UUID?
     @State private var presentationRevision = 0
 
     var body: some View {
         let _ = presentationRevision
         VStack(alignment: .leading, spacing: 6) {
-            Text(
-                prompts.first?.requiresExplicitSend == true
-                    ? "Queued (\(prompts.count)) · Paused"
-                    : "Queued (\(prompts.count)) · Sends when Herm finishes"
-            )
-            .dockFont(.body, weight: .medium)
-            .foregroundStyle(Color.dockMetadataText)
+            let paused = prompts.contains(where: \.isLocallyPaused)
+            HStack {
+                LocalOutboxHeading(
+                    count: prompts.count, paused: paused, held: prompts.first?.requiresExplicitSend == true,
+                    accepted: model.queuedPromptSessionID.flatMap { model.redirectingPrompts[$0] }?.isQueuedByHermes
+                        == true
+                        || model.pendingSessionSends.contains {
+                            $0.owner == model.composerDraftKey && $0.isQueuedAtGateway
+                        }
+                )
+                .dockFont(.body, weight: .medium).foregroundStyle(Color.dockMetadataText)
+                Spacer()
+                Button(paused ? "Resume" : "Pause") { model.setLocalPause(!paused) }
+                    .buttonStyle(.dockSecondary)
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(prompts) { prompt in
+                    ForEach(Array(prompts.enumerated()), id: \.element.id) { index, prompt in
                         HStack(spacing: 8) {
+                            Text("\(index + 1)").monospacedDigit().dockFont(.metadata)
                             ForEach(prompt.images) { image in
                                 image.composerThumbnail(maximumPixelSize: 84)
                                     .frame(width: 28, height: 28)
@@ -1478,15 +1564,16 @@ private struct QueuedPromptList: View {
                                 .foregroundStyle(Color.dockPrimaryText)
                                 .lineLimit(2)
                                 .truncationMode(.tail)
-                            Spacer(minLength: 0)
-                            rowButton(.pencilSimple, label: "Edit in composer") {
-                                model.editQueuedPrompt(prompt.id)
+                            if !prompt.requiresExplicitSend {
+                                Text(queueReason).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                             }
-                            if model.canSteerQueuedPrompt(prompt) {
+                            Spacer(minLength: 0)
+                            rowButton(.pencilSimple, label: "Edit queued message") { edit(prompt) }
+                            if !paused && model.canSteerQueuedPrompt(prompt) {
                                 rowButton(.arrowBendDownRight, label: "Steer into the running turn") {
                                     model.steerQueuedPrompt(prompt.id)
                                 }
-                            } else if model.canSendQueuedPromptNow(prompt) {
+                            } else if !paused && model.canSendQueuedPromptNow(prompt) {
                                 rowButton(.arrowUp, label: "Stop the running turn and send this now") {
                                     model.sendQueuedPromptNow(prompt.id)
                                 }
@@ -1496,6 +1583,8 @@ private struct QueuedPromptList: View {
                             }
                         }
                         .draggable(prompt.id.uuidString)
+                        .padding(.top, dropTargetID == prompt.id ? 14 : 0)
+                        .contentShape(Rectangle())
                         .dropDestination(for: String.self) { items, _ in
                             dropTargetID = nil
                             guard let value = items.first, let id = UUID(uuidString: value),
@@ -1511,11 +1600,12 @@ private struct QueuedPromptList: View {
                             }
                         }
                         .contextMenu {
+                            Button("Move into composer") { model.editQueuedPrompt(prompt.id) }
                             Button("Move up", icon: .arrowUp) { model.moveQueuedPrompt(prompt.id, offset: -1) }
                             Button("Move down", icon: .arrowDown) { model.moveQueuedPrompt(prompt.id, offset: 1) }
                         }
                         .transition(
-                            .asymmetric(insertion: .opacity, removal: .move(edge: .top).combined(with: .opacity))
+                            DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion)
                         )
                         .dockPadding(.leading, prompt.images.isEmpty ? 10 : 5)
                         .dockPadding(.trailing, 4)
@@ -1540,6 +1630,7 @@ private struct QueuedPromptList: View {
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
+                        .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: dropTargetID)
                     }
                 }
             }
@@ -1551,8 +1642,17 @@ private struct QueuedPromptList: View {
             Publishers.MergeMany(
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionStorageID),
                 DockModel.change(model.$sessionTranscriptLoadState), DockModel.change(model.$status),
-                DockModel.change(model.$interruptState), DockModel.change(model.$redirectingPrompts))
+                DockModel.changed(model.$isHermesConnected), model.conversationQueueChanges.eraseToAnyPublisher(),
+                DockModel.changed(model.$isSending),
+                DockModel.change(model.$interruptState), DockModel.change(model.$redirectingPrompts),
+                DockModel.change(model.$pendingSessionSends))
         ) { _ in presentationRevision &+= 1 }
+    }
+
+    private var queueReason: String {
+        if model.status == .needsApproval { return "Waiting for approval" }
+        if !model.isHermesConnected || model.reconcilingGateway { return "Waiting for gateway" }
+        return model.isSending ? "Waiting for current turn" : "Queued locally"
     }
 
     private func rowButton(_ icon: Ph, label: String, action: @escaping () -> Void) -> some View {
@@ -1843,11 +1943,12 @@ private struct ComposerSubmitMark: Shape {
 }
 
 extension ImageAttachment {
-    @MainActor @ViewBuilder fileprivate func composerThumbnail(maximumPixelSize: Int) -> some View {
+    @MainActor @ViewBuilder func composerThumbnail(maximumPixelSize: Int) -> some View {
         if staging != nil {
             Image(nsImage: image).resizable().scaledToFill()
         } else {
-            AttachmentThumbnailView(url: fileURL, maximumPixelSize: maximumPixelSize, contentMode: .fill)
+            AttachmentThumbnailView(
+                url: fileURL, maximumPixelSize: maximumPixelSize, contentMode: .fill, placeholderIcon: .image)
         }
     }
 }

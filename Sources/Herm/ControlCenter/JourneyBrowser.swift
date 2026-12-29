@@ -13,9 +13,13 @@ struct JourneyBrowser: View {
     }
 }
 
-private struct JourneyTimeline: View {
+struct JourneyTimeline: View {
     let nodes: [HermesJourneyNode]
     @Binding var presented: Bool
+    var service: HermesWorkflowRPC?
+    var edit: ((WorkflowMemoryEntry) -> Void)?
+    @State private var flagged: Set<String> = []
+    @State private var reviewing = false
     @State private var search = ""
     @State private var selection: String?
     @State private var fraction = 1.0
@@ -25,16 +29,24 @@ private struct JourneyTimeline: View {
     var body: some View {
         let nodes = timeline
         let history = nodes.prefix(Int((Double(nodes.count) * fraction).rounded(.up)))
-        let visible = history.reversed().filter { search.isEmpty || $0.label.localizedCaseInsensitiveContains(search) }
+        let review = KnowledgeReview(Array(history))
+        let visible = history.reversed().filter { node in
+            (!reviewing || flagged.contains(node.id) || !review.candidates(node).isEmpty)
+                && (search.isEmpty
+                    || [node.label, node.kind, node.category, node.createdBy].compactMap { $0 }
+                        .contains { $0.localizedCaseInsensitiveContains(search) })
+        }
         let selected = visible.first { $0.id == selection }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Learning history").dockFont(.body, weight: .semibold)
+                if let service { Text(service.profileID ?? "Launch profile") }
                 Spacer()
+                Toggle("Flags and possible conflicts", isOn: $reviewing)
                 Button("Done") { presented = false }.buttonStyle(.dockCompact)
             }
             HStack {
-                TextField("Search memories and skills", text: $search)
+                TextField("Search topics, facts and sources", text: $search)
                 Slider(value: $fraction, in: 0...1).accessibilityLabel("History cutoff")
                     .help("Drag left to hide newer entries or right to show them again. Nothing is deleted.")
                 Text(history.last?.date?.formatted(date: .abbreviated, time: .omitted) ?? "No date")
@@ -56,6 +68,9 @@ private struct JourneyTimeline: View {
                                                 .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
                                         }
                                         Spacer()
+                                        if flagged.contains(node.id) || !review.candidates(node).isEmpty {
+                                            Image(systemName: "flag").accessibilityLabel("For review")
+                                        }
                                         if let uses = node.useCount {
                                             Text("\(uses)×").dockFont(.metadata).accessibilityLabel(
                                                 "Used \(uses) times")
@@ -84,18 +99,24 @@ private struct JourneyTimeline: View {
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
                         if let selected {
-                            Text(selected.label).lineLimit(3).textSelection(.enabled)
-                            if let date = selected.date {
-                                Text(date.formatted()).foregroundStyle(Color.dockMetadataText)
+                            HStack {
+                                Button(flagged.contains(selected.id) ? "Unflag" : "Flag for this visit") {
+                                    if !flagged.insert(selected.id).inserted { flagged.remove(selected.id) }
+                                }.buttonStyle(.dockSecondary)
+                                if let entry = service?.editableMemory(selected), let edit {
+                                    Button("Review correction…") { edit(entry) }.buttonStyle(.dockSecondary)
+                                }
                             }
-                            let related = visible.filter { selected.neighbors.contains($0.id) }
-                            Text("Visible connections (\(related.count))").dockFont(.body, weight: .semibold)
+                            let related = history.filter { selected.neighbors.contains($0.id) }
                             ScrollView {
                                 LazyVStack(alignment: .leading) {
+                                    KnowledgeProvenance(node: selected, candidates: review.candidates(selected)) { id in
+                                        visit(id, proxy: proxy)
+                                    }.buttonStyle(.dockLink)
+                                    Text("Connections (\(related.count))").dockFont(.body, weight: .semibold)
                                     ForEach(related) { node in
                                         Button {
-                                            selection = node.id
-                                            proxy.scrollTo(node.id, anchor: .center)
+                                            visit(node.id, proxy: proxy)
                                         } label: {
                                             Label(node.label, systemImage: "arrow.up.left").lineLimit(2)
                                         }.buttonStyle(.dockCompact).help(
@@ -113,5 +134,12 @@ private struct JourneyTimeline: View {
         }.dockFont(.body).dockPadding(16).frame(width: 760, height: 520)
             .foregroundStyle(Color.dockPrimaryText)
             .tint(Color.dockAccent).background(Color.dockCanvas)
+    }
+
+    private func visit(_ id: String, proxy: ScrollViewProxy) {
+        search = ""
+        reviewing = false
+        selection = id
+        DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
     }
 }

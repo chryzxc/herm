@@ -1,6 +1,11 @@
 import SwiftUI
 
 struct GitHubConversationItem: Identifiable, Equatable, Sendable {
+    enum Activity: Equatable, Sendable {
+        case lifecycle, commit, reviewRequest, discussion
+        case review(String)
+    }
+
     let id: String
     let author: String
     let summary: String
@@ -10,6 +15,11 @@ struct GitHubConversationItem: Identifiable, Equatable, Sendable {
     var avatarURL: URL? = nil
     var commitSHA: String? = nil
     var status: DockStatusIconState? = nil
+    var activity: Activity = .discussion
+
+    var timestamp: String {
+        date?.formatted(date: .abbreviated, time: .standard) ?? "Time unavailable"
+    }
 }
 struct GitHubConversationService: Sendable {
     let client: GitHubClient
@@ -150,6 +160,7 @@ struct GitHubTimelineView: View {
     let reference: GitHubItemReference
     let items: [GitHubConversationItem]
     var grouped = false
+    var inspecting = false
     var commitCheckEvidence: DockCommitCheckEvidence? = nil
     var onOpenCommit: ((String) -> Void)? = nil
     var body: some View {
@@ -175,8 +186,15 @@ struct GitHubTimelineView: View {
                             .clipShape(Circle())
                             .accessibilityHidden(true)
                         }
-                        Text(item.author).fontWeight(.semibold)
-                        Text(item.summary).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
+                        if inspecting {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.author).dockFont(.body).fontWeight(.semibold)
+                                Text(item.timestamp).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                            }
+                        } else {
+                            Text(item.author).fontWeight(.semibold)
+                            Text(item.summary).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
+                        }
                         if let sha = item.commitSHA, let onOpenCommit {
                             Button {
                                 onOpenCommit(sha)
@@ -193,13 +211,18 @@ struct GitHubTimelineView: View {
                                     evidence: commitCheckEvidence))
                         }
                         Spacer(minLength: 8)
-                        if let date = item.date {
+                        if !inspecting, let date = item.date {
                             Text(HumanDateFormatting.relative(date)).dockFont(.metadata).foregroundStyle(
                                 Color.dockMetadataText)
                         }
-                        if let url = item.url, !isEvent || item.commitSHA != nil {
+                        if let url = item.url, inspecting || !isEvent || item.commitSHA != nil {
                             Link("GitHub", destination: url).buttonStyle(.dockLink)
                         }
+                    }
+                    if inspecting {
+                        Text(item.summary).dockFont(.body).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, avatarSize + 8)
                     }
                     if !isEvent {
                         VStack(alignment: .leading, spacing: 8) {

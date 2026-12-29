@@ -249,6 +249,9 @@ final class SessionBrowserStore: ObservableObject {
     func signOutAll() async {
         do {
             try await BrowserSignOutState.shared.reset {
+                for workspace in self.workspaces.values {
+                    for tab in workspace.extras { tab.recording.remove() }
+                }
                 var failure: (any Error)?
                 for agent in Array(self.agents.values) {
                     do { try await agent.clearSignIns() } catch { failure = failure ?? error }

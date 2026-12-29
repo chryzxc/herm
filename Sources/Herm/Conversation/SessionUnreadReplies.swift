@@ -590,13 +590,26 @@ struct SessionUnreadReplyBadge: View {
 struct SidebarSessionStatusIndicator: View {
     let session: HermesSession
     let status: SidebarSessionStatus
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var arrival = false
 
     var body: some View {
-        if status.allowsUnreadCount {
-            SessionUnreadReplyBadge(session: session, layout: .statusSlot)
-        } else if let state = status.activityState {
-            DockActivityIndicator(state: state, role: .status, unreadDot: true)
-                .accessibilityLabel(status.label)
+        Group {
+            if status.allowsUnreadCount {
+                SessionUnreadReplyBadge(session: session, layout: .statusSlot)
+            } else if let state = status.activityState {
+                DockActivityIndicator(state: state, role: .status, unreadDot: true)
+                    .accessibilityLabel(status.label)
+            }
+        }
+        .phaseAnimator([false, true], trigger: arrival) { content, enlarged in
+            content.scaleEffect(enlarged && !reduceMotion ? 1.15 : 1)
+        } animation: { _ in
+            reduceMotion ? nil : .dockEase(duration: 0.18)
+        }
+        .onChange(of: status) { _, new in
+            guard !reduceMotion, new == .unreadComplete || new == .failed || new.requiresInput else { return }
+            arrival.toggle()
         }
     }
 }

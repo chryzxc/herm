@@ -75,11 +75,13 @@ struct ComposerToolbarLayout: Layout {
         guard subviews.count == 3 else { return (.zero, []) }
         let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
         let readingsGap: CGFloat = ideal[1].width > 0 ? Self.readingSpacing : 0
-        let trailingWidth = ideal[1].width + readingsGap + ideal[2].width
-        let inlineWidth = ideal[0].width + spacing + trailingWidth
-        let width = proposedWidth.flatMap { $0.isFinite ? $0 : nil } ?? inlineWidth
+        let fixedWidth = ideal[0].width + spacing + readingsGap + ideal[2].width
+        let width = proposedWidth.flatMap { $0.isFinite ? $0 : nil } ?? (fixedWidth + ideal[1].width)
+        // Collapse optional text before wrapping the model and actions onto separate rows.
+        let readings = subviews[1].sizeThatFits(ProposedViewSize(width: max(0, width - fixedWidth), height: nil))
+        let trailingWidth = readings.width + readingsGap + ideal[2].width
+        let inlineWidth = fixedWidth + readings.width
         let leading = subviews[0].sizeThatFits(ProposedViewSize(width: min(width, ideal[0].width), height: nil))
-        let readings = ideal[1]
         let actions = ideal[2]
         let trailingHeight = max(readings.height, actions.height)
         let actionsX = max(0, width - actions.width)

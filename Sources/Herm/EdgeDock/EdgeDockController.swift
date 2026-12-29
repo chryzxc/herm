@@ -1561,6 +1561,7 @@ final class EdgeDockController: NSObject {
         }
         if !hovering {
             state.decisionGlimpse = incoming
+            if let notice { state.interruptions.presentedUpdate(notice) }
             // Updates landing while one is showing join it rather than replace it.
             if !state.showingAnnouncement {
                 state.announcesTasks = false
@@ -2184,13 +2185,16 @@ final class EdgeNotchState: ObservableObject {
     }
 
     var recoverableDrafts: [QuickDraftRecord] {
-        draftStore.records.filter { $0.savedName == nil && $0.destination.profileID == quickProfileID }.sorted {
+        draftStore.records.filter {
+            $0.savedName == nil && $0.destination.profileID == (quickTarget?.profileID ?? quickProfileID)
+                && $0.destination.gatewayID == quickGatewayID
+        }.sorted {
             $0.updatedAt > $1.updatedAt
         }
     }
 
     var savedPrompts: [QuickDraftRecord] {
-        draftStore.savedPrompts(for: quickProfileID).sorted {
+        draftStore.savedPrompts(for: quickTarget?.profileID ?? quickProfileID).sorted {
             ($0.savedName ?? "") < ($1.savedName ?? "")
         }
     }
@@ -2220,6 +2224,9 @@ final class EdgeNotchState: ObservableObject {
 
     func restoreQuickDraft(_ record: QuickDraftRecord) {
         guard !quickSending, quickPreparing == 0 else { return }
+        guard record.destination.profileID == (quickTarget?.profileID ?? quickProfileID),
+            record.savedName != nil || record.destination.gatewayID == quickGatewayID
+        else { return }
         if record.savedName != nil {
             guard !quickNeedsReview else {
                 quickResult = "Review the interrupted draft before inserting a saved prompt."
@@ -2246,7 +2253,7 @@ final class EdgeNotchState: ObservableObject {
         quickGatewayID = record.destination.gatewayID
         quickTarget = record.destination.session
         quickCreatedSession = record.destination.session
-        quickReplyTask = nil
+        if quickReplyTask?.session?.id != record.destination.sessionID { quickReplyTask = nil }
         quickProfileID = record.destination.profileID
         quickProjectPath = record.destination.projectPath
         quickDraft = record.text
@@ -2289,11 +2296,6 @@ final class EdgeNotchState: ObservableObject {
         quickNeedsReview = false
         quickProjectPath = path
         applyingDraft = false
-        if let saved = draftStore.records.first(where: {
-            $0.savedName == nil && $0.destination.key == captureRecord().destination.key
-        }) {
-            restoreQuickDraft(saved)
-        }
     }
 
     func captureWindow(completion: @escaping () -> Void = {}) {
@@ -2361,6 +2363,13 @@ final class EdgeNotchState: ObservableObject {
                 saveQuickDraft()
             } catch { quickResult = DockModel.safeUserDiagnostic(error.localizedDescription) }
         }
+    }
+
+    func removeQuickSource(at index: Int, matching text: String) {
+        guard !quickSending, !quickNeedsReview, quickSources.indices.contains(index), quickSources[index] == text
+        else { return }
+        quickSources.remove(at: index)
+        saveQuickDraft()
     }
 
     func removeQuickFile(_ file: QuickDraftFile) {
@@ -2458,11 +2467,6 @@ final class EdgeNotchState: ObservableObject {
         quickSources = []
         quickNeedsReview = false
         applyingDraft = false
-        let key = captureRecord().destination.key
-        if let record = draftStore.records.first(where: { $0.savedName == nil && $0.destination.key == key }) {
-            restoreQuickDraft(record)
-            quickReplyTask = task
-        }
         quickResult = nil
     }
 
@@ -3197,7 +3201,7 @@ struct EdgeNotchView: View {
             EdgeQuotaToolbar(control: controlCenter)
         } else {
             HStack(spacing: DockSpacing.control) {
-                EdgeQuietMenu(coordinator: state.interruptions) {
+                EdgeQuietMenu(coordinator: state.interruptions, open: onOpenDigest) {
                     onQuickMessageFocus(false)
                     state.showingDigest = true
                 }

@@ -3,6 +3,8 @@ import SwiftUI
 struct IntegrationsWorkspaceView: View {
     @ObservedObject var state: IntegrationsWorkspaceState
     var gatewayPicker: GatewayPagePicker?
+    @State private var exploring = false
+    @State private var mapping = false
 
     var body: some View {
         DockExpandedPage(
@@ -19,7 +21,15 @@ struct IntegrationsWorkspaceView: View {
             }
         }
         .dockFont(.body)
+        .dockSheet(isPresented: $exploring) {
+            KnowledgeExplorer(service: state.workflow.service, presented: $exploring)
+                .id(ObjectIdentifier(state.workflow.service))
+        }
         .task(id: state.category) { await state.load() }
+        .dockSheet(isPresented: $mapping) {
+            IntegrationMap(service: state.workflow.service, presented: $mapping)
+                .id(ObjectIdentifier(state.workflow.service))
+        }
         .task {
             let profiles = await BotService(client: state.workflow.client).rosterList().bots
             guard !Task.isCancelled else { return }
@@ -37,6 +47,12 @@ struct IntegrationsWorkspaceView: View {
     private var headerActions: some View {
         HStack(spacing: 8) {
             if let gatewayPicker { gatewayPicker.disabled(state.busy) }
+            if state.category == .skills {
+                Button("Knowledge") { exploring = true }.buttonStyle(.dockSecondary).disabled(state.navigationLocked)
+            } else if state.category == .tools || state.category == .connectors {
+                Button("Map") { mapping = true }.buttonStyle(.dockSecondary).disabled(state.navigationLocked)
+                    .help("Explore connected apps and automation dependencies")
+            }
             if state.category == .connectors {
                 Text("Account connections").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
             } else {

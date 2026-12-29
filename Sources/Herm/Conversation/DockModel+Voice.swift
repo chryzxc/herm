@@ -687,7 +687,8 @@ extension DockModel {
                     QueuedPrompt(
                         sessionID: queuedPromptSessionID ?? sessionID, text: spoken, images: [],
                         profileID: Self.normalizedProfileID(sessionProfileID ?? profileScopeID),
-                        mentionProfiles: composerMentionProfiles))
+                        mentionProfiles: composerMentionProfiles,
+                        isLocallyPaused: currentSessionQueuedPrompts.contains(where: \.isLocallyPaused)))
                 drainQueuedPromptIfIdle()
             }
             return
@@ -1044,7 +1045,8 @@ extension DockModel {
             QueuedPrompt(
                 sessionID: owner, text: spoken, images: [],
                 profileID: Self.normalizedProfileID(sessionProfileID ?? profileScopeID),
-                mentionProfiles: composerMentionProfiles))
+                mentionProfiles: composerMentionProfiles,
+                isLocallyPaused: currentSessionQueuedPrompts.contains(where: \.isLocallyPaused)))
         if isGatewayNetworkOffline { holdQueueForNetworkLoss() }
         acknowledgeVoiceRequest(usesConversationVoice: true)
         voiceSpokenCaption = "Queued until the current approval and task are finished."

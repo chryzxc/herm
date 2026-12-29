@@ -75,6 +75,24 @@ final class HermInterruptionCoordinator: ObservableObject {
     private var seen: [String] = []
     private var admittedChannels = Set<String>()
     @Published private(set) var quiet = false
+    @Published private(set) var digestCompletions = false
+    @Published private(set) var latestUpdate: HermNotice?
+
+    func presentedUpdate(_ notice: HermNotice) {
+        guard !notice.kind.blocking, !notice.sourceID.isEmpty, !notice.eventID.isEmpty else { return }
+        latestUpdate = notice
+    }
+
+    func deferUpdate(_ notice: HermNotice) {
+        guard latestUpdate == notice else { return }
+        latestUpdate = nil
+        collect(notice)
+    }
+
+    func toggleCompletionDigest() {
+        digestCompletions.toggle()
+        defaults?.set(digestCompletions, forKey: "herm.digestCompletions")
+    }
     @Published private(set) var expiry: Date?
     @Published private(set) var entries: [HermNotice] = []
     @Published private(set) var overflow = 0
@@ -84,6 +102,7 @@ final class HermInterruptionCoordinator: ObservableObject {
     let remoteDecisions = PassthroughSubject<HermNotice, Never>()
     let sessionCompletions = PassthroughSubject<HermNotice, Never>()
     func recordCompletion(_ notice: HermNotice) {
+        guard !mutedCompletion(notice) else { return }
         _ = admit(notice, channel: .record)
         sessionCompletions.send(notice)
     }
@@ -105,6 +124,7 @@ final class HermInterruptionCoordinator: ObservableObject {
     init(defaults: UserDefaults? = nil, now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
         self.now = now
+        digestCompletions = defaults?.bool(forKey: "herm.digestCompletions") ?? false
         if let data = defaults?.data(forKey: key),
             let saved = try? JSONDecoder().decode(Saved.self, from: data)
         {
@@ -144,20 +164,33 @@ final class HermInterruptionCoordinator: ObservableObject {
         if quiet, let expiry, expiry <= now() { end() }
     }
 
+    private func mutedCompletion(_ notice: HermNotice) -> Bool {
+        guard notice.kind == .completion, notice.source == .session, let defaults else { return false }
+        return GatewayCompletionMute.active(
+            gateway: notice.gatewayID ?? GatewayConnectionStore.backendSettings.id, defaults: defaults, now: now())
+    }
+
+    private func collect(_ notice: HermNotice) {
+        let key =
+            notice.kind == .completion && !notice.eventID.isEmpty
+            ? HermNotice.failureKey(gatewayID: notice.gatewayID, profileID: notice.profileID, owner: notice.eventID)
+            : notice.id
+        guard !seen.contains(key), !seen.contains(notice.id) else { return }
+        seen.append(key)
+        if seen.count > 500 { seen.removeFirst(seen.count - 500) }
+        entries.append(notice)
+        if entries.count > 50 {
+            entries.removeFirst()
+            overflow += 1
+        }
+        persist()
+    }
+
     func admit(_ notice: HermNotice, channel: Channel) -> Bool {
         expireIfNeeded()
-        if quiet, !notice.kind.blocking {
-            if !seen.contains(notice.id) {
-                seen.append(notice.id)
-                if seen.count > 500 { seen.removeFirst(seen.count - 500) }
-                entries.append(notice)
-                if entries.count > 50 {
-                    entries.removeFirst()
-                    overflow += 1
-                }
-                persist()
-                DebugLog.write("workflow: ordinary notice suppressed")
-            }
+        if mutedCompletion(notice) { return false }
+        if (quiet && !notice.kind.blocking) || (digestCompletions && notice.kind == .completion) {
+            collect(notice)
             return false
         }
         guard channel != .record else { return false }
@@ -174,10 +207,21 @@ final class HermInterruptionCoordinator: ObservableObject {
     }
 
     func review(_ id: String) {
+        if latestUpdate?.id == id { latestUpdate = nil }
         entries.removeAll { $0.id == id }
+        if entries.isEmpty && overflow == 0 { pendingDigest = false }
+        persist()
+    }
+
+    /// Removing a saved reference is not a read of its source or a dismissal of a live notice.
+    func removeFromDigest(_ entry: HermNotice) {
+        guard let index = entries.firstIndex(of: entry) else { return }
+        entries.remove(at: index)
+        if entries.isEmpty && overflow == 0 { pendingDigest = false }
         persist()
     }
     func markUnavailable(_ id: String) {
+        if latestUpdate?.id == id { latestUpdate?.unavailable = true }
         if let index = entries.firstIndex(where: { $0.id == id }) {
             entries[index].unavailable = true
             persist()

@@ -236,7 +236,7 @@ extension DockPopover {
         showSessionRailInspector(.timeline, conversation: conversation)
     }
 
-    private func openKanbanChat(_ session: HermesSession, gateway: SecondaryGatewayWorkspace? = nil) {
+    func openKanbanChat(_ session: HermesSession, gateway: SecondaryGatewayWorkspace? = nil) {
         leaveIntegrations {
             if let gateway, gatewayWorkspaces.workspace(gateway.id) !== gateway { return }
             let target = SessionPaneDrag(session: session, gatewayID: gateway?.id).destination
@@ -961,7 +961,14 @@ extension DockPopover {
                         return .handled
                     })
             } else if fullscreenSurface == .artifacts {
-                ArtifactsInspectorView(model: workspaceModel, presentation: .page) { session in
+                ArtifactsInspectorView(
+                    model: workspaceModel, presentation: .page,
+                    atlasProject: { session in
+                        guard session.profileID == controlCenter.projectProfileID else { return nil }
+                        return controlCenter.project(forSessionID: session.id)?.name
+                            ?? workspaceStore.projectPath(forSessionID: session.id)
+                    }
+                ) { session in
                     sessionNavNavigation.openSession(session.id)
                     fullscreenSurface = .conversation
                     inspectorScope = .session

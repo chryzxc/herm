@@ -22,6 +22,25 @@ struct MessagePinRecord: Codable, Equatable, Sendable {
     let rowID: Int
     let uid: String?
     let role: String
+    var label: String?
+    var tint: Tint?
+    var excerptOffset: Int?
+
+    enum Tint: String, Codable, CaseIterable, Sendable {
+        case amber, violet, pink
+        var color: Color {
+            switch self {
+            case .amber: DockAccentColor.amber.fill
+            case .violet: DockAccentColor.violet.fill
+            case .pink: DockAccentColor.pink.fill
+            }
+        }
+    }
+
+    func excerpt(in text: String) -> String {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(body.dropFirst(max(0, excerptOffset ?? 0)).prefix(160))
+    }
 }
 
 struct PinnedMessage: Equatable, Identifiable {
@@ -58,6 +77,10 @@ struct MessagePinLabel: View {
             HStack(spacing: 6) {
                 DockIcon(isUser ? .user : .chatCircleText, size: 12)
                 Text(isUser ? "You" : "Herm")
+                if let tint = pin.record.tint {
+                    Circle().fill(tint.color).frame(width: 8, height: 8).accessibilityLabel(tint.rawValue)
+                }
+                if let label = pin.record.label { Text(verbatim: label).lineLimit(1) }
                 if showsJump {
                     Spacer(minLength: 0)
                     DockIcon(.arrowUpRight, size: 12)
@@ -80,7 +103,9 @@ extension View {
         dockHoverTip(
             "Jump to pinned message", edge: .leading,
             preview: DockHoverTipPreview(
-                contentID: AnyHashable([pin.id, pin.role, pin.preview]),
+                contentID: AnyHashable([
+                    pin.id, pin.role, pin.preview, pin.record.label ?? "", pin.record.tint?.rawValue ?? "",
+                ]),
                 content: AnyView(MessagePinLabel(pin: pin, showsJump: false)))
         )
         .accessibilityHint("Jumps to this message in chat")
@@ -114,6 +139,7 @@ struct MessagePinsView: View {
                             }
                             .buttonStyle(.dockHover)
                             .messagePinHoverPreview(pin)
+                            MessageBookmarkEditor(model: model, pin: pin)
                             DockIconButton(
                                 icon: .pushPinSlash, label: "Unpin message",
                                 size: 28,

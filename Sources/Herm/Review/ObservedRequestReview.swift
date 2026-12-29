@@ -7,7 +7,7 @@ struct ObservedRequestReview: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         DockExpandedPage(
-            title: "Local changes since request", subtitle: "Captured local changes · includes edits outside Herm",
+            title: "This turn", subtitle: "Verified local interval · includes manual edits · line authorship unknown",
             close: { if let closeAction { closeAction() } else { dismiss() } }
         ) {
             HSplitView {

@@ -19,7 +19,37 @@ extension DockModel {
         guard isCurrent() else { return ([], nil, nil) }
         let jpeg =
             VoicePrompts.requestsScreenshot(text) ? await DesktopCaptureService.voiceWindowJPEG(of: application) : nil
-        return (extras, context, jpeg)
+        guard isCurrent() else { return ([], nil, nil) }
+        let alert = NSAlert()
+        alert.messageText = "Share context from \(context.appName)?"
+        let destination = voiceProfileID ?? sessionProfileID ?? profileScopeID ?? "Launch profile"
+        alert.informativeText = "Voice request to \(destination) via \(gatewaySettings.name). Choose what to include."
+        alert.addButton(withTitle: "Send speech without screen context")
+        alert.addButton(withTitle: "Include selected sources")
+        let title = NSButton(checkboxWithTitle: "Window title", target: nil, action: nil)
+        let body = NSButton(
+            checkboxWithTitle: context.selection?.isEmpty == false ? "Selected text" : "Visible text",
+            target: nil, action: nil)
+        let image = NSButton(checkboxWithTitle: "Window screenshot", target: nil, action: nil)
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.addArrangedSubview(NSTextField(labelWithString: "App name: \(context.appName)"))
+        if context.windowTitle != nil { stack.addArrangedSubview(title) }
+        if context.selection != nil || context.visibleText != nil { stack.addArrangedSubview(body) }
+        if jpeg != nil { stack.addArrangedSubview(image) }
+        stack.frame.size = stack.fittingSize
+        alert.accessoryView = stack
+        guard alert.runModal() == .alertSecondButtonReturn, isCurrent(), VoiceScreenContext.isEnabled else {
+            return (extras, nil, nil)
+        }
+        var shared = context
+        if title.state != .on { shared.windowTitle = nil }
+        if body.state != .on {
+            shared.selection = nil
+            shared.visibleText = nil
+        }
+        return (extras, shared, image.state == .on ? jpeg : nil)
     }
 
     /// A file reference goes in the owning turn's prompt, never in the session's next-image queue.

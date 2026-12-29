@@ -13,6 +13,9 @@ struct TurnRepositoryBaseline: Equatable {
     var concurrent = false
     var completionRowID: Int?
     var eligible: Bool { acknowledged && started && completed }
+    var hasVerifiedStart: Bool {
+        eligible && clean && !concurrent && head?.isEmpty == false && (completionRowID ?? 0) > 0
+    }
 }
 
 extension DeveloperWorkflowModel {
@@ -58,7 +61,7 @@ extension DeveloperWorkflowModel {
     func captureTurnBaseline(origin: QuickDestination, path: String, attemptID: UUID = UUID()) async {
         ObservedRequestChanges.shared.invalidate(origin)
         let snapshot = await RepositoryService.inspect(path: path)
-        guard snapshot.isGitRepository, !snapshot.isStale else { return }
+        guard snapshot.isGitRepository, !snapshot.isStale, snapshot.statusError == nil else { return }
         turnBaselines[origin.sessionKey] = TurnRepositoryBaseline(
             origin: origin, path: snapshot.path,
             head: snapshot.headRevision, clean: snapshot.changedFiles == 0, capturedAt: .now,

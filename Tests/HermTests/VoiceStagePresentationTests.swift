@@ -102,6 +102,16 @@ struct VoiceStagePreviewTests {
 }
 
 struct VoiceWidgetCopyTests {
+    @Test func processingAndToolsYieldToPendingDecisions() {
+        var stage = VoiceStagePresentation(voiceState: .transcribing, status: .working)
+        #expect(stage.widgetStatus == "Processing speech")
+        stage.voiceState = .thinking
+        stage.runningToolName = "list_files"
+        #expect(stage.widgetStatus == "Using tools")
+        stage.hasApproval = true
+        #expect(stage.widgetStatus == "Approval needed")
+    }
+
     @Test func statusIsOneSentenceCaseWordForWhatIsHappening() {
         var stage = VoiceStagePresentation(voiceState: .listening, status: .idle)
         #expect(stage.widgetStatus == "Listening")

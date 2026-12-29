@@ -899,11 +899,19 @@ extension DockModel {
     /// Creates a bounded Hermes branch from one completed message. The
     /// source message ID is sent to Hermes so the source conversation remains
     /// unchanged and the returned branch is the only conversation selected.
-    func branchConversation(from message: ChatMessage) async {
+    func branchConversation(from message: ChatMessage, inSplit: Bool = false) async {
         guard sessionActionsReady, let sessionID, !sessionID.isEmpty,
             message.role == .hermes,
             message.hasBodyText
         else { return }
+        let parentID = sessionStorageID ?? sessionID
+        let profile = sessionProfileID ?? profileScopeID
+        let gateway = gatewaySettings.id
+        let generation = sessionResumeGeneration
+        let parent = QuickDestination(
+            profileID: sessionProfileID ?? profileScopeID,
+            sessionID: navigationSessionID ?? sessionID, title: currentSessionTitle ?? "Original chat",
+            gatewayID: secondaryGatewaySettings?.id)
         // Hermes has no message anchor: it keeps the first `count` visible
         // rows. Count them locally, with older paged history loaded first.
         await loadTranscriptHistory(through: nil)
@@ -928,6 +936,11 @@ extension DockModel {
         }
         guard let position else { return }
         let count = await storedBranchCount(through: message) ?? position + 1
+        guard self.sessionID == sessionID, navigationSessionID == parentID, gatewaySettings.id == gateway,
+            (sessionProfileID ?? profileScopeID) == profile
+        else { return }
+        let anchor = storedMessageReferences[message.id]?.rowID
+        guard generation == sessionResumeGeneration, sessionID == self.sessionID else { return }
         do {
             var params: [String: Any] = [
                 "session_id": sessionID,
@@ -950,6 +963,31 @@ extension DockModel {
                 ?? (result["branch_session_id"] as? String)
                 ?? (result["id"] as? String)
             guard let branchID, !branchID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard self.sessionID == sessionID, navigationSessionID == parentID, gatewaySettings.id == gateway,
+                (sessionProfileID ?? profileScopeID) == profile
+            else { return }
+            AtlasBranch.record(
+                gateway: gateway, profile: profile, parent: parentID, child: branchID,
+                row: anchor, count: count)
+            guard generation == sessionResumeGeneration, sessionID == self.sessionID else { return }
+            let child = QuickDestination(
+                profileID: parent.profileID, sessionID: branchID,
+                title: "Branch · " + parent.title, gatewayID: parent.gatewayID)
+            if let panes = ConversationBranchLink.panes(for: self) {
+                panes.branchLinks[child.sessionKey] = ConversationBranchLink(
+                    parent: parent, messageID: message.id,
+                    excerpt: String(GenerativeUIIntegration.readableText(message).prefix(80)),
+                    reference: storedMessageReferences[message.id])
+                if inSplit, panes.runtime != nil, panes.owner(of: child) != nil {
+                    let index = panes.panels.firstIndex { $0.selectedID == parent.paneID } ?? panes.activeIndex
+                    sidebarMessageJump.send(message.id)
+                    panes.open(
+                        child,
+                        target: panes.panels.count >= SessionPaneStore.maxColumns
+                            ? .tab(index) : .newPanel(index + 1))
+                    return
+                }
+            }
             _ = await resumeSession(
                 HermesSession(
                     id: branchID,

@@ -5,6 +5,9 @@ struct LocalServersMenu: View {
     @Environment(\.dockHostVisible) private var hostVisible
     let processIDs: [Int32]
     var active = true
+    var focusTerminal: (() -> Void)?
+    var openRepository: (() -> Void)?
+    var openPreview: ((URL) -> Void)?
     @StateObject private var discovery = LocalPreviewDiscoveryModel()
     @State private var isOpen = false
     private var isActive: Bool { active && surfaceVisible && hostVisible && isOpen }
@@ -22,9 +25,21 @@ struct LocalServersMenu: View {
             LocalPreviewsPanel(
                 servers: discovery.servers, isRefreshing: discovery.isRefreshing, error: discovery.error,
                 refresh: { Task { await discovery.refresh() } },
+                focusTerminal: focusTerminal.map { action in
+                    {
+                        isOpen = false
+                        DispatchQueue.main.async { action() }
+                    }
+                },
+                openRepository: openRepository.map { action in
+                    {
+                        isOpen = false
+                        action()
+                    }
+                },
                 open: { server in
                     isOpen = false
-                    InAppBrowser.open(server.url)
+                    if let openPreview { openPreview(server.url) } else { InAppBrowser.open(server.url) }
                 })
         }
         .task(id: scope) {
@@ -62,6 +77,8 @@ struct LocalPreviewsPanel: View {
     let isRefreshing: Bool
     let error: String?
     let refresh: () -> Void
+    var focusTerminal: (() -> Void)?
+    var openRepository: (() -> Void)?
     let open: (LocalPreviewServer) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -98,16 +115,8 @@ struct LocalPreviewsPanel: View {
                             } label: {
                                 HStack(spacing: DockSpacing.group) {
                                     DockIcon(.globe).foregroundStyle(Color.dockSecondaryText)
-                                    VStack(alignment: .leading, spacing: DockSpacing.micro) {
-                                        Text(server.processName ?? "Process \(server.pid)")
-                                            .dockFont(.body, weight: .semibold).lineLimit(1).truncationMode(
-                                                .middle)
-                                        Text(server.url.absoluteString)
-                                            .dockFont(.machineMetadata)
-                                            .foregroundStyle(Color.dockSecondaryText).lineLimit(1)
-                                    }
+                                    TerminalServiceSummary(server: server, stale: error != nil).dockFont(.body)
                                     Spacer(minLength: 0)
-                                    Text(verbatim: ":\(server.port)").monospacedDigit().dockPill()
                                     DockIcon(.arrowUpRight).foregroundStyle(Color.dockSecondaryText)
                                 }
                                 .dockListRow()
@@ -115,16 +124,28 @@ struct LocalPreviewsPanel: View {
                             .buttonStyle(.dockHover)
                             .help("Open \(server.url.absoluteString) in the session browser")
                             .accessibilityLabel("Open \(server.processName ?? "process") on port \(server.port)")
+                            .accessibilityValue(error == nil ? "Reachable on \(server.host)" : "Stale")
+                            .disabled(error != nil)
+                            HStack {
+                                if let focusTerminal {
+                                    Button("Terminal", action: focusTerminal).buttonStyle(.dockSecondary)
+                                }
+                                if let openRepository {
+                                    Button("Repository", action: openRepository).buttonStyle(.dockSecondary)
+                                }
+                                Spacer()
+                            }.dockPadding(.horizontal, DockSpacing.group)
+                            Divider()
                         }
                     }
-                }.frame(height: min(248, CGFloat(servers.count) * 52))
+                }.frame(height: min(264, CGFloat(servers.count) * 88))
                 if let error {
                     Text(error).dockFont(.metadata).foregroundStyle(Color.dockWarning)
                         .dockPadding(.horizontal, DockSpacing.group).dockPadding(.bottom, DockSpacing.control)
                 }
             }
             if !servers.isEmpty {
-                Text("Opens in the session browser.")
+                Text("Listeners from this terminal. Repository opens the bound workspace.")
                     .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     .dockPadding(.horizontal, DockSpacing.group).dockPadding(.vertical, DockSpacing.control)
             }

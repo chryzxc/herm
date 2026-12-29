@@ -16,6 +16,7 @@ struct ComposerDictationRecordingBar: View {
             .help("Cancel dictation")
             .accessibilityLabel("Cancel dictation")
 
+            Text("Dictate into draft").dockFont(.metadata)
             DictationWaveform(reading: reading)
                 .id(ObjectIdentifier(reading))
 

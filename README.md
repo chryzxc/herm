@@ -35,6 +35,100 @@ Double-tap **⌘** to open or close the workspace. Press **⌥ Space** for a qui
 
 Herm keeps visible workspace and notch animations moving on battery and while you resize panes. It requests fewer frames in Low Power Mode and when another app has focus. Animation timing and agent work stay independent of the frame rate. Hiding the Office scene or status bar pauses their music or simulator checks. Playback and running simulators continue.
 
+## Follow work across chats, plans and files
+
+**Trace a conversation**
+
+In **Artifacts**, choose **Open Map**. Pan across branches, zoom in on a result or use the minimap to find your way back. Solid links come from recorded work. Dashed links are connections you draw.
+
+![Conversation branches with a selected output and a minimap](docs/media/artifact-map.webp)
+
+**Compare two moments**
+
+In **Find a message**, open **Time Machine** and choose **Compare from here**. Drag the playhead or use the arrow keys. Follow the same column across chat, agents, tools, files and outputs. Scrubbing never runs a command.
+
+![Time Machine comparing two replies across five tracks](docs/media/time-machine.webp)
+
+**Go from a file to a changed line**
+
+Select a file by change volume, then use the ruler beside the diff to jump between edits.
+
+![Change volume beside the selected patch and its overview ruler](docs/media/change-map.webp)
+
+<details>
+<summary>More examples: planning, research, chat and browser review</summary>
+
+![Roadmap with scheduling dependencies and a proposed date](docs/media/roadmap-schedule.webp)
+
+![Workflow draft with a condition, parallel paths and an approval](docs/media/workflow-studio.webp)
+
+![Knowledge graph with a selected study and its connections](docs/media/knowledge-network.webp)
+
+![Repository imports with the selected source file and working changes](docs/media/repository-network.webp)
+
+![Two selected outputs and a note on the canvas](docs/media/artifact-canvas.webp)
+
+![Agent handoffs beside terminal commands and exit codes](docs/media/agent-workspace.webp)
+
+![Command search with a preview of the selected conversation](docs/media/command-preview.webp)
+
+![Reviewing a quote and attachments before sending](docs/media/chat-review.webp)
+
+![Browser filmstrip with an excluded step and an annotated capture](docs/media/web-storyboard.webp)
+
+</details>
+
+*These native views use sample data and stand-ins for some surrounding controls and themes. They are not screenshots of a running Herm window.*
+
+In **Plan actions**, open **Project roadmap** to switch between dependencies, schedule, board and milestones without losing the selected task. In chat, edit a queued message without moving it to the back, or pause the local queue while the current turn continues. Use **⌘K** to return to open work.
+
+<details>
+<summary>Explore ten existing screens: from task dependencies to settings previews</summary>
+
+**Card dependencies.** Select a Kanban card to follow its prerequisites and dependent work across columns.
+
+![Card dependencies](docs/media/kanban-board-trace.webp)
+
+**Weekly workload.** Compare seven days of events in Calendar. Overlaps count once toward occupied time.
+
+![Weekly workload](docs/media/calendar-workload.webp)
+
+**Usage and provider comparisons.** Drag across dates to inspect spend. Compare providers across the full report, not just those dates.
+
+![Usage and provider comparisons](docs/media/usage-comparison.webp)
+
+**Run history.** Jump to a failed run and inspect its recorded output without running it again.
+
+![Run history](docs/media/automation-history.webp)
+
+**Shared workspaces.** Expand an agent profile to see which other agents share its folders and groups.
+
+![Shared workspaces](docs/media/agent-connections.webp)
+
+**Skill requirements.** Choose a requirement to see where the skill declares it and what the selected profile reports.
+
+![Skill requirements](docs/media/skill-requirements.webp)
+
+**Connection paths.** Follow a machine to its gateway and open a chat on that connection.
+
+![Connection paths](docs/media/gateway-routes.webp)
+
+**Review history.** Scrub from a review to the next commit in the pull request summary.
+
+![Review history](docs/media/review-history.webp)
+
+**Memory sources.** Select a source to explore related memories, then return to the graph.
+
+![Memory sources](docs/media/memory-sources.webp)
+
+**Preview before applying.** Compare spacing and chat layouts before applying a change.
+
+![Preview before applying](docs/media/settings-preview.webp)
+
+*Native component examples use sample records. Some use simplified theme colors, icons or surrounding controls. These are not full application captures.*
+
+</details>
+
 ## Office
 
 Open **Office** and select a gateway to monitor its bots beside the 3D scene.
@@ -229,6 +323,8 @@ In **Tasks** or **Kanban**, follow the arrows in **Dependencies** to see what a 
 Hover over toolbar icons for their action names. In Issues, the paired bubbles open the issue chat menu and the single bubble attaches the issue to a chat. Calendar uses the same attachment icon. The copy icon beside a commit, message, trace field or automation output confirms with a checkmark.
 
 **Calendar** puts scheduled runs and active Kanban work beside optional Mac events and reminders. Select a day to plan it in chat.
+
+In **Tasks → Current work**, the bar shows how matching tasks are distributed. Select **Blocked** to see just the blockers. Select it again to return to the same search, owner, priority and sort order.
 
 | Tasks grouped by status | Calendar in Week view |
 | --- | --- |

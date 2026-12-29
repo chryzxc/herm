@@ -711,6 +711,8 @@ struct ChatMessage: Identifiable, Equatable {
     let images: [NSImage]
     var restoredImageURLs: [URL]
     let attachmentURLs: [URL]
+    /// Only live sends have a trustworthy separation between draft and rendered context.
+    var recall: ComposerRecall? = nil
     let timestamp: Date
     let modelName: String?
     /// The route returned by the completed prompt's receipt.
@@ -1264,6 +1266,7 @@ struct QueuedPrompt: Identifiable {
     var profileID: String? = nil
     var mentionProfiles: [String] = []
     var requiresExplicitSend = false
+    var isLocallyPaused = false
 }
 
 struct ImageAttachment: Identifiable {

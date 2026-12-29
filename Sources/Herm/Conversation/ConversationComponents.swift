@@ -518,6 +518,7 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
         private var lastViewportSize: CGSize?
         private var lastDocumentSize: CGSize?
         private var settleTask: Task<Void, Never>?
+        private let selectionToolbar = TranscriptSelection()
 
         init(
             controller: ConversationScrollController,
@@ -546,6 +547,7 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
         }
 
         func detach() {
+            selectionToolbar.detach()
             settleTask?.cancel()
             settleTask = nil
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
@@ -565,6 +567,7 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
 
         private func attach(to clipView: NSClipView) {
             self.clipView = clipView
+            selectionToolbar.attach(to: clipView)
             controller.resizeObserver = self
             controller.clipView = clipView
             observers.append(
@@ -596,6 +599,7 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
             let document = clipView.documentView?.bounds.size
             // Frame notifications also fire when only a view's origin changes.
             guard viewport != lastViewportSize || document != lastDocumentSize else { return }
+            selectionToolbar.hide()
             lastViewportSize = viewport
             lastDocumentSize = document
             HermPerformanceRecorder.mark("transcript.resize")
@@ -603,6 +607,7 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
         }
 
         private func boundsDidChange() {
+            selectionToolbar.hide()
             // A session's outgoing scroll view must not report as reader movement.
             // The viewport can also clamp an old offset while the new session lands in the same clip.
             guard controller.clipView === clipView, !controller.isConcealed,
@@ -1241,10 +1246,23 @@ struct TurnActivityView: View, Equatable {
                         .accessibilityLabel(isExpanded ? "Hide activity" : "Show activity")
                         .accessibilityValue(summary(outcomes, of: foldedCalls))
                     }
+                    if !isExpanded && (foldedCalls.count > 1 || foldedCalls.contains(where: \.didFail)) {
+                        Button {
+                            expansionOverride = true
+                        } label: {
+                            RecentActivityRibbon(
+                                steps: foldedCalls.map {
+                                    .init(name: $0.name, failed: $0.didFail, running: !$0.isComplete)
+                                }
+                            )
+                            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                        }
+                        .buttonStyle(.dockLink).accessibilityHint("Show the full trace")
+                    }
                     if isExpanded {
                         if foldedCalls.count >= 3 { TurnActivityRibbon(digest: preparation.digest(foldedCalls)) }
                         if !outcomes.isEmpty { TurnOutcomesCard(outcomes: outcomes) }
-                        steps(folded)
+                        executionGroups(segments)
                             .transition(.dockPanelReveal)
                     }
                 }
@@ -1324,8 +1342,36 @@ struct TurnActivityView: View, Equatable {
             records: segment.records, assignedIDs: Set(assigned), botsByID: botsByID, avatars: avatars)
     }
 
+    private func executionGroups(_ segments: [TurnActivitySegment]) -> some View {
+        let groups = ConversationExecutionGroup.make(segments, workerIDs: Set(workers.keys))
+        return LazyVStack(alignment: .leading, spacing: 6) {
+            ForEach(groups) { group in
+                if group.steps.count > 1, let last = group.steps.last?.calls.first {
+                    let kind = TurnActivityDigest.Kind(last.name)
+                    ExecutionDisclosure(
+                        title: kind.label(group.steps.count),
+                        detail: AgentActivityPresentation.toolActivityTitle(name: last.name, context: last.context),
+                        icon: Self.icon(for: last.name)
+                    ) {
+                        stepRows(group.steps)
+                    }
+                } else {
+                    stepRows(group.steps)
+                }
+            }
+        }
+        .dockPadding(.vertical, 4)
+    }
+
     private func steps(_ segments: [TurnActivitySegment]) -> some View {
         LazyVStack(alignment: .leading, spacing: 6) {
+            stepRows(segments)
+        }
+        .dockPadding(.vertical, 4)
+    }
+
+    private func stepRows(_ segments: [TurnActivitySegment]) -> some View {
+        Group {
             ForEach(segments) { segment in
                 let call = segment.calls[0]
                 EquatableActivityStep(
@@ -1369,7 +1415,6 @@ struct TurnActivityView: View, Equatable {
                 .transition(liveStepTransition)
             }
         }
-        .dockPadding(.vertical, 4)
     }
 
     private func thoughtRow(_ call: ActiveToolCall) -> some View {

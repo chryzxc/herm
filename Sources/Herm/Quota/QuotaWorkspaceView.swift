@@ -39,6 +39,7 @@ struct QuotaWorkspaceView: View {
     var combinedSources: [GatewayReportSource] = []
     var onSelectGateway: (String) -> Void = { _ in }
     @State private var layout = QuotaWorkspaceLayout(width: 0)
+    @State private var comparing = false
     @State private var quotaByGateway: [String: [ProviderQuotaSnapshot]] = [:]
     @State private var refreshByGateway: [String: ProjectionRefreshState] = [:]
 
@@ -131,7 +132,16 @@ struct QuotaWorkspaceView: View {
                             )
                         } else {
                             overview(connected, now: context.date)
-                            providerList(connected, now: context.date)
+                            if connected.count > 1 {
+                                DockTabBar(options: [false, true], selection: $comparing) {
+                                    $0 ? "Compare providers" : "Accounts"
+                                }
+                            }
+                            if comparing && connected.count > 1 {
+                                comparison(connected, now: context.date)
+                            } else {
+                                providerList(connected, now: context.date)
+                            }
                         }
                     }
                 }
@@ -590,6 +600,36 @@ struct QuotaWorkspaceView: View {
 
     // MARK: Providers
 
+    private func comparison(_ snapshots: [ProviderQuotaSnapshot], now: Date) -> some View {
+        let accounts =
+            combined ? rows : snapshots.map { QuotaGatewayReading(gatewayID: "", gatewayName: "", snapshot: $0) }
+        return ProviderComparison(
+            items: accounts, stacked: layout.stacksOverview,
+            title: { combined ? $0.summarySnapshot.displayName : $0.snapshot.displayName }
+        ) { account in
+            let snapshot = account.snapshot
+            ProviderLabel(mark: Self.mark(for: snapshot), title: snapshot.displayName)
+                .dockFont(.navigation, weight: .semibold).foregroundStyle(Color.dockPrimaryText)
+            if combined {
+                GatewaySessionPill(name: account.gatewayName, isLocal: account.isLocalGateway)
+            }
+            if let detail = metadataLine(snapshot) {
+                Text(detail).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            }
+            Text("Updated \(snapshot.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+                .dockFont(.machineMetadata).foregroundStyle(Color.dockMetadataText)
+            if snapshot.windows.isEmpty {
+                missingWindows(snapshot)
+            } else {
+                ForEach(snapshot.windows) { window in
+                    Divider()
+                    QuotaWindowCell(window: window, now: now)
+                }
+            }
+        }
+        .dockCard(padding: QuotaWorkspaceLayout.cardInset)
+    }
+
     private func providerList(_ snapshots: [ProviderQuotaSnapshot], now: Date) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if combined {
@@ -802,7 +842,7 @@ struct QuotaWorkspaceView: View {
 
     private func metadataLine(_ snapshot: ProviderQuotaSnapshot) -> String? {
         var parts: [String] = []
-        if control.getProviderNickname(for: snapshot.provider) != nil,
+        if !combined, control.getProviderNickname(for: snapshot.provider) != nil,
             let reported = control.reportedProviderName(for: snapshot.provider),
             reported != snapshot.displayName
         {

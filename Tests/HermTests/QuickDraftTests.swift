@@ -199,6 +199,17 @@ struct QuickDraftTests {
         state.quickDraft = "Unsent code"
         state.switchQuickProfile("research")
         state.selectQuickTarget(nil)
+        #expect(state.quickDraft.isEmpty)
+        #expect(state.captureRecord().id != first)
+        guard let previous = state.recoverableDrafts.first else {
+            Issue.record("Missing draft")
+            return
+        }
+        state.switchQuickProfile("builder")
+        state.restoreQuickDraft(previous)
+        #expect(state.quickDraft.isEmpty)
+        state.switchQuickProfile("research")
+        state.restoreQuickDraft(previous)
         #expect(state.quickDraft == "Unsent research")
         #expect(state.captureRecord().destination.profileID == "research")
         #expect(state.draftStore.records.count == 2)
@@ -389,6 +400,7 @@ struct QuickDraftTests {
         draft.sources = ["https://example.com/source"]
         store.save(draft)
         let state = EdgeNotchState(store: store)
+        state.switchQuickProfile(draft.destination.profileID)
         state.restoreQuickDraft(draft)
         state.composing = true
         let model = DockModel(

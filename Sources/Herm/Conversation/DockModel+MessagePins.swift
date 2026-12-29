@@ -49,10 +49,10 @@ extension DockModel {
         for message in messages.reversed() {
             if missing.isEmpty { break }
             guard missing.remove(message.id) != nil else { continue }
-            previews[message.id] = String(message.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+            previews[message.id] = message.text
         }
         let refreshed = zip(records, targets).map { record, id in
-            PinnedMessage(record: record, preview: id.flatMap { previews[$0] } ?? "")
+            PinnedMessage(record: record, preview: id.flatMap { previews[$0] }.map(record.excerpt(in:)) ?? "")
         }
         if pinnedMessages != refreshed { pinnedMessages = refreshed }
         if !messagePinsSupported { messagePinsSupported = true }
@@ -96,8 +96,11 @@ extension DockModel {
     func setMessagePinned(_ record: MessagePinRecord, pinned: Bool) {
         guard sessionActionsReady, messagePinsSupported, let owner = navigationSessionID else { return }
         var records = messagePinStore.pins(profile: sessionProfileID, sessionID: owner)
-        records.removeAll { $0.rowID == record.rowID }
-        if pinned { records.append(record) }
+        if let index = records.firstIndex(where: { $0.rowID == record.rowID }) {
+            if pinned { records[index] = record } else { records.remove(at: index) }
+        } else if pinned {
+            records.append(record)
+        }
         guard messagePinStore.save(records, profile: sessionProfileID, sessionID: owner) else {
             recordMessagePinFeedback(error: "Couldn’t save pinned messages.")
             return

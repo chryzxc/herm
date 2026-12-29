@@ -1,3 +1,4 @@
+import Combine
 import Darwin
 @preconcurrency import Dispatch
 import Foundation
@@ -31,6 +32,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         private var bytes = Data()
         private var head = 0
         private var newlineCount = 0
+        private(set) var discarded = 0
         var text: String { String(decoding: bytes[head...], as: UTF8.self) }
 
         init(maxBytes: Int = LocalTerminalSession.maxOutputBytes, maxLines: Int = LocalTerminalSession.maxOutputLines) {
@@ -48,9 +50,11 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             bytes.removeAll(keepingCapacity: true)
             head = bytes.startIndex
             newlineCount = 0
+            discarded = 0
         }
 
         private mutating func trim() {
+            let previous = head
             let partialLine = head == bytes.endIndex || bytes.last == 10 ? 0 : 1
             while bytes.endIndex - head > maxBytes || newlineCount + partialLine > maxLines {
                 if let newline = bytes[head...].firstIndex(of: 10) {
@@ -65,6 +69,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
                     break
                 }
             }
+            if head > previous { discarded += String(decoding: bytes[previous..<head], as: UTF8.self).utf16.count }
             // Amortize copying the retained bytes when the buffer is already full.
             if head - bytes.startIndex >= maxBytes {
                 bytes.removeSubrange(bytes.startIndex..<head)
@@ -76,6 +81,12 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     // SwiftTerm renders bytes directly; output retention must not rebuild the
     // enclosing SwiftUI workspace for every PTY chunk.
     var output: String { outputBuffer.text }
+    var outputOffset: Int { outputBuffer.discarded }
+    private(set) var blocks: [TerminalCommandBlock] = []
+    let blockChanges = PassthroughSubject<Void, Never>()
+    private var recordingBlock = false
+    var restoredLayout = false
+    var environmentSummary: TerminalEnvironment?
     @Published private(set) var state: State = .idle
     @Published private(set) var workingDirectory: String?
     @Published private(set) var commandHistory: [String] = []
@@ -125,6 +136,9 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         state = .starting
         outputBuffer.removeAll()
         commandHistory = []
+        blocks = []
+        blockChanges.send()
+        recordingBlock = false
         lastVerificationRun = nil
         verificationMarker = nil
         verificationRun = nil
@@ -230,7 +244,11 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             return
         }
         guard verificationRun == nil else { return }
-        if bytes.contains(13) || bytes.contains(10) { state = .running }
+        // Stop before the shell can echo the next input into the previous command's output.
+        recordingBlock = false
+        if bytes.contains(13) || bytes.contains(10) {
+            state = .running
+        }
         enqueueInput(Data(bytes))
     }
 
@@ -247,7 +265,9 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         guard verificationRun == nil || text == "\u{03}" else { return }
         if text != "\u{03}", text.hasSuffix("\n") {
             let command = String(text.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !command.isEmpty {
+            recordingBlock = TerminalPin.allowed(command)
+            if recordingBlock {
+                beginBlock(command)
                 commandHistory.append(command)
                 commandHistory = Array(commandHistory.suffix(100))
             }
@@ -260,6 +280,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         guard masterFD >= 0 else { return }
         cancelVerification()
         state = .interrupting
+        recordingBlock = false
         let droppedInput = inputOffset < pendingInput.count
         clearPendingInput()
         // Keep the normal Ctrl-C byte for raw-mode programs when the PTY accepts it.
@@ -284,10 +305,33 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         verificationMarker = marker
         verificationRun = run
         lastVerificationRun = run
+        beginBlock(recipe.command, started: run.startedAt, outcome: .checking)
         verificationTail = ""
         state = .running
         let payload = "\(recipe.command); printf '\\n\(marker):%s\\n' \"$?\"\n"
         enqueueInput(Data(payload.utf8))
+    }
+
+    private func beginBlock(_ command: String, started: Date = .now, outcome: TerminalCommandBlock.Outcome = .unknown) {
+        blocks.append(TerminalCommandBlock(command: command, started: started, outcome: outcome))
+        if blocks.count > 12 { blocks.removeFirst() }
+        recordingBlock = true
+        blockChanges.send()
+    }
+
+    private func retain(_ text: String) {
+        outputBuffer.append(text)
+        if recordingBlock, !blocks.isEmpty {
+            blocks[blocks.count - 1].append(text)
+            blockChanges.send()
+        }
+    }
+
+    private func finishBlock(_ run: VerificationRun?, interrupted: Bool = false) {
+        defer { recordingBlock = false }
+        guard recordingBlock, let run, !blocks.isEmpty else { return }
+        blocks[blocks.count - 1].finish(receipt: run.exitCode, interrupted: interrupted, duration: run.durationLabel)
+        blockChanges.send()
     }
 
     private func enqueueInput(_ data: Data) {
@@ -352,13 +396,16 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     }
 
     func clear() {
+        blocks.removeAll()
+        blockChanges.send()
+        recordingBlock = false
         emulator.view.receiveOutput(Array("\u{1b}[2J\u{1b}[3J\u{1b}[H".utf8)[...])
         outputBuffer.removeAll()
     }
 
     private func consume(_ text: String) {
         guard let marker = verificationMarker, let pending = verificationRun else {
-            outputBuffer.append(text)
+            retain(text)
             return
         }
         verificationTail.append(text)
@@ -367,13 +414,13 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             if verificationTail.count > keep {
                 let flushCount = verificationTail.count - keep
                 let flushIndex = verificationTail.index(verificationTail.startIndex, offsetBy: flushCount)
-                outputBuffer.append(String(verificationTail[..<flushIndex]))
+                retain(String(verificationTail[..<flushIndex]))
                 verificationTail = String(verificationTail[flushIndex...])
             }
             return
         }
         let before = String(verificationTail[..<receipt.range.lowerBound])
-        outputBuffer.append(before)
+        retain(before)
         outputBuffer.append(String(verificationTail[receipt.range.upperBound...]))
         let completed = VerificationRun(
             id: pending.id, recipeID: pending.recipeID, repositoryID: pending.repositoryID,
@@ -384,6 +431,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         verificationMarker = nil
         verificationTail = ""
         lastVerificationRun = completed
+        finishBlock(completed)
         state = .ready
     }
 
@@ -393,11 +441,12 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
 
     private func finishVerificationFailure(_ message: String, exitCode: Int? = nil) {
         guard let pending = verificationRun else { return }
-        outputBuffer.append(verificationTail)
+        retain(verificationTail)
         lastVerificationRun = VerificationRun(
             id: pending.id, recipeID: pending.recipeID, repositoryID: pending.repositoryID,
             repositoryFingerprint: pending.repositoryFingerprint, command: pending.command,
             startedAt: pending.startedAt, finishedAt: .now, exitCode: exitCode, outputSummary: message)
+        finishBlock(lastVerificationRun, interrupted: exitCode == 130)
         verificationRun = nil
         verificationMarker = nil
         verificationTail = ""
@@ -446,7 +495,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         "\u{001B}[()][0-2]",
     ].map { try! NSRegularExpression(pattern: $0) }
 
-    nonisolated private static func cleanTerminalText(_ text: String) -> String {
+    nonisolated static func cleanTerminalText(_ text: String) -> String {
         var cleaned = text
         if text.contains("\u{001B}") {
             for regex in escapePatterns {

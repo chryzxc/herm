@@ -80,6 +80,7 @@ struct ConversationScrollNavigator: View {
     let showsMap: Bool
     let isLoadingHistory: Bool
     let searchHistory: (MessageNavigatorSearchRequest) async throws -> [MessageNavigatorItem]
+    var reviewHistory: (() -> Void)?
     let onSelect: (MessageNavigatorItem) -> Void
 
     var body: some View {
@@ -91,6 +92,7 @@ struct ConversationScrollNavigator: View {
             showsMap: showsMap,
             isLoadingHistory: isLoadingHistory,
             searchHistory: searchHistory,
+            reviewHistory: reviewHistory,
             onSelect: onSelect
         )
     }

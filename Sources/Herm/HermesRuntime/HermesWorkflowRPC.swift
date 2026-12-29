@@ -110,6 +110,7 @@ struct WorkflowConnector: Identifiable, Equatable {
     /// Nil means the policy read was unavailable; only a verified member revision enables edits.
     var policyWritable: Bool? = nil
     var logoURL: URL? = nil
+    var access: IntegrationAccess?
 }
 struct WorkflowConnectorOperation: Equatable {
     let id: String
@@ -673,7 +674,7 @@ final class HermesWorkflowRPC {
                         id: id, label: $0["alias"] as? String ?? $0["label"] as? String ?? id,
                         status: $0["status"] as? String ?? "")
                 }, policyWritable: policyWritable,
-                logoURL: Self.connectorLogoURL(entry?["logo_url"] as? String))
+                logoURL: Self.connectorLogoURL(entry?["logo_url"] as? String), access: IntegrationAccess(row))
         }
     }
     nonisolated static func connectorLogoURL(_ raw: String?) -> URL? {
@@ -862,18 +863,20 @@ final class HermesWorkflowRPC {
         }
         return components.percentEncodedQuery.map { "?" + $0 } ?? ""
     }
-    func memoryEntries() async throws -> [WorkflowMemoryEntry] {
+    func learningGraph() async throws -> [HermesJourneyNode] {
         let result = try await client.fetchHTTP("/api/learning/graph" + query([:]))
-        guard let nodes = result["nodes"] as? [[String: Any]] else {
+        guard result["nodes"] is [[String: Any]] else {
             throw HermesGateway.GatewayError.malformedResponse
         }
-        return Array(
-            nodes.compactMap { node -> WorkflowMemoryEntry? in
-                guard node["kind"] as? String == "memory", let id = node["id"] as? String, validMemoryID(id)
-                else { return nil }
-                return WorkflowMemoryEntry(
-                    id: id, label: String((node["label"] as? String ?? id).prefix(120)))
-            }.prefix(100))
+        return HermesJourneyNode.parse(result, profile: profileID)
+    }
+    func memoryEntries() async throws -> [WorkflowMemoryEntry] {
+        let nodes = try await learningGraph()
+        return Array(nodes.compactMap { editableMemory($0) }.prefix(100))
+    }
+    func editableMemory(_ node: HermesJourneyNode) -> WorkflowMemoryEntry? {
+        guard node.kind == "memory", validMemoryID(node.id) else { return nil }
+        return WorkflowMemoryEntry(id: node.id, label: String(node.label.prefix(120)))
     }
     private func validMemoryID(_ id: String) -> Bool {
         let parts = id.split(separator: ":")

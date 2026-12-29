@@ -24,6 +24,7 @@ struct MessageNavigatorItem: Equatable, Identifiable, Sendable {
     /// Set for a stored message that is not loaded into the transcript yet.
     /// Selecting it loads history through this row before jumping.
     var storedRowID: Int? = nil
+    var event: String? = nil
 
     var id: MessageNavigatorTarget { target }
     var messageID: UUID { target.messageID }
@@ -35,15 +36,27 @@ final class MessageNavigatorSnapshot: Sendable {
     static let empty = MessageNavigatorSnapshot(items: [])
     let items: [MessageNavigatorItem]
     private let indices: [MessageNavigatorTarget: Int]
+    private let events: IndexSet
+    private let failures: IndexSet
 
     init(items: [MessageNavigatorItem]) {
         self.items = items
+        events = IndexSet(items.indices.filter { items[$0].event != nil })
+        failures = IndexSet(items.indices.filter { items[$0].event == "Failure" })
         indices = Dictionary(
             items.enumerated().map { ($0.element.target, $0.offset) }, uniquingKeysWith: { first, _ in first })
     }
 
-    fileprivate init(items: [MessageNavigatorItem], extending previous: MessageNavigatorSnapshot) {
+    fileprivate init(items: [MessageNavigatorItem], extending previous: MessageNavigatorSnapshot, changed: [Int]) {
         self.items = items
+        var events = previous.events
+        var failures = previous.failures
+        for index in changed {
+            if items[index].event == nil { events.remove(index) } else { events.insert(index) }
+            if items[index].event == "Failure" { failures.insert(index) } else { failures.remove(index) }
+        }
+        self.events = events
+        self.failures = failures
         var indices = previous.indices
         for index in previous.items.count..<items.count where indices[items[index].target] == nil {
             indices[items[index].target] = index
@@ -52,6 +65,26 @@ final class MessageNavigatorSnapshot: Sendable {
     }
 
     func index(of target: MessageNavigatorTarget?) -> Int? { target.flatMap { indices[$0] } }
+
+    /// Keep the endpoints and prefer failures, then other events, within each interior band.
+    var markers: [MessageNavigatorItem] {
+        let count = 24
+        guard items.count > count else { return items }
+        var result = [items[0]]
+        for band in 0..<(count - 2) {
+            let start = 1 + band * (items.count - 2) / (count - 2)
+            let end = 1 + (band + 1) * (items.count - 2) / (count - 2)
+            if let index = failures.integerGreaterThanOrEqualTo(start), index < end {
+                result.append(items[index])
+            } else if let index = events.integerGreaterThanOrEqualTo(start), index < end {
+                result.append(items[index])
+            } else {
+                result.append(items[(start + end) / 2])
+            }
+        }
+        result.append(items[items.count - 1])
+        return result
+    }
 
     func item(for target: MessageNavigatorTarget?) -> MessageNavigatorItem? { index(of: target).map { items[$0] } }
 
@@ -91,7 +124,9 @@ enum MessageNavigator {
             hasChanges = true
         }
         guard items.count == offset + messages.count else { return nil }
-        return hasChanges ? MessageNavigatorSnapshot(items: items, extending: previous) : previous
+        return hasChanges
+            ? MessageNavigatorSnapshot(items: items, extending: previous, changed: changed.map { offset + $0 })
+            : previous
     }
 
     struct RowKey: Hashable, Sendable {
@@ -99,12 +134,14 @@ enum MessageNavigator {
         let revision: Int
         let isUser: Bool
         let isReply: Bool
+        let event: String?
         let hasImages: Bool
 
         init(_ message: ChatMessage) {
             id = message.id
             revision = message.contentRevision
             isUser = message.role == .user
+            event = MessageNavigator.event(for: message)
             isReply = message.role == .hermes && message.systemEvent == nil && message.kanbanNotice == nil
             hasImages = message.hasImages
         }
@@ -185,6 +222,15 @@ enum MessageNavigator {
         return items
     }
 
+    static func event(for message: ChatMessage) -> String? {
+        if message.isError || message.activity.contains(where: \.didFail) { return "Failure" }
+        if message.systemEvent != nil { return "System event" }
+        if message.kanbanNotice != nil { return "Kanban" }
+        if !message.activity.isEmpty { return "Activity" }
+        if message.hasImages || !message.attachmentURLs.isEmpty { return "Attachment" }
+        return nil
+    }
+
     static func item(
         for message: ChatMessage, ordinal: Int, sessionID: String, previewLimit: Int = defaultPreviewLimit
     ) -> MessageNavigatorItem {
@@ -192,7 +238,8 @@ enum MessageNavigator {
         return MessageNavigatorItem(
             target: MessageNavigatorTarget(sessionID: sessionID, messageID: message.id), ordinal: ordinal,
             roleLabel: message.role == .user ? "You" : "Herm", preview: boundedPreview(text, limit: previewLimit),
-            contentRevision: message.contentRevision, hasImages: message.hasImages, searchText: text)
+            contentRevision: message.contentRevision, hasImages: message.hasImages, searchText: text,
+            event: event(for: message))
     }
 
     private static func addingEarlierPrompts(
@@ -399,6 +446,7 @@ enum MessageNavigator {
             mix(UInt64(bitPattern: Int64(message.contentRevision)))
             mix(message.role == .user ? UInt64(1) : 0)
             mix(UInt64(message.images.count + message.restoredImageURLs.count))
+            mix(UInt64(bitPattern: Int64(event(for: message)?.hashValue ?? 0)))
         }
         return value
     }
@@ -477,6 +525,7 @@ struct MessageNavigatorView: View {
     var showsMap = true
     var isLoadingHistory = false
     var searchHistory: ((MessageNavigatorSearchRequest) async throws -> [MessageNavigatorItem])?
+    var reviewHistory: (() -> Void)?
     let onSelect: (MessageNavigatorItem) -> Void
 
     @State private var selectedTarget: MessageNavigatorTarget?
@@ -631,6 +680,14 @@ struct MessageNavigatorView: View {
                     .onSubmit(selectFirstSearchResult)
                     .onExitCommand { isSearchPresented = false }
                     .accessibilityLabel("Find a message")
+                if let reviewHistory {
+                    Button(action: reviewHistory) {
+                        DockIcon(.clock, size: 14, color: .dockSecondaryText)
+                            .frame(width: 24, height: 24).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.dockHover).help("Time Machine · Browse loaded messages")
+                    .accessibilityLabel("Open Time Machine")
+                }
                 if hasSearchQuery, !searchResults.isEmpty {
                     Text("\(searchResults.count)")
                         .dockFont(.metadata, weight: .medium).monospacedDigit()
@@ -737,7 +794,7 @@ struct MessageNavigatorView: View {
     }
 
     private func messageMap(in size: CGSize) -> some View {
-        let markers = mapItems
+        let markers = snapshot.markers
         let activeTarget = self.activeTarget
         let activeIndex = markers.firstIndex { $0.target == hoveredTarget }
         let previewItem = snapshot.item(for: hoveredTarget)
@@ -771,6 +828,12 @@ struct MessageNavigatorView: View {
                 Capsule()
                     .fill(markerColor(for: item, activeTarget: activeTarget, distanceFromHover: distanceFromHover))
                     .frame(width: width, height: 3)
+                    .overlay(alignment: .leading) {
+                        if let event = item.event {
+                            Circle().fill(event == "Failure" ? Color.dockDestructive : Color.dockAccent)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
                     .frame(width: 28, height: hoverZoneHeight, alignment: .leading)
                     .animation(
                         .easeInOut(duration: 0.16).delay(Double(distanceFromHover ?? 5) * 0.022),
@@ -778,7 +841,9 @@ struct MessageNavigatorView: View {
                     )
                     .allowsHitTesting(false)
                     .accessibilityElement()
-                    .accessibilityLabel("Jump to message \(item.ordinal), \(item.roleLabel)")
+                    .accessibilityLabel(
+                        "Jump to message \(item.ordinal), \(item.roleLabel), \(item.event ?? "") \(item.preview)"
+                    )
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction {
                         selectedTarget = item.target
@@ -810,9 +875,12 @@ struct MessageNavigatorView: View {
 
             if let previewItem {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(previewItem.ordinal) · \(previewItem.roleLabel)")
-                        .dockFont(.compactStatus, weight: .semibold)
-                        .foregroundStyle(Color.dockPrimaryText)
+                    Text(
+                        "\(previewItem.ordinal) · \(previewItem.roleLabel)"
+                            + (previewItem.event.map { " · " + $0 } ?? "")
+                    )
+                    .dockFont(.compactStatus, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
                     Text(previewItem.preview.isEmpty ? "(empty message)" : previewItem.preview)
                         .dockFont(.metadata)
                         .foregroundStyle(Color.dockSecondaryText)
@@ -829,15 +897,6 @@ struct MessageNavigatorView: View {
         }
         .animation(.dockEase(duration: 0.16), value: hoveredTarget)
         .animation(.dockEase(duration: 0.16), value: selectedTarget)
-    }
-
-    private var mapItems: [MessageNavigatorItem] {
-        let markerCount = 24
-        guard items.count > markerCount else { return items }
-        return (0..<markerCount).map { marker in
-            let index = Int((Double(marker) / Double(markerCount - 1) * Double(items.count - 1)).rounded())
-            return items[index]
-        }
     }
 
     private func markerY(at index: Int, count: Int, in height: CGFloat) -> CGFloat {

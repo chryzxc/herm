@@ -46,6 +46,7 @@ struct ConversationPromptRows: View {
     }
 
     @State private var clarificationSelection: [String] = []
+    @State private var clarificationText = ""
     @State private var valuePromptText = ""
     @State private var valuePromptIdentifier = ""
     @FocusState private var approvalCardIsFocused: Bool
@@ -54,7 +55,11 @@ struct ConversationPromptRows: View {
 
     private var canAnswerApproval: Bool {
         state.matchesApproval(in: model) && model.sessionActionsReady
-            && (conversationApproval == nil || model.currentConversationApproval?.id == conversationApproval?.id)
+            && (conversationApproval == nil
+                || (model.currentConversationApproval?.id == conversationApproval?.id
+                    && model.currentConversationApproval?.target == conversationApproval?.target
+                    && model.currentConversationApproval?.approval == conversationApproval?.approval
+                    && model.currentConversationApproval?.resolved == false))
     }
 
     var body: some View {
@@ -90,7 +95,10 @@ struct ConversationPromptRows: View {
             valuePromptText = ""
             valuePromptIdentifier = ""
         }
-        .onChange(of: state.question) { _, _ in clarificationSelection = [] }
+        .onChange(of: [state.sessionID, state.clarificationID, state.questionID, state.question]) { _, _ in
+            clarificationSelection = []
+            clarificationText = ""
+        }
     }
     func approvalRow(_ approval: ApprovalPresentation) -> some View {
         let resolved = conversationApproval?.resolved == true
@@ -109,14 +117,25 @@ struct ConversationPromptRows: View {
             badge: resolved ? "Resolved" : badge
         ) {
             VStack(alignment: .leading, spacing: 10) {
+                let profile = conversationApproval?.profileID ?? model.sessionProfileID ?? model.profileScopeID
+                Text(
+                    "\(model.gatewaySettings.name) · \(profile ?? "Launch profile") · \(approval.detailIsCommand ? "Command" : "Requested action")"
+                )
+                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 ScrollView(.vertical) {
-                    Text(approval.detail)
-                        .dockFont(.body, weight: .regular, design: approval.detailIsCommand ? .monospaced : .default)
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .textSelection(.enabled)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: approval.detail)
+                        if let preview = approval.actionPreview {
+                            Divider()
+                            Text(verbatim: preview)
+                        }
+                    }
+                    .dockFont(.body, weight: .regular, design: approval.detailIsCommand ? .monospaced : .default)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .textSelection(.enabled)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 160)
                 .fixedSize(horizontal: false, vertical: true)
@@ -357,7 +376,7 @@ struct ConversationPromptRows: View {
                             Button {
                                 guard state.matchesClarification(in: model) else { return }
                                 if !isMultiSelect {
-                                    model.respondToClarification(choice)
+                                    model.respondToClarification(choice, fromCard: true)
                                 } else if isSelected {
                                     clarificationSelection.removeAll { $0 == choice }
                                 } else {
@@ -402,7 +421,7 @@ struct ConversationPromptRows: View {
                         let selection = clarificationSelection
                         model.respondToClarification(
                             ClarifyQuestion.multiSelectAnswer(selection),
-                            displayText: selection.joined(separator: ", "))
+                            displayText: selection.joined(separator: ", "), fromCard: true)
                     } label: {
                         DockActionLabel(
                             title: clarificationSelection.isEmpty
@@ -414,11 +433,18 @@ struct ConversationPromptRows: View {
                     .buttonStyle(DockPrimaryButtonStyle())
                     .disabled(isDisabled || clarificationSelection.isEmpty)
                 }
-                Text(
-                    choices.isEmpty ? "Type your answer in the message box below." : "Or type a different answer below."
-                )
-                .dockFont(.body)
-                .foregroundStyle(Color.dockMetadataText)
+                HStack {
+                    TextField(
+                        choices.isEmpty ? "Your answer" : "Other answer", text: $clarificationText, axis: .vertical
+                    )
+                    .lineLimit(1...5).disabled(isDisabled)
+                    Button("Answer") {
+                        guard state.matchesClarification(in: model) else { return }
+                        model.respondToClarification(clarificationText, fromCard: true)
+                    }
+                    .buttonStyle(.dockSecondary)
+                    .disabled(isDisabled || clarificationText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
         }
         .dockButtonSize(.compact)

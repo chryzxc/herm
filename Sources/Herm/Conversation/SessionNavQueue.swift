@@ -76,6 +76,7 @@ struct SessionNavQueue: View, Equatable {
 
         case overview = "Overview"
         case all = "All"
+        case done = "Done"
         case agents = "Agents only"
         case sessions = "Sessions only"
         case projects = "By project"
@@ -88,7 +89,7 @@ struct SessionNavQueue: View, Equatable {
             case .all: "Inbox"
             case .agents: "Agents & Groups"
             case .projects: "Projects only"
-            case .sessions, .automations: rawValue
+            case .sessions, .automations, .done: rawValue
             }
         }
 
@@ -96,6 +97,7 @@ struct SessionNavQueue: View, Equatable {
             switch self {
             case .overview: .chatsCircle
             case .all: .tray
+            case .done: .checks
             case .agents: .usersThree
             case .sessions: .chatCircleText
             case .projects: .folder
@@ -104,6 +106,8 @@ struct SessionNavQueue: View, Equatable {
         }
     }
     @AppStorage("herm.chatLayout") private var savedChatLayout: String?
+    @AppStorage("herm.chats.projectAccents") private var projectAccents = true
+    @AppStorage("herm.chats.hidePreviews") private var hidePreviews = false
     private var chatLayout: ChatLayout {
         get { ChatLayout.resolved(savedChatLayout) }
         nonmutating set { savedChatLayout = newValue.rawValue }
@@ -117,15 +121,25 @@ struct SessionNavQueue: View, Equatable {
     @State private var folderRenames: [String: String] = [:]
     @State private var sessionSearchQuery = ""
     @State private var loadingOlderRecents: SessionRecentsType?
+    @State private var pointerOrder: [SessionRecentsType: [GatewaySidebarSession.ID]] = [:]
     private struct Search: Equatable, Sendable {
         let query: String
         let primary: SessionSidebarSearch.Request?
         let peers: [GatewaySessionSearch]
+        let localIDs: Set<ProfileScopedID>?
+        let remoteIDs: [String: Set<ProfileScopedID>]
 
         func resolve() -> SearchResult {
-            let local = primary?.matches() ?? []
+            func filtered(_ rows: [HermesSession], _ ids: Set<ProfileScopedID>?) -> [HermesSession] {
+                guard let ids else { return rows }
+                return rows.filter {
+                    ids.contains(ProfileScopedID(profileID: $0.profileID ?? "default", resourceID: $0.id))
+                }
+            }
+            let local = filtered(primary?.matches() ?? [], localIDs)
             let remote = peers.map { peer in
-                (peer.gatewayID, SidebarAgentGrouping.sortedNewestFirst(peer.matches(query), tieBreakByID: true))
+                let rows = filtered(peer.matches(query), remoteIDs[peer.gatewayID])
+                return (peer.gatewayID, SidebarAgentGrouping.sortedNewestFirst(rows, tieBreakByID: true))
             }
             return SearchResult(request: self, local: local, remote: remote)
         }
@@ -149,7 +163,20 @@ struct SessionNavQueue: View, Equatable {
     private let reminders = SidebarReminders.shared
     private var reminderScope: SidebarReminderScope {
         SidebarReminderScope(
-            store: reminders, gateway: primaryGatewayID, profile: sidebarSnapshot.inputs.profileScopeID)
+            store: reminders, gateway: primaryGatewayID, profile: sidebarSnapshot.inputs.profileScopeID
+        ) { change, until in
+            let profile = model.profileScopeID
+            sidebarUndo = (
+                UUID(), "Until \(SidebarReminderSchedule.label(until)) · Undo",
+                { [weak model] in
+                    guard model?.gatewaySettings.id == change.key.gateway, model?.profileScopeID == profile else {
+                        return false
+                    }
+                    SidebarReminders.shared.undo(change)
+                    return false  // Local preference only; no history refresh.
+                }
+            )
+        }
     }
     @State private var sidebarUndo: (id: UUID, title: String, perform: () async -> Bool)?
     @State private var unreadSidebarSessions: Set<ProfileScopedID> = []
@@ -466,6 +493,19 @@ struct SessionNavQueue: View, Equatable {
                 if navigationState.pickerAgent != agent { navigationState.pickerAgent = agent }
             }
             .environment(\.reminderScope, reminderScope)
+            .environment(\.hidesChatPreviews, hidePreviews)
+            .environment(
+                \.sidebarPreview,
+                { id, session, status in
+                    if let id {
+                        guard let gateway = gatewayWorkspaces.workspace(id), gateway.reachability == .connected else {
+                            return SidebarResultPreview()
+                        }
+                        return gateway.model.sidebarPreview(session, status: status)
+                    }
+                    return model.sidebarPreview(session, status: status)
+                }
+            )
             .onChange(of: primaryGatewayID) { _, _ in sidebarUndo = nil }
             .onChange(of: model.profileScopeID) { _, _ in sidebarUndo = nil }
             .overlay(alignment: .bottomLeading) {
@@ -478,7 +518,7 @@ struct SessionNavQueue: View, Equatable {
                                 model.loadAllBotSessions(force: true)
                             }
                         }
-                    }.buttonStyle(.dockHover).dockPadding(8).background(style.background)
+                    }.buttonStyle(.dockSecondary).dockPadding(8).background(style.background)
                         .task(id: undo.id) {
                             do { try await Task.sleep(for: .seconds(8)) } catch { return }
                             if sidebarUndo?.id == undo.id { sidebarUndo = nil }
@@ -597,14 +637,14 @@ struct SessionNavQueue: View, Equatable {
         .frame(maxWidth: .infinity)
     }
 
+    private func selectChatLayout(_ layout: ChatLayout) {
+        chatLayout = layout
+        pinnedOnly = false
+        sessionSearchQuery = ""
+    }
+
     private var chatViewMenu: some View {
-        let selection = Binding(
-            get: { chatLayout },
-            set: { layout in
-                chatLayout = layout
-                pinnedOnly = false
-                sessionSearchQuery = ""
-            })
+        let selection = Binding(get: { chatLayout }, set: { layout in selectChatLayout(layout) })
         return DockMenu {
             DockMenuSection("Chat view") {
                 DockMenuChoices(selection: selection) {
@@ -612,6 +652,18 @@ struct SessionNavQueue: View, Equatable {
                         DockMenuOption(layout.title, value: layout, leading: AnyView(DockIcon(layout.icon, size: 14)))
                     }
                 }
+            }
+            DockMenuSection("Appearance") {
+                Button(hidePreviews ? "Show session previews" : "Hide session previews", icon: .eyeSlash) {
+                    hidePreviews.toggle()
+                }
+                Button(projectAccents ? "Use neutral folders" : "Show project colors", icon: .folder) {
+                    projectAccents.toggle()
+                }
+            }
+            DockMenu("Chat completions on this Mac", icon: .bellRinging) {
+                SidebarCompletionAction(model.gatewaySettings)
+                ForEach(gatewayWorkspaces.workspaces) { gateway in SidebarCompletionAction(gateway.settings) }
             }
         } label: {
             HStack(spacing: 6) {
@@ -849,8 +901,7 @@ struct SessionNavQueue: View, Equatable {
         let calendar = Calendar.current
         let groups = Dictionary(grouping: rows) { calendar.startOfDay(for: $0.session.lastUpdatedAt ?? .distantPast) }
         if rows.isEmpty {
-            queueEmpty(
-                list.refreshing ? "Loading sessions…" : "No recent sessions", style: style, loading: list.refreshing)
+            emptyConversations(list, type: .conversations, style: style)
         }
         ForEach(groups.keys.sorted(by: >), id: \.self) { day in
             let title =
@@ -860,7 +911,9 @@ struct SessionNavQueue: View, Equatable {
                     ? "Yesterday"
                     : day == calendar.startOfDay(for: .distantPast)
                         ? "Earlier" : day.formatted(date: .abbreviated, time: .omitted)
-            Text(title).dockFont(.metadata).foregroundStyle(style.secondaryText).padding(.leading, 12).padding(.top, 8)
+            Text(title).dockFont(.body, weight: .semibold).foregroundStyle(style.secondaryText)
+                .accessibilityAddTraits(.isHeader)
+                .dockPadding(.leading, DockSidebarListMetrics.sessionInset).dockPadding(.top, 8)
             combinedRows(groups[day] ?? [], statuses: statuses, style: style)
         }
         if hasConversationOverflow(list.count) {
@@ -1783,6 +1836,9 @@ struct SessionNavQueue: View, Equatable {
         let scope = reminderScope
         let markers = reminders.markers
         return [conversations, automations].joined().filter { markers[scope.key($0)]?.until != nil }
+            .sorted {
+                (markers[scope.key($0)]?.until ?? .distantFuture) < (markers[scope.key($1)]?.until ?? .distantFuture)
+            }
     }
 
     private struct HistoryScope: Equatable {
@@ -1802,6 +1858,7 @@ struct SessionNavQueue: View, Equatable {
         let list =
             open && (section == .recents || section == .automations)
             ? conversationList(type == .automation ? automations : conversations, type: type, statuses: statuses) : nil
+        let order = navigationState.sectionOrder.filter(\.isOverviewSection)
         return SessionSidebarOverviewSection(
             expanded: open, divider: open || followsOpenSection ? style.divider : nil,
             resizedHeight: disclosure.heightBinding(for: section)
@@ -1837,7 +1894,7 @@ struct SessionNavQueue: View, Equatable {
             .frame(maxWidth: .infinity)
             // The header's 30pt minimum height already spaces stacked titles; extra top padding doubled the gap.
             .dockPadding(.bottom, open ? 2 : 0)
-            .sessionRailReorder(section, state: navigationState)
+            .sessionRailReorder(section, state: navigationState, order: order)
             .accessibilityAddTraits(.isHeader)
         }
     }
@@ -1856,9 +1913,10 @@ struct SessionNavQueue: View, Equatable {
 
         let listing = !pinnedOnly && !isSearchingSessions
         let overview = listing && chatLayout == .overview
-        let showsHistory = listing && (chatLayout == .all || chatLayout == .sessions || chatLayout == .overview)
+        let showsHistory = listing && [.all, .sessions, .overview, .done].contains(chatLayout)
         let showsRuns = listing && chatLayout == .automations
-        let checkSnoozed = showsHistory && !overview && includesPrimaryGateway && !reminders.markers.isEmpty
+        let checkSnoozed =
+            showsHistory && !overview && chatLayout != .done && includesPrimaryGateway && !reminders.markers.isEmpty
         let needsConversations =
             chatLayout == .agents || (showsHistory && !overview)
             || (overview && !expandedSections.isDisjoint(with: [.recents, .agents]))
@@ -1880,7 +1938,7 @@ struct SessionNavQueue: View, Equatable {
         }
         let sleeping = checkSnoozed ? snoozed(conversations, automations) : []
         let inbox =
-            listing && chatLayout == .all && selectedGatewayIsReady
+            listing && (chatLayout == .all || chatLayout == .done) && selectedGatewayIsReady
             ? conversationList(conversations, type: .conversations, statuses: statuses) : nil
         let runs = showsRuns ? conversationList(automations, type: .automation, statuses: statuses) : nil
         return VStack(spacing: 0) {
@@ -1944,18 +2002,46 @@ struct SessionNavQueue: View, Equatable {
                             projectsOutline(projects, statuses: statuses, style: style)
                         } else {
                             if !sleeping.isEmpty {
-                                DockMenu {
-                                    ForEach(sleeping) { session in
-                                        Button("Wake " + session.displayTitle, icon: .bellRinging) {
-                                            reminders.snooze(reminderScope.key(session), until: nil)
+                                DisclosureGroup("Snoozed · \(sleeping.count)") {
+                                    ForEach(sleeping, id: \.[sidebarSection: "sleeping"]) { session in
+                                        let key = reminderScope.key(session)
+                                        if let until = reminders.markers[key]?.until {
+                                            let owner = "\(key.scope.profileID ?? "default") · \(session.id)"
+                                            HStack {
+                                                SidebarWakeLabel(
+                                                    title: session.displayTitle, owner: owner, until: until
+                                                )
+                                                .dockContextMenu {
+                                                    Button("Snooze for one more hour", icon: .alarm) {
+                                                        guard reminders.markers[key]?.until == until else { return }
+                                                        reminderScope.schedule(
+                                                            key, until: until.addingTimeInterval(3600))
+                                                    }
+                                                }
+                                                Spacer(minLength: 2)
+                                                Button("Wake now") { reminders.snooze(key, until: nil) }
+                                                    .buttonStyle(.dockSecondary)
+                                                    .accessibilityLabel("Wake now: \(session.displayTitle), \(owner)")
+                                            }.dockPadding(.vertical, 4)
                                         }
                                     }
-                                } label: {
-                                    Text("Snoozed · \(sleeping.count)").dockFont(.metadata).foregroundStyle(
-                                        style.secondaryText)
-                                }
+                                }.dockFont(.metadata).dockPadding(.horizontal, 8)
                             }
-                            if let inbox {
+                            if let inbox, chatLayout == .done {
+                                if inbox.count == 0 && !inbox.refreshing {
+                                    DockEmptyState(
+                                        title: "No finished chats", detail: "Read chats appear here when work ends.",
+                                        icon: .checks
+                                    ) {
+                                        Button("Show Inbox") { selectChatLayout(.all) }.buttonStyle(.dockLink)
+                                    }
+                                    .dockPadding(10)
+                                } else if inbox.count == 0 {
+                                    queueEmpty("Loading sessions…", style: style, loading: true)
+                                } else {
+                                    conversationListRows(inbox, type: .conversations, statuses: statuses, style: style)
+                                }
+                            } else if let inbox {
                                 if selectedAgentID != nil {
                                     selectedMainChat(style: style)
                                         .dockContextMenu {
@@ -1972,7 +2058,7 @@ struct SessionNavQueue: View, Equatable {
                                 ForEach(sections, id: \.self) { section in
                                     let expanded = disclosure.binding(
                                         for: section, rendered: expandedSections.contains(section))
-                                    filterOutline(section, expanded: expanded, style: style)
+                                    filterOutline(section, expanded: expanded, style: style, order: sections)
                                 }
                             } else {
                                 selectedMainChat(style: style)
@@ -2286,6 +2372,23 @@ struct SessionNavQueue: View, Equatable {
     }
 
     @State private var attentionExpanded = true
+    @State private var decisionConfirmation: Decision?
+
+    private struct Decision: Identifiable {
+        let id: GatewaySessionReference
+        let session: HermesSession
+        let status: SidebarSessionStatus
+        let settings: GatewayConnectionSettings
+        let epoch: Int
+
+        var host: String? {
+            switch settings.mode {
+            case .local: "This Mac"
+            case .ssh: settings.sshDestination.host
+            case .remote, .cloud: URL(string: settings.remoteURL)?.host
+            }
+        }
+    }
 
     private var chatProfile: String? {
         if let gateway = selectedRemoteGateway { return profileScope(for: gateway).profileID }
@@ -2293,33 +2396,91 @@ struct SessionNavQueue: View, Equatable {
         return selectedBot?.id ?? sidebarSnapshot.inputs.profileScopeID ?? "default"
     }
 
-    @ViewBuilder private func attentionSection(style: DockThemePalette, request: SidebarLiveRequest?) -> some View {
+    private func decisions(_ request: SidebarLiveRequest?) -> [Decision] {
         let snapshot = sidebarSnapshot
         let active = liveSidebarStatus(.needsYou, gatewayID: primaryGatewayID, request: request)
         let inventory = SessionSidebarFilterInventory(
             inputs: snapshot.inputs, unreadSessions: [],
             confirmedAttention: active?.attention ?? [:], confirmedRunning: [], activeProfileID: model.sessionProfileID
         )
-        let local = inventory.attentionRows(snapshot.unreadInventory.sessions)
-        let peers = connectedAttentionGateways.map { gateway in
+        var rows = inventory.attentionRows(snapshot.unreadInventory.sessions).map { session in
+            let owner = ProfileScopedID(
+                profileID: session.profileID ?? snapshot.inputs.profileScopeID ?? "default",
+                resourceID: session.id)
+            return Decision(
+                id: .init(gatewayID: primaryGatewayID, session: owner), session: session,
+                status: inventory.status(for: session), settings: model.gatewaySettings,
+                epoch: model.botSelectionConnectionEpoch)
+        }
+        for gateway in connectedAttentionGateways {
             let live = liveSidebarStatus(.needsYou, gatewayID: gateway.id, request: request)
             let prompts = (live?.attention ?? [:]).merging(gateway.sidebarPrompts) { _, new in new }
-            return (gateway, remoteFilterRows(.needsYou, gateway: gateway, attention: prompts), prompts)
+            for session in remoteFilterRows(.needsYou, gateway: gateway, attention: prompts) {
+                guard let status = prompts[sidebarOwner(of: session)] else { continue }
+                rows.append(
+                    Decision(
+                        id: gateway.reference(for: session), session: session, status: status,
+                        settings: gateway.settings, epoch: gateway.model.botSelectionConnectionEpoch))
+            }
         }
-        let count = local.count + peers.reduce(0) { $0 + $1.1.count }
-        if count > 0 {
-            SessionAttentionSection(count: count, expanded: $attentionExpanded, style: style) {
-                ForEach(local, id: \.[sidebarSection: "attention"]) { session in
-                    attentionRow(
-                        session, status: inventory.status(for: session), gateway: nil, style: style)
+        var unique = Set<GatewaySessionReference>()
+        return rows.filter { $0.status.requiresInput && unique.insert($0.id).inserted }.sorted {
+            SessionAttentionPolicy.priority($0.status) > SessionAttentionPolicy.priority($1.status)
+        }
+    }
+
+    private func openDecision(_ target: Decision) {
+        guard let current = decisions(sidebarLiveRequest).first(where: { $0.id == target.id }),
+            current.epoch == target.epoch, current.settings == target.settings, current.status == target.status
+        else { return }
+        if current.id.gatewayID == primaryGatewayID {
+            onSelectSession(current.session)
+        } else if let peer = gatewayWorkspaces.workspace(current.id.gatewayID), peer.reachability == .connected {
+            onSelectGatewaySession(peer, current.session)
+        }
+    }
+
+    private func requestDecision(_ target: Decision) {
+        if target.settings.mode == .local { openDecision(target) } else { decisionConfirmation = target }
+    }
+
+    @ViewBuilder private func attentionSection(style: DockThemePalette, request: SidebarLiveRequest?) -> some View {
+        let rows = decisions(request)
+        let current =
+            gatewaySession
+            ?? activeSessionID.map {
+                GatewaySessionReference(
+                    gatewayID: primaryGatewayID,
+                    session: .init(
+                        profileID: model.sessionProfileID ?? model.profileScopeID ?? "default", resourceID: $0))
+            }
+        let next = SidebarDecisionOrder.next(in: rows.filter { $0.host != nil }.map(\.id), after: current)
+        if let first = rows.first {
+            SessionAttentionSection(
+                count: rows.count, expanded: $attentionExpanded, style: style,
+                priorityReason: first.status.label, destinations: rows.map(\.id)
+            ) {
+                ForEach(rows) { item in
+                    attentionRow(item, style: style)
                 }
-                ForEach(peers, id: \.0.id) { gateway, rows, prompts in
-                    ForEach(rows, id: \.[sidebarSection: "attention"]) { session in
-                        attentionRow(
-                            session, status: prompts[sidebarOwner(of: session)] ?? .needsInput,
-                            gateway: gateway, style: style)
-                    }
+            }
+            .onDisappear { decisionConfirmation = nil }
+            .confirmationDialog(
+                "Open chat on \(decisionConfirmation?.host ?? "unknown host")?",
+                isPresented: Binding(
+                    get: { decisionConfirmation != nil }, set: { if !$0 { decisionConfirmation = nil } }),
+                titleVisibility: .visible, presenting: decisionConfirmation
+            ) { target in
+                Button("Open \(target.session.displayTitle)") { openDecision(target) }
+                Button("Cancel", role: .cancel) {}
+            }
+            if attentionExpanded, let target = rows.first(where: { $0.id == next }) {
+                Button("Next decision · \(target.host ?? "Host unavailable")") {
+                    requestDecision(target)
                 }
+                .buttonStyle(.dockLink).disabled(target.host == nil).lineLimit(1)
+                .help("\(target.session.displayTitle) · \(target.settings.name)")
+                .dockPadding(.bottom, 4)
             }
         }
     }
@@ -2328,20 +2489,21 @@ struct SessionNavQueue: View, Equatable {
         gatewayWorkspaces.workspaces.filter { $0.reachability == .connected }
     }
 
-    private func attentionRow(
-        _ session: HermesSession, status: SidebarSessionStatus,
-        gateway: SecondaryGatewayWorkspace?, style: DockThemePalette
-    ) -> some View {
+    private func attentionRow(_ target: Decision, style: DockThemePalette) -> some View {
+        let session = target.session
+        let status = target.status
+        let gateway = gatewayWorkspaces.workspace(target.id.gatewayID)
         let roster = gateway?.bots ?? botMode
         let owner = session.profileID ?? gateway?.model.profileScopeID ?? model.profileScopeID ?? "default"
         let bot = roster.botsByID[owner]
         let reason = status == .needsApproval ? "Approval required" : status.label
         return SessionAttentionRow(
-            title: session.displayTitle, reason: reason, owner: bot?.name ?? owner,
+            title: session.displayTitle, reason: reason, owner: "\(bot?.name ?? owner) · \(target.settings.name)",
             bot: bot, avatar: bot.flatMap { roster.avatarImages[$0.id] }, style: style
         ) {
-            if let gateway { onSelectGatewaySession(gateway, session) } else { onSelectSession(session) }
+            requestDecision(target)
         }
+        .disabled(target.host == nil)
     }
 
     private var sidebarLiveRequest: SidebarLiveRequest? {
@@ -2419,7 +2581,8 @@ struct SessionNavQueue: View, Equatable {
 
     @ViewBuilder
     private func filterOutline(
-        _ section: SessionRailSection, expanded: Binding<Bool>, style: DockThemePalette
+        _ section: SessionRailSection, expanded: Binding<Bool>, style: DockThemePalette,
+        order: [SessionRailSection] = []
     ) -> some View {
         let snapshot = sidebarSnapshot
         let request = expanded.wrappedValue ? sidebarLiveRequest : nil
@@ -2527,7 +2690,7 @@ struct SessionNavQueue: View, Equatable {
             .frame(maxWidth: .infinity)
             .dockPadding(.top, style.sectionSpacing)
             .dockPadding(.bottom, expanded.wrappedValue ? 2 : 0)
-            .sessionRailReorder(section, state: navigationState)
+            .sessionRailReorder(section, state: navigationState, order: order)
             .sessionSidebarStickyBackground()
             .accessibilityAddTraits(.isHeader)
         }
@@ -2571,15 +2734,23 @@ struct SessionNavQueue: View, Equatable {
 
     private var sessionSearchRequest: Search? {
         guard chatLayout != .agents, isSearchingSessions else { return nil }
+        let filter = ChatDraftSearch(rawValue: sessionSearchQuery)
+        var remote: [String: Set<ProfileScopedID>] = [:]
+        if let filter {
+            for gateway in readySidebarGateways {
+                remote[gateway.id] = filter.matches(in: gateway.model, panes: gateway.panes)
+            }
+        }
         return Search(
-            query: sessionSearchQuery, primary: primarySearchRequest,
-            peers: readySidebarGateways.compactMap { $0.searchInput(profileID: profileScope(for: $0).profileID) })
+            query: filter == nil ? sessionSearchQuery : "", primary: primarySearchRequest,
+            peers: readySidebarGateways.compactMap { $0.searchInput(profileID: profileScope(for: $0).profileID) },
+            localIDs: filter?.matches(in: model, panes: .shared), remoteIDs: remote)
     }
 
     private var primarySearchRequest: SessionSidebarSearch.Request? {
         guard isSearchingSessions, includesPrimaryGateway else { return nil }
         return SessionSidebarSearch.Request(
-            query: sessionSearchQuery,
+            query: ChatDraftSearch(rawValue: sessionSearchQuery) == nil ? sessionSearchQuery : "",
             conversations: showsAllProfiles ? sidebarSnapshot.allBotConversations : sidebarSnapshot.conversations,
             pinned: pinnedSessionPresentation.sessions, projects: sidebarSnapshot.projectNameBySessionID,
             scope: sessionSearchScope)
@@ -2589,7 +2760,14 @@ struct SessionNavQueue: View, Equatable {
         DockSearchField(
             placeholder: chatLayout == .agents && !pinnedOnly ? "Search agents and groups" : "Search chats",
             text: $sessionSearchQuery,
-            accessibilityDescription: "Search sidebar sessions", accessibilityID: "sidebar-session-search")
+            accessibilityDescription: "Search sidebar sessions", accessibilityID: "sidebar-session-search"
+        )
+        .contextMenu {
+            if chatLayout != .agents {
+                Button("Has draft") { sessionSearchQuery = ChatDraftSearch.draft.rawValue }
+                Button("Queue paused") { sessionSearchQuery = ChatDraftSearch.paused.rawValue }
+            }
+        }
     }
 
     @ViewBuilder
@@ -2618,7 +2796,10 @@ struct SessionNavQueue: View, Equatable {
         }
         .dockPadding(8)
         if result != nil, count == 0 {
-            queueEmpty("No matching loaded sessions", style: style)
+            DockEmptyState(title: "No matching loaded sessions", icon: .magnifyingGlass) {
+                Button("Clear search") { sessionSearchQuery = "" }.buttonStyle(.dockLink)
+            }
+            .dockPadding(10)
         }
         if includesPrimaryGateway, case .stale(let message) = pinned.status {
             queueEmpty(message, style: style)
@@ -2976,22 +3157,32 @@ struct SessionNavQueue: View, Equatable {
                 manual
                 ? pinnedOrder.ordered(pinned.sessions, in: scope)
                 : SidebarAgentGrouping.sortedNewestFirst(pinned.sessions, tieBreakByID: false)
-            PinnedSessionReorderList(sessions: sessions, enabled: manual && sessions.count > 1) {
-                source, target, after in
-                guard source.scope == scope, scope == pinnedOrderScope else { return }
+            let reminders = reminderScope
+            let order =
+                manual
+                ? sessions.filter { session in
+                    reminders.store.markers[reminders.key(session)]?.until == nil || session.isHidden
+                        || statuses[session.id]?.requiresInput == true
+                }.map(\.scopedID) : []
+            let move = { (source: PinnedSessionDrag, target: ProfileScopedID, after: Bool) in
+                guard source.scope == scope, scope == pinnedOrderScope, pinSort == .manual else { return }
                 pinnedOrder.move(
                     source.id, relativeTo: target, after: after,
                     sessions: pinnedSessionPresentation.sessions, in: scope)
-            } row: { session in
-                pinnedSessionRow(
-                    session, statuses: statuses, style: style,
-                    drag: manual ? PinnedSessionDrag(session: SessionPaneDrag(session: session), scope: scope) : nil)
+            }
+            PinnedSessionReorderList(sessions: sessions, enabled: order.count > 1, move: move) { session in
+                let drag = PinnedSessionDrag(session: SessionPaneDrag(session: session), scope: scope)
+                pinnedSessionRow(session, statuses: statuses, style: style, drag: manual ? drag : nil)
+                    .modifier(SidebarMoveCommands(id: session.scopedID, order: order) { move(drag, $0, $1) })
             }
         }
         if hasRemotePins { secondaryGatewayRows(.pinned, style: style) }
         if !bookmarks.isEmpty { sidebarBookmarkRows(bookmarks, style: style) }
         if !hasLocalPins && !hasRemotePins && bookmarks.isEmpty && notice == nil {
-            queueEmpty("No pinned chats or messages", style: style).dockPadding(.leading, 12)
+            DockEmptyState(title: "No pins", detail: "Pin a chat or message to keep it here.", icon: .pushPin) {
+                Button("Show Inbox") { selectChatLayout(.all) }.buttonStyle(.dockLink)
+            }
+            .dockPadding(10)
         }
     }
 
@@ -3085,20 +3276,50 @@ struct SessionNavQueue: View, Equatable {
         let refreshing: Bool
     }
 
+    private func doneRows(
+        _ rows: [HermesSession], gateway: SecondaryGatewayWorkspace?, statuses: [String: SidebarSessionStatus]
+    ) -> [HermesSession] {
+        guard chatLayout == .done else { return rows }
+        let runtime = gateway?.model ?? model
+        let seen = gateway?.model.sidebarSessionSeenStore.seenAtByKey ?? sidebarSnapshot.inputs.seenAtByKey
+        let prompts = gateway?.sidebarPrompts ?? sidebarSnapshot.inputs.pendingPrompts
+        let live = liveSidebarStatus(.needsYou, gatewayID: runtime.gatewaySettings.id, request: sidebarLiveRequest)
+        let markers = reminders.markers
+        let failures = Set(
+            (runtime.interruptionCoordinator?.failures ?? []).filter {
+                $0.gatewayID == gateway?.id
+            }.map { ProfileScopedID(profileID: $0.profileID, resourceID: $0.sourceID) })
+        return rows.filter { session in
+            let profile = session.profileID ?? runtime.profileScopeID
+            let owner = ProfileScopedID(profileID: profile ?? "default", resourceID: session.id)
+            let marker = markers[.init(gateway: runtime.gatewaySettings.id, scope: owner)]
+            let idle =
+                !session.isWorking && !session.isHidden && prompts[owner] == nil
+                && live?.attention[owner] == nil && !failures.contains(owner)
+                && (gateway != nil || (statuses[session.id] ?? .none) == .none)
+            return SidebarDoneFilter.includes(
+                messages: session.messageCount, updated: session.lastUpdatedAt,
+                seen: seen[SidebarSessionSeenStore.key(profileID: profile, sessionID: session.id)], idle: idle,
+                unread: session.hasUnreadUpdate || marker?.unread == true
+                    || (gateway == nil && unreadSidebarSessions.contains(owner)), snoozed: marker?.until != nil)
+        }
+    }
+
     private func conversationList(
         _ conversations: [HermesSession], type: SessionRecentsType, statuses: [String: SidebarSessionStatus]
     ) -> ConversationList {
-        let primary = includesPrimaryGateway ? conversations : []
+        let primary = includesPrimaryGateway ? doneRows(conversations, gateway: nil, statuses: statuses) : []
         let additional = readySidebarGateways.map { gateway in
             let scope = profileScope(for: gateway)
             return (
                 gatewayID: gateway.id,
-                sessions: gateway.sidebarRecents(type, profileID: scope.profileID)
+                sessions: doneRows(
+                    gateway.sidebarRecents(type, profileID: scope.profileID), gateway: gateway, statuses: statuses)
             )
         }
         let count = primary.count + additional.reduce(0) { $0 + $1.sessions.count }
         let canMarkRead =
-            chatLayout != .sessions
+            chatLayout != .sessions && chatLayout != .done
             && ((includesPrimaryGateway && hasUnread(conversations, statuses, type: type))
                 || additional.contains { $0.sessions.contains(where: \.hasUnreadUpdate) })
         let markRead = {
@@ -3157,20 +3378,31 @@ struct SessionNavQueue: View, Equatable {
         let count = list.count
         let limit = navigationState.recentSessionLimits[type] ?? 10
         return Group {
-            if !includesPrimaryGateway, count == 0 {
-                queueEmpty(
-                    list.refreshing ? "Loading \(type.rowName)…" : "No loaded \(type.rowName)",
-                    style: style, loading: list.refreshing
-                )
-                .dockPadding(.leading, 12)
-            } else if additional.isEmpty || count == 0 {
-                conversationRows(
-                    primary, type: type, statuses: statuses, style: style)
+            if count == 0 {
+                emptyConversations(list, type: type, style: style)
             } else {
-                combinedRows(
-                    GatewaySidebarSession.merge(
-                        primary: primary, additional: additional, limit: limit),
-                    statuses: statuses, style: style)
+                let held = pointerOrder[type]
+                let rows = GatewaySidebarSession.merge(
+                    primary: primary, additional: additional, limit: held == nil ? limit : nil)
+                let visible = GatewaySidebarSession.preservingOrder(held, in: rows, limit: limit)
+                VStack(spacing: 0) {
+                    if additional.isEmpty {
+                        ForEach(visible.map(\.session), id: \.[sidebarSection: "conversations"]) { session in
+                            conversationSessionRow(session, statuses: statuses, style: style)
+                        }
+                    } else {
+                        combinedRows(visible, statuses: statuses, style: style)
+                    }
+                }
+                .onHover { inside in
+                    guard hostVisible else { return }
+                    if inside {
+                        pointerOrder[type] = visible.map(\.id)
+                    } else {
+                        withAnimation(DockMotion.animation(reduceMotion: reduceMotion)) { pointerOrder[type] = nil }
+                    }
+                }
+                .onDisappear { pointerOrder[type] = nil }
             }
             if hasConversationOverflow(count) {
                 conversationExpansionButton(type: type, count: count, primaryCount: primary.count)
@@ -3180,24 +3412,19 @@ struct SessionNavQueue: View, Equatable {
     }
 
     @ViewBuilder
-    private func conversationRows(
-        _ conversations: [HermesSession], type: SessionRecentsType,
-        statuses: [String: SidebarSessionStatus], style: DockThemePalette
+    private func emptyConversations(
+        _ list: ConversationList, type: SessionRecentsType, style: DockThemePalette
     ) -> some View {
-        if conversations.isEmpty {
-            queueEmpty(
-                sidebarSnapshot.inputs.isLoadingSessions
-                    ? "Loading \(type.rowName)…"
-                    : (type == .automation
-                        ? "No automation sessions" : "No saved conversations"),
-                style: style, loading: sidebarSnapshot.inputs.isLoadingSessions
-            )
-            .dockPadding(.leading, 20)
+        if list.refreshing {
+            queueEmpty("Loading \(type.rowName)…", style: style, loading: true).dockPadding(.leading, 12)
         } else {
-            let visibleSessions = Array(conversations.prefix(navigationState.recentSessionLimits[type] ?? 10))
-            ForEach(visibleSessions, id: \.[sidebarSection: "conversations"]) { session in
-                conversationSessionRow(session, statuses: statuses, style: style)
+            DockEmptyState(
+                title: type == .automation ? "No loaded runs" : "No loaded chats",
+                icon: type == .automation ? .timer : .chatsCircle
+            ) {
+                Button("Refresh", action: list.refresh).buttonStyle(.dockLink)
             }
+            .dockPadding(10)
         }
     }
 

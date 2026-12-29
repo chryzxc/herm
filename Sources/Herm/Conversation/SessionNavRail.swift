@@ -183,10 +183,15 @@ struct SessionNavRail: View {
     let isFullscreen: Bool
     var isHermesConnected = true
     var hermesConnectionIssue: String?
+    var openConnectedSession: ((SecondaryGatewayWorkspace?, HermesSession) -> Void)?
     var onReconnect: () async throws -> Void = {}
     let isDockedWindow: Bool
     let onFullscreenToggle: () -> Void
     let onOpenWindow: (() -> Void)?
+    var chatList: Binding<Bool>?
+    var overview: ((@escaping () -> Void) -> AnyView)?
+    @State private var showingOverview = false
+    @State private var overviewOrigin = WorkspaceFocusReturn()
 
     var body: some View {
         let style = DockThemePalette(theme: dockThemeStore.selectedThemeID)
@@ -217,6 +222,22 @@ struct SessionNavRail: View {
                             isSelected: isChatsActive, style: style, action: onOpenChats
                         )
                     }
+                    if let overview {
+                        destination("Workspace overview", icon: .squaresFour, isSelected: showingOverview, style: style)
+                        {
+                            overviewOrigin.capture()
+                            showingOverview.toggle()
+                        }
+                        .dockPopover(isPresented: $showingOverview, arrowEdge: .trailing) {
+                            overview { showingOverview = false }.onDisappear { overviewOrigin.restore() }
+                        }
+                    }
+                    if let chatList {
+                        destination(
+                            chatList.wrappedValue ? "Expand navigation" : "Collapse to icon rail",
+                            icon: .sidebarSimple, isSelected: false, style: style
+                        ) { chatList.wrappedValue.toggle() }
+                    }
                     ForEach(dragOrder ?? orderedPins) { item in
                         let isDragging = draggingItem == item
                         pinnedDestination(item, style: style)
@@ -246,7 +267,9 @@ struct SessionNavRail: View {
                 HermesConnectionButton(
                     isConnected: isHermesConnected, issue: hermesConnectionIssue,
                     primaryModel: model, installedVersion: agentUpdateService.installed?.displayVersion,
-                    service: controlCenter.gatewayService, style: style, onReconnect: onReconnect,
+                    service: controlCenter.gatewayService, style: style, primaryControl: controlCenter,
+                    openConnectedSession: openConnectedSession,
+                    onReconnect: onReconnect,
                     onOpenSettings: {
                         UserDefaults.standard.set(
                             SettingsCategory.gateway.rawValue, forKey: SettingsCategory.preferenceKey)
@@ -578,6 +601,8 @@ private struct HermesConnectionButton: View {
     let installedVersion: String?
     let service: HermesGatewayLifecycleModel
     let style: DockThemePalette
+    let primaryControl: ControlCenterModel
+    let openConnectedSession: ((SecondaryGatewayWorkspace?, HermesSession) -> Void)?
     let onReconnect: () async throws -> Void
     let onOpenSettings: () -> Void
     @ObservedObject private var gateways = GatewayWorkspaces.shared
@@ -638,7 +663,14 @@ private struct HermesConnectionButton: View {
             GatewayConnectionPopover(
                 primaryModel: primaryModel, installedVersion: installedVersion, isConnected: isConnected,
                 status: primaryStatus, issue: issue, networkStatus: networkPath.status,
-                workspaces: gateways.workspaces, service: service
+                workspaces: gateways.workspaces, service: service,
+                primaryControl: primaryControl,
+                openConnectedSession: openConnectedSession.map { open in
+                    { gateway, session in
+                        showsActions = false
+                        open(gateway, session)
+                    }
+                }
             ) {
                 if !isConnected {
                     GatewayReconnectButton(name: primaryModel.gatewaySettings.name, pending: isReconnecting) {
@@ -672,6 +704,8 @@ struct GatewayConnectionPopover<Reconnect: View>: View {
     var networkStatus: HermNetworkPath.Status = .checking
     let workspaces: [SecondaryGatewayWorkspace]
     let service: HermesGatewayLifecycleModel
+    var primaryControl: ControlCenterModel?
+    var openConnectedSession: ((SecondaryGatewayWorkspace?, HermesSession) -> Void)?
     @ViewBuilder let reconnect: () -> Reconnect
     let onOpenSettings: () -> Void
 
@@ -711,6 +745,10 @@ struct GatewayConnectionPopover<Reconnect: View>: View {
                     model: primaryModel, source: isLocal ? .installed(installedVersion) : .runtime,
                     transport: transport, isConnected: isConnected), issue: isConnected ? nil : issue, action: reconnect
             )
+            if let openConnectedSession, let primaryControl {
+                GatewayTopology(
+                    primary: primaryModel, control: primaryControl, workspaces: workspaces, open: openConnectedSession)
+            }
             if !workspaces.isEmpty {
                 Divider()
                 GatewayConnectionRows(workspaces: workspaces)

@@ -447,6 +447,7 @@ struct SubagentWorkerList: View {
 /// One worker's card. Equatable, so a change to one worker leaves the others alone, and the
 /// clock redraws only the time and the lane, not the scrubbed detail or its layout.
 private struct SubagentWorkerRow: View, Equatable {
+    @State private var inspecting = false
     #if DEBUG
         @Environment(\.conversationRowEvaluation) private var evaluation
     #endif
@@ -483,12 +484,29 @@ private struct SubagentWorkerRow: View, Equatable {
         #endif
         if let workspace {
             Button {
-                SessionMessageTabs.shared.open(.subagents(.init(workerID: worker.id)), in: workspace)
+                inspecting = true
             } label: {
                 row
             }
             .buttonStyle(.dockHover)
-            .help("Open this worker's activity")
+            .help("Inspect this worker")
+            .popover(isPresented: $inspecting) {
+                VStack(alignment: .leading, spacing: 12) {
+                    SessionWorkerPeek(
+                        title: DockModel.safeUserDiagnostic(SessionSubagentJournalProjection.title(worker)),
+                        status: SessionSubagentJournalProjection.Group(worker).title,
+                        assignment: DockModel.safeUserDiagnostic(worker.goal),
+                        detail: (worker.summary ?? worker.latestActivity).map { DockModel.safeUserDiagnostic($0) },
+                        metrics: SubagentWorkerList.metrics(worker))
+                    Button("Open worker journal") {
+                        inspecting = false
+                        SessionMessageTabs.shared.open(.subagents(.init(workerID: worker.id)), in: workspace)
+                    }.buttonStyle(.dockLink)
+                }
+                .dockFont(.body).dockPadding(14).frame(width: 340).dockMenuSurface()
+            }
+            .onChange(of: worker.id) { _, _ in inspecting = false }
+            .onChange(of: workspace) { _, _ in inspecting = false }
         } else {
             row
         }
@@ -496,7 +514,14 @@ private struct SubagentWorkerRow: View, Equatable {
 
     private var row: some View {
         let record = RichHostActionRouter.ResolvedRecord(subagent: worker) {}
-        let state = record.status ?? .unknown
+        let group = SessionSubagentJournalProjection.Group(worker)
+        let state: DockStatusIconState =
+            switch group {
+            case .blocked: .blocked
+            case .waiting: .pending
+            case .cancelled, .interrupted: .closed
+            default: record.status ?? .unknown
+            }
         let title = worker.name ?? SessionTraceProjection.taskTitle(worker.goal)
         let detail = DockModel.safeUserDiagnostic(record.detail)
         return HStack(alignment: .top, spacing: DockSpacing.control) {
@@ -510,7 +535,7 @@ private struct SubagentWorkerRow: View, Equatable {
                     Spacer(minLength: 0)
                     TimelineView(.dockMotion(rate: 1, paused: !worker.isRunning || worker.startedAt == nil)) {
                         context in
-                        Text(status(state, label: record.statusLabel, now: context.date))
+                        Text(status(state, label: group.title, now: context.date))
                             .dockFont(.metadata).monospacedDigit()
                             .foregroundStyle(state == .failed ? Color.dockDestructive : Color.dockSecondaryText)
                             .fixedSize()

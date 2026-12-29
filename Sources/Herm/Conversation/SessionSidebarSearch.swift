@@ -212,7 +212,7 @@ struct GatewaySessionSearch: Equatable, Sendable {
             else { continue }
             let key = session.scopedID
             guard seen.insert(key).inserted else { continue }
-            if matchesGateway || session.displayTitle.localizedCaseInsensitiveContains(query)
+            if query.isEmpty || matchesGateway || session.displayTitle.localizedCaseInsensitiveContains(query)
                 || names[key]?.localizedCaseInsensitiveContains(query) == true
                 || session.displayPreview?.localizedCaseInsensitiveContains(query) == true
             {

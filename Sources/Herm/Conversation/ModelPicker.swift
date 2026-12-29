@@ -121,6 +121,7 @@ struct ModelPickerView: View {
     let onRefresh: () -> Void
     let onSelect: (HermesModelOption) -> Void
     var effortModel: DockModel? = nil
+    var quotaControl: ControlCenterModel?
     var effortSelection: Binding<HermesReasoningVariant?> = .constant(nil)
 
     @Environment(\.dockWorkspaceScale) private var workspaceScale
@@ -236,6 +237,10 @@ struct ModelPickerView: View {
                         .dockFont(.body, weight: .semibold)
                         .foregroundStyle(Color.dockPrimaryText)
                         .dockPadding(.horizontal, 8)
+                    if railProvider == selectedOption?.provider, let quotaControl {
+                        SelectedAccountLimit(control: quotaControl, provider: railProvider)
+                            .dockPadding(.horizontal, 8)
+                    }
                 }
                 HStack(spacing: 8) {
                     DockIcon(.magnifyingGlass, size: 13, color: .dockMetadataText)

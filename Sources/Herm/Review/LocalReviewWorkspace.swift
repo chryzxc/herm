@@ -101,13 +101,22 @@ struct LocalReviewWorkspace: View {
                         DockIconButton(icon: .caretDown, label: "Next match") { moveMatch(1) }
                     }.disabled(matches.isEmpty)
                 }.dockPadding(.horizontal, 16).dockPadding(.bottom, 10)
+                HStack {
+                    Text("Local · \(scope.rawValue) · \(files.count) of \(review.comparison?.files.count ?? 0)")
+                    if !query.isEmpty { Text(query).lineLimit(1).truncationMode(.middle) }
+                    if ignoreWhitespace { Text("Ignoring whitespace") }
+                    if !query.isEmpty || ignoreWhitespace {
+                        Button("Reset filters") {
+                            query = ""
+                            ignoreWhitespace = false
+                        }.buttonStyle(.dockSecondary)
+                    }
+                }.dockFont(.metadata).dockPadding(.horizontal, 16)
                 Divider().overlay(Color.dockBorderLight)
                 DockWorkspaceSplit(
-                    leading: List(files, id: \.self, selection: $selected) { file in
-                        Text(file).dockFont(.body).tag(file)
-                    }
-                    .listStyle(.sidebar).scrollContentBackground(.hidden).background(Color.dockCanvas).frame(
-                        minWidth: 220, idealWidth: 280, maxWidth: 360),
+                    leading: ChangeNavigator(
+                        files: files, volumes: files.compactMap { review.patches[$0]?.volume }, selected: $selected
+                    ).frame(minWidth: 220, idealWidth: 280, maxWidth: 360),
                     trailing: ScrollView {
                         if let selected, files.contains(selected), let diff = review.patches[selected]?.diff {
                             VStack(alignment: .leading, spacing: 8) {
@@ -136,18 +145,10 @@ struct LocalReviewWorkspace: View {
                                     Text("Partial diff · display limit reached").foregroundStyle(Color.dockWarning)
                                 }
                             }.dockPadding(12)
-                        } else if !query.isEmpty && files.isEmpty && !(review.comparison?.files.isEmpty ?? true) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("No files match this filter.")
-                                Button("Clear filter") { query = "" }.buttonStyle(.dockSecondary)
-                            }.dockPadding(20)
+                        } else if review.loading {
+                            DockEmptyState(title: "Loading changes…", icon: .gitDiff).dockPadding(20)
                         } else {
-                            Text(
-                                review.loading
-                                    ? "Loading changes…"
-                                    : files.isEmpty ? "No changes in this comparison." : "Choose a changed file."
-                            )
-                            .dockFont(.body).foregroundStyle(Color.dockSecondaryText).dockPadding(20)
+                            emptyComparison.dockPadding(20)
                         }
                     }.frame(minWidth: 400),
                     minimumLeadingWidth: 220,
@@ -287,6 +288,32 @@ struct LocalReviewWorkspace: View {
             DockSearchField(placeholder: "Filter files or loaded changes", text: $query).frame(width: 200)
         }
     }
+    @ViewBuilder private var emptyComparison: some View {
+        if review.error != nil {
+            DockEmptyState(title: "Comparison unavailable", detail: review.error, icon: .gitDiff) {
+                Button("Retry") { requestID += 1 }.buttonStyle(.dockSecondary)
+            }
+        } else if !query.isEmpty && files.isEmpty {
+            DockEmptyState(title: "No files match this filter", icon: .magnifyingGlass) {
+                Button("Clear filter") { query = "" }.buttonStyle(.dockSecondary)
+            }
+        } else if files.isEmpty && ignoreWhitespace {
+            DockEmptyState(title: "No changes visible with whitespace ignored", icon: .gitDiff) {
+                Button("Show whitespace changes") { ignoreWhitespace = false }.buttonStyle(.dockSecondary)
+            }
+        } else if let first = files.first {
+            DockEmptyState(title: "Choose a changed file", detail: "Select a file in the map or list.", icon: .files) {
+                Button("Open first file") { selected = first }.buttonStyle(.dockSecondary)
+            }
+        } else {
+            DockEmptyState(
+                title: "No changes in this comparison", detail: "Try another comparison or refresh.", icon: .gitDiff
+            ) {
+                Button("Refresh") { requestID += 1 }.buttonStyle(.dockSecondary)
+            }
+        }
+    }
+
     private func openConversation(_ session: HermesSession) {
         if let onOpenConversation {
             onOpenConversation(session)

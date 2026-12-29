@@ -344,7 +344,10 @@ final class DockModel: ObservableObject {
     var isPollingSessions = false
     /// Refreshes reconcile only the history pages already requested.
     var sessionHistoryLoadedAt: (profileID: String?, date: Date)?
-    var sessionHistoryLastTotal: Int?
+    let sessionHistoryTotalChanges = PassthroughSubject<Void, Never>()
+    var sessionHistoryLastTotal: Int? {
+        didSet { if oldValue != sessionHistoryLastTotal { sessionHistoryTotalChanges.send() } }
+    }
     var sessionHistoryOffset = 0
     var allBotHistoryRows: [HermesSession] = []
     var allBotHistoryOffset: Int? = 100
@@ -437,7 +440,10 @@ final class DockModel: ObservableObject {
     var botActivitySyncPending = false
     /// `botMode` is lazy and binding it starts group-chat and roster reads,
     /// so session events never create it; it syncs once when it is built.
-    var isBotModeLoaded = false
+    var isBotModeLoaded = false {
+        didSet { if oldValue != isBotModeLoaded { botModeLoadChanges.send() } }
+    }
+    let botModeLoadChanges = PassthroughSubject<Void, Never>()
     /// Throttles roster reads asked for by sessions no list holds yet.
     var unknownSessionRosterRefreshAt: Date?
     let sessionPinService = HermesSessionPinService()
@@ -706,6 +712,7 @@ final class DockModel: ObservableObject {
     /// right after a compaction until the next API call measures again, so
     /// the previous reading is kept rather than cleared.
     @Published var sessionContextUsage: (sessionID: String, used: Int, max: Int)?
+    var contextObservations: [(owner: String, date: Date, tokens: Int, compacted: Bool)] = []
     let compaction = SessionCompactionState()
     /// Set by `status.update` `compacting`/`compressing`, cleared by
     /// `compacted`/`ready` or turn end.
@@ -856,7 +863,10 @@ final class DockModel: ObservableObject {
     /// a new chat before the project tree reports it.
     var createdSessionProjectPaths: [String: String] = [:]
     var currentModelName: String?
-    var isPopoverVisible = false
+    let paneVisibilityChanges = PassthroughSubject<Void, Never>()
+    var isPopoverVisible = false {
+        didSet { if oldValue != isPopoverVisible { paneVisibilityChanges.send() } }
+    }
     var isRefreshingDelegationStatus = false
     var delegationRefreshTask: Task<Void, Never>?
     var delegationRefreshRequested = false
@@ -869,6 +879,9 @@ final class DockModel: ObservableObject {
     var gatewayReplayEpoch: String?
     var gatewayReplayHistory = GatewayReplayHistory()
     var gatewayReplayTask: Task<Void, Never>?
+    var reconcilingGateway = false {
+        didSet { if oldValue != reconcilingGateway { conversationQueueChanges.send() } }
+    }
     var gatewayReplayInFlight = Set<String>()
     var conversationAutoRefreshTask: Task<Void, Never>?
     var delegationMonitoringTask: Task<Void, Never>?
@@ -1214,6 +1227,7 @@ final class DockModel: ObservableObject {
                 }
             } else if !connected, wasConnected {
                 gatewayReplayTask?.cancel()
+                reconcilingGateway = false
                 if secondaryGatewaySettings == nil { DeveloperWorkflowModel.shared.turnBaselines.removeAll() }
             }
         }

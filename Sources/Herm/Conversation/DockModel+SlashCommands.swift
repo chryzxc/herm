@@ -397,10 +397,13 @@ extension DockModel {
         composer.navigate(direction: direction, history: userPromptHistory)
     }
 
-    var userPromptHistory: [String] {
-        messages
-            .filter { $0.role == .user }
-            .map(\.text)
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var recallableMessages: [ChatMessage] {
+        messages.filter {
+            $0.role == .user
+                && (!$0.recallText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || $0.hasImages || !$0.attachmentURLs.isEmpty || $0.recall != nil)
+        }
     }
+
+    var userPromptHistory: [String] { recallableMessages.map(\.recallText) }
 }

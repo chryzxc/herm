@@ -31,6 +31,16 @@ struct TaskWorkFilter: Codable, Hashable {
         return result
     }
 
+    var statusScope: Self {
+        var scope = normalized
+        scope.status = nil
+        return scope
+    }
+
+    mutating func toggleStatus(_ lane: String) {
+        status = status == lane ? nil : lane
+    }
+
     var label: String {
         [
             unassigned ? "Unassigned" : owner, status, priority.map { "Priority \($0)" },

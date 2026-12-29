@@ -546,7 +546,7 @@ struct BotDestinationRows: View {
         Button("Main chat", icon: .chatCircle) { onPick(.main) }
         Button("New session", icon: .notePencil) { onPick(.newSession) }
         DockMenu("Existing sessions", icon: .clockCounterClockwise) {
-            ExistingSessionRows(router: router, choice: choice) { onPick(.session($0)) }
+            ExistingSessionRows(router: router, choice: choice, onNew: { onPick(.newSession) }) { onPick(.session($0)) }
         }
     }
 }
@@ -555,7 +555,9 @@ struct BotDestinationRows: View {
 struct ExistingSessionRows: View {
     let router: ChatContextRouter
     let choice: BotChatChoice
+    let onNew: () -> Void
     let onPick: (HermesSession) -> Void
+    @State private var retry = 0
     @State private var sessions: [HermesSession] = []
     @State private var next: Int? = 0
     @State private var isLoading = false
@@ -569,8 +571,13 @@ struct ExistingSessionRows: View {
             if failed {
                 DockEmptyState(
                     title: sessions.isEmpty ? "Sessions unavailable" : "Couldn’t load older sessions",
-                    detail: "Reopen this menu to try again."
-                ).dockPadding(12)
+                    icon: .warning
+                ) {
+                    Button("Try again") {
+                        failed = false
+                        retry += 1
+                    }.dockMenuKeepOpen()
+                }.dockPadding(12)
             } else if isLoading || (sessions.isEmpty && next != nil) {
                 HStack(spacing: 6) {
                     DockLoadingIndicator(size: 12).accessibilityHidden(true)
@@ -581,11 +588,13 @@ struct ExistingSessionRows: View {
                 .dockPadding(.horizontal, 8)
                 .dockPadding(.vertical, 6)
             } else if sessions.isEmpty {
-                DockEmptyState(title: "No sessions yet", detail: "Start one with New session.").dockPadding(12)
+                DockEmptyState(title: "No sessions yet", icon: .chatCircle) {
+                    Button("New session", icon: .notePencil) { onNew() }
+                }.dockPadding(12)
             }
         }
         .frame(width: 320, alignment: .leading)
-        .task { await load() }
+        .task(id: retry) { await load() }
     }
 
     private var loadOlder: (@MainActor () async -> Void)? {
