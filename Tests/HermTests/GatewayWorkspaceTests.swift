@@ -108,6 +108,17 @@ struct GatewayWorkspaceTests {
         #expect(GatewayReportSource.visible([], selection: nil).isEmpty)
     }
 
+    @Test func gatewayReportsRestartOnlyWhenTheirGatewayOrOwnerChanges() {
+        let first = GatewayReportSource(id: "remote", name: "Gateway", control: ControlCenterModel())
+        let renamed = GatewayReportSource(id: first.id, name: "Renamed", control: first.control)
+        let replaced = GatewayReportSource(id: first.id, name: first.name, control: ControlCenterModel())
+        let other = GatewayReportSource(id: "other", name: first.name, control: first.control)
+        #expect(renamed.reportID == first.reportID)
+        #expect(replaced.reportID != first.reportID)
+        #expect(other.reportID != first.reportID)
+        #expect(GatewayReportSource.visible([replaced], selection: first.id).first?.control === replaced.control)
+    }
+
     @Test func inspectorTabRequestsStayWithTheirGateway() {
         let first = WorkspaceIdentity.session(profileID: "default", sessionID: "chat", gatewayID: "first")
         let second = WorkspaceIdentity.session(profileID: "default", sessionID: "chat", gatewayID: "second")

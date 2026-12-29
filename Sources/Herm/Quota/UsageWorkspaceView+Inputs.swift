@@ -1,4 +1,15 @@
+import Combine
 import Foundation
+
+extension ControlCenterModel {
+    var usagePresentationChanges: AnyPublisher<Void, Never> {
+        Publishers.MergeMany(
+            DockModel.change($tokenUsage), DockModel.change($yearActivity), DockModel.changed($sessionUsage),
+            $projectionRefreshStates.map { [$0["token.usage"], $0["usage.year"], $0["usage.providers"]] }
+                .removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher()
+        ).eraseToAnyPublisher()
+    }
+}
 
 extension UsageWorkspaceView {
     struct Inputs: Equatable {

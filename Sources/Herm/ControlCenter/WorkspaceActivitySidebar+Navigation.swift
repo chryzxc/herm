@@ -331,14 +331,13 @@ extension WorkspaceActivitySidebar {
                 GeometryReader { geometry in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            ForEach(visibleReportSources) { source in
+                            ForEach(visibleReportSources, id: \.reportID) { source in
                                 GatewayReportSection(
                                     control: source.control, title: visibleReportSources.count > 1 ? source.name : nil
                                 ) { owner in
-                                    UsageWorkspaceView(
+                                    UsageWorkspaceReport(
                                         control: owner, availableWidth: min(1280, geometry.size.width - 32)
                                     )
-                                    .equatable()
                                 }
                             }
                         }

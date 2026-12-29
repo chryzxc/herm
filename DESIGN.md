@@ -3419,7 +3419,11 @@ Quota’s All filter uses one toolbar, overview and account list. Each account
 uses the same gateway pill as Chats. Manage selects the gateway that owns that account and opens its
 quota controls. Only individual gateways report a count of available providers.
 Quota, Spend, and workspace Search retain independent gateway filters and default
-to All gateways; Bots and Kanban also offer All gateways.
+to All gateways. Bots and Kanban also offer All gateways. Each gateway updates
+its own Spend report. If a connection is replaced, keep its gateway selected
+and reload its reports with the new connection. Workspace Search waits 150 ms
+after typing before requesting sessions from each visible gateway. Hiding a
+report cancels its pending search. Clearing the field removes results immediately.
 Remote gateway quota uses
 only that gateway's provider reports and never reads this Mac's provider accounts.
 Scheduled local checks retry absent providers at increasing intervals up to five

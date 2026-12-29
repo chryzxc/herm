@@ -27,22 +27,16 @@ extension WorkspaceActivitySidebar {
                 }
                 .dockPadding(.top, 2)
             } else {
-                ForEach(visibleReportSources) { source in
+                ForEach(visibleReportSources, id: \.reportID) { source in
                     GatewayReportSection(
                         control: source.control, title: visibleReportSources.count > 1 ? source.name : nil
                     ) { owner in
-                        GatewaySearchResults(control: owner) { rows, searching in
+                        GatewaySearchResults(control: owner, query: searchQuery) { rows, searching in
                             results(rows, searching: searching, owner: owner)
                         }
                     }
                 }
             }
-        }
-        .onChange(of: searchQuery, initial: true) { _, query in
-            for source in visibleReportSources { source.control.search(query) }
-        }
-        .onChange(of: visibleReportSources.map(\.id)) { _, _ in
-            for source in visibleReportSources { source.control.search(searchQuery) }
         }
     }
 
