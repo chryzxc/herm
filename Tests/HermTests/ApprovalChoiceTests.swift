@@ -26,6 +26,14 @@ import Testing
                 == "Hermes may limit this to the current session for content findings.")
     }
 
+    @Test func keepsTheActionBodySeparateFromTheNotification() {
+        let body = "To: team@example.org\nSubject: Review\n\nMeeting moved to 11:00."
+        let approval = ApprovalPresentation.from(payload: ["message": "Send email", "details": body])
+        #expect(approval.detail == "Send email")
+        #expect(approval.actionPreview == body)
+        #expect(ApprovalPresentation.from(payload: ["details": body]).actionPreview == nil)
+    }
+
     @Test func presentationFollowsOfferedChoicesAndReason() {
         let offered = ApprovalPresentation.from(payload: [
             "command": "rm -rf build", "description": "recursive delete",

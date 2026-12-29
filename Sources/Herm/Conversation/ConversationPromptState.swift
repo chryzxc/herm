@@ -5,6 +5,8 @@ struct ConversationPromptState: Equatable {
     let sessionID: String?
     let owner: SessionComposerDraft.Key
     let generation: Int
+    let approvalID: UUID?
+    let serverRequestID: String?
     let status: HermesStatus
     let approval: ApprovalPresentation?
     let approvalTitle: String?
@@ -25,6 +27,8 @@ struct ConversationPromptState: Equatable {
         sessionID = model.sessionID
         owner = model.composerDraftKey
         generation = model.sessionResumeGeneration
+        approvalID = model.currentConversationApproval?.id
+        serverRequestID = model.currentConversationApproval?.serverRequestID
         status = model.status
         approval = model.approvalDetails
         approvalTitle = model.approvalTitle
@@ -43,13 +47,16 @@ struct ConversationPromptState: Equatable {
     }
     @MainActor func matchesApproval(in model: DockModel) -> Bool {
         owner == model.composerDraftKey && generation == model.sessionResumeGeneration
+            && approvalID == model.currentConversationApproval?.id
+            && serverRequestID == model.currentConversationApproval?.serverRequestID
             && sessionID == model.sessionID && approval == model.approvalDetails
             && approvalTitle == model.approvalTitle && approvalText == model.approvalText
             && !model.isRespondingToApproval
     }
 
     @MainActor func matchesClarification(in model: DockModel) -> Bool {
-        sessionID == model.sessionID && clarificationID == model.clarificationRequestID
+        owner == model.composerDraftKey && generation == model.sessionResumeGeneration
+            && sessionID == model.sessionID && clarificationID == model.clarificationRequestID
             && question == model.clarificationQuestion && choices == model.clarificationChoices
             && !model.isRespondingToClarification && !model.isRestoringSession
     }

@@ -112,10 +112,17 @@ struct ConversationPromptRows: View {
             badge: resolved ? "Resolved" : badge
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("\(model.gatewaySettings.name) · \(conversationApproval?.profileID ?? model.sessionProfileID ?? "Launch profile") · \(approval.detailIsCommand ? "Command" : "Requested action")")
+                let profile = conversationApproval?.profileID ?? model.sessionProfileID ?? model.profileScopeID
+                Text("\(model.gatewaySettings.name) · \(profile ?? "Launch profile") · \(approval.detailIsCommand ? "Command" : "Requested action")")
                     .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 ScrollView(.vertical) {
-                    Text(approval.detail)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: approval.detail)
+                        if let preview = approval.actionPreview {
+                            Divider()
+                            Text(verbatim: preview)
+                        }
+                    }
                         .dockFont(.body, weight: .regular, design: approval.detailIsCommand ? .monospaced : .default)
                         .foregroundStyle(Color.dockPrimaryText)
                         .textSelection(.enabled)

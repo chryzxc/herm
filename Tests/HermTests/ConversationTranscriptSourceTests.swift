@@ -534,6 +534,14 @@ struct ConversationTranscriptSourceTests {
         #expect(ConversationTranscriptSnapshot.Row(index: 0, message: first) != .init(index: 0, message: updated))
     }
 
+    @Test func sameTextAfterResumeCannotReuseAnApproval() {
+        let model = DockModel(initialSessionID: "one")
+        model.approvalText = "Review command"
+        let original = ConversationPromptState(model: model)
+        model.sessionResumeGeneration += 1
+        #expect(!original.matchesApproval(in: model))
+    }
+
     @Test func retainedPromptsRejectSessionAndRequestReplacement() {
         let model = DockModel(initialSessionID: "one")
         model.approvalText = "Original approval"
