@@ -478,12 +478,13 @@ extension DockPopover {
     /// presentations, since both route through this shell.
     var desktopWorkspaceShell: some View {
         DockWorkspaceShell(
-            toolbarHeight: titlebarInset, rail: { sessionNavRail },
+            toolbarHeight: titlebarInset, rail: { sessionNavRail.background(WorkspaceRegion(kind: .rail)) },
             content: {
                 VStack(spacing: 0) {
                     DockWorkspaceSplit(
-                        leading: desktopLeadingPanel.equatable(),
-                        trailing: desktopTrailingWorkspace,
+                        leading: desktopLeadingPanel.equatable().background(
+                            WorkspaceRegion(kind: .list, visible: !isNarrowLayout && showsChatsPanel && !hidesChatList)),
+                        trailing: desktopTrailingWorkspace.background(WorkspaceRegion(kind: .content)),
                         leadingFraction: DesktopWorkspaceFractions.queue,
                         minimumLeadingWidth: 300,
                         minimumTrailingWidth: desktopTrailingMinimumWidth,

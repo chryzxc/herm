@@ -2778,6 +2778,7 @@ struct DockSearchField: View {
     var accessibilityID: String = ""
     var resultLabel: String? = nil
     var focus: FocusState<Bool>.Binding? = nil
+    var onEscape: (() -> Void)? = nil
     @DockChromeTheme private var theme
     @Environment(\.dockWorkspaceScale) private var scale
     @FocusState private var localFocus: Bool
@@ -2804,6 +2805,7 @@ struct DockSearchField: View {
                 .accessibilityLabel(accessibilityDescription ?? placeholder)
                 .accessibilityIdentifier(accessibilityID)
                 .onExitCommand {
+                    if let onEscape { return onEscape() }
                     text = ""
                     focus?.wrappedValue = false
                 }

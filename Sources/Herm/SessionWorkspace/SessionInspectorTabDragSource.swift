@@ -38,6 +38,7 @@ struct SessionInspectorTabDragSource<Content: View>: NSViewRepresentable {
     let entered: () -> Void
     let content: Content
     var preview: () -> NSView? = { nil }
+    var focusChanged: (Bool) -> Void = { _ in }
 
     func makeNSView(context: Context) -> SessionInspectorTabDragView { SessionInspectorTabDragView() }
 
@@ -47,6 +48,7 @@ struct SessionInspectorTabDragSource<Content: View>: NSViewRepresentable {
         view.dragging = dragging
         view.entered = entered
         view.preview = preview
+        view.focusChanged = focusChanged
         view.setAccessibilityLabel("Show \(title)")
         view.setAccessibilitySelected(isSelected)
         view.label.rootView = AnyView(
@@ -67,6 +69,19 @@ class SessionInspectorTabDragView: NSView, NSDraggingSource {
     var dragging: ((Bool) -> Void)?
     var entered: (() -> Void)?
     var preview: (() -> NSView?)?
+    var focusChanged: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        focusChanged?(true)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        focusChanged?(false)
+        return true
+    }
     private var pressPoint: NSPoint?
     private var didDrag = false
 

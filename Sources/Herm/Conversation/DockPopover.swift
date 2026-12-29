@@ -63,6 +63,7 @@ struct DockPopover: View {
     @StateObject var hostPresentation = DockHostPresentation()
     @State private var recordingHost = DockMotionRecordingHost("workspace.tick")
     @StateObject var commandPalettePresentation = DockActionPalettePresentation()
+    @State var paletteOrigin = WorkspaceFocusReturn()
     @AppStorage("workspace.actions.v1") var actionData = Data()
     @State var editingAction: WorkspaceAction?
     @State var pendingRun: (WorkspaceAction, RichHostActionRouter.TerminalAction)?
@@ -412,6 +413,9 @@ struct DockPopover: View {
                         showShortcutList: { isShowingShortcutList = true }
                     ))
             )
+            .onChange(of: commandPalettePresentation.isPresented) { _, presented in
+                if presented { paletteOrigin.capture() } else { paletteOrigin.restore() }
+            }
             .dockSheet(
                 isPresented: Binding(
                     get: { commandPalettePresentation.isPresented },

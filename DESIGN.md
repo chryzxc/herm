@@ -3504,6 +3504,13 @@ previews; reports stay attached to their owning job and profile.
 
 ### Session inspector
 
+Search the + picker with open tabs first; Return prefers an exact open title.
+Escape cancels without selecting. Control-Command-T opens inspector recents;
+arrows preview, Return commits. Hover and focus show a bounded turn pattern,
+change counts or a GitHub reference, never captured page pixels or message text.
+Control-Command-[ and ] move between visible workspace regions. Terminal input,
+marked text and dialogs take precedence. Shortcut search accepts task synonyms.
+
 Message and trace headers use the toolbar copy icon. Copying a truncated trace includes the full field.
 
 File tabs choose a viewer through `FilePreviewKind`. Show complete HTML in an

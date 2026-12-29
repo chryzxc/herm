@@ -14,6 +14,9 @@ struct HermCommand: Identifiable {
         case toggleInspector
         case toggleActivity
         case showShortcutList
+        case nextRegion
+        case previousRegion
+        case switchTabs
     }
 
     enum Scope: Hashable {
@@ -63,9 +66,25 @@ struct HermCommand: Identifiable {
         HermCommand(
             id: .showShortcutList, title: "Keyboard shortcuts", key: "/", modifiers: .command,
             scope: .workspace, menu: .help),
+        HermCommand(
+            id: .nextRegion, title: "Next workspace region", key: "]", modifiers: [.control, .command],
+            scope: .workspace, menu: .go),
+        HermCommand(
+            id: .previousRegion, title: "Previous workspace region", key: "[", modifiers: [.control, .command],
+            scope: .workspace, menu: .go),
+        HermCommand(
+            id: .switchTabs, title: "Switch inspector tabs", key: "t", modifiers: [.control, .command],
+            scope: .workspace, menu: .view),
     ]
 
     var shortcut: KeyboardShortcut? { key.map { KeyboardShortcut($0, modifiers: modifiers) } }
+
+    var regionCommand: Bool { id == .nextRegion || id == .previousRegion || id == .switchTabs }
+
+    func matches(_ query: String) -> Bool {
+        let aliases = id == .stopGeneration ? "interrupt cancel abort" : ""
+        return query.isEmpty || "\(title) \(aliases) \(keycap) \(scope)".localizedCaseInsensitiveContains(query)
+    }
 }
 
 @MainActor
@@ -99,6 +118,8 @@ struct HermCommandHandlers {
     let toggleInspector: () -> Void
     let toggleActivity: () -> Void
     let showShortcutList: () -> Void
+    var cycleRegion: (Int) -> Void = { WorkspaceRegion.cycle($0) }
+    var switchTabs: () -> Void = { WorkspaceRegion.switchTabs() }
 
     func perform(_ command: HermCommand.ID) {
         switch command {
@@ -113,6 +134,9 @@ struct HermCommandHandlers {
         case .toggleInspector: toggleInspector()
         case .toggleActivity: toggleActivity()
         case .showShortcutList: showShortcutList()
+        case .nextRegion: cycleRegion(1)
+        case .previousRegion: cycleRegion(-1)
+        case .switchTabs: switchTabs()
         }
     }
 }
@@ -182,18 +206,19 @@ struct HermCommandRegistration: NSViewRepresentable {
             didSet { register() }
         }
         private weak var registeredWindow: NSWindow?
+        private var monitor: Any?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let registeredWindow, registeredWindow !== window {
-                HermCommandRouter.shared.unregister(registeredWindow)
-            }
+            if registeredWindow !== window { unregister() }
             register()
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         func unregister() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
             if let registeredWindow { HermCommandRouter.shared.unregister(registeredWindow) }
             registeredWindow = nil
         }
@@ -202,6 +227,17 @@ struct HermCommandRegistration: NSViewRepresentable {
             guard let window, let handlers else { return }
             HermCommandRouter.shared.register(handlers, for: window)
             registeredWindow = window
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window,
+                    event.modifierFlags.intersection([.command, .control, .shift, .option]) == [.command, .control],
+                    let command = HermCommand.all.first(where: {
+                        $0.regionCommand && $0.key?.character == event.charactersIgnoringModifiers?.first
+                    }), WorkspaceRegion.acceptsCommands(in: window),
+                    !WorkspaceRegion.visible(in: window).isEmpty else { return event }
+                self.handlers?.perform(command.id)
+                return nil
+            }
         }
     }
 }
@@ -257,7 +293,10 @@ struct HermCommandMenus: Commands {
 
     @ViewBuilder
     private func commandButton(_ command: HermCommand, action: @escaping () -> Void) -> some View {
-        if let shortcut = command.shortcut {
+        if command.regionCommand {
+            // A menu key equivalent would consume input before the terminal or IME could decline it.
+            Button("\(command.title)    \(command.keycap)", action: action)
+        } else if let shortcut = command.shortcut {
             Button(command.title, action: action).keyboardShortcut(shortcut)
         } else {
             Button(command.title, action: action)
@@ -278,21 +317,27 @@ extension HermCommand {
 }
 
 struct HermShortcutList: View {
+    @State private var query = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Keyboard shortcuts")
                 .dockFont(.pageTitle, weight: .semibold)
                 .foregroundStyle(Color.dockPrimaryText)
+            DockSearchField(placeholder: "Search shortcuts by task", text: $query)
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(HermCommand.all) { command in
+                    ForEach(HermCommand.all.filter { $0.matches(query) }) { command in
                         HStack {
                             Text(command.title)
                                 .dockFont(.body)
                                 .foregroundStyle(Color.dockPrimaryText)
                             Spacer()
+                            Text(command.scope == .application ? "Application" : "Workspace")
+                                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                            if HermCommand.all.contains(where: { $0.id != command.id && $0.keycap == command.keycap }) {
+                                Text("Conflict").dockPill(tint: .dockDestructive)
+                            }
                             Text(command.keycap)
-                                .dockFont(.body, weight: .semibold, design: .monospaced)
                                 .foregroundStyle(Color.dockSecondaryText)
                                 .dockPill(compact: true)
                         }

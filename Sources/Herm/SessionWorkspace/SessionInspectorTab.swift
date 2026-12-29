@@ -20,6 +20,7 @@ struct SessionInspectorTabItem: Identifiable {
     var pluginCodicon: String?
     /// The roster holding `profileID`'s bot, on the gateway the tab's chat belongs to.
     var bots: BotModeModel?
+    var miniature: InspectorMiniature?
 }
 
 /// The avatar of the bot a chat tab belongs to; the tab's glyph until its roster has that bot.
@@ -91,6 +92,8 @@ struct SessionInspectorTab: View {
     let moveRight: (() -> Void)?
 
     @State private var hovered = false
+    @State private var keyboardFocused = false
+    @Environment(\.dockHostVisible) private var visible
     @State private var isDropTarget = false
     @State private var surface = SessionInspectorTabSurface()
 
@@ -133,15 +136,18 @@ struct SessionInspectorTab: View {
     }
 
     private var selectionButton: some View {
-        SessionInspectorTabDragSource(
+        let concealed = tab.miniature == .concealed
+        let title = concealed ? "Private tab" : tab.title
+        return SessionInspectorTabDragSource(
             payload: drag, title: tab.title, isSelected: tab.isSelected, select: tab.select,
-            dragging: { _ in }, entered: { hovered = true }, content: selectionLabel, preview: { surface.view }
+            dragging: { _ in }, entered: { hovered = true }, content: selectionLabel, preview: { surface.view },
+            focusChanged: { keyboardFocused = $0 }
         )
-        .dockHoverTip(
-            tab.title, edge: .bottom, gap: 6,
+        .background(DockHoverTipAnchor(
+            text: title, edge: .bottom, gap: 6, hovering: visible && (hovered || keyboardFocused),
             preview: DockHoverTipPreview(
                 contentID: AnyHashable([
-                    tab.id, tab.title, tab.fileName ?? "", tab.profileID ?? "", tab.gatewayID ?? "",
+                    tab.id, title, String(describing: tab.miniature), tab.profileID ?? "", tab.gatewayID ?? "",
                     String(tab.isSelected),
                 ]),
                 content: AnyView(
@@ -152,15 +158,15 @@ struct SessionInspectorTab: View {
                             } else {
                                 DockIcon(tab.icon)
                             }
-                            Text(tab.title).dockFont(.body, weight: .semibold).lineLimit(2)
+                            Text(title).dockFont(.body, weight: .semibold).lineLimit(2)
                         }
-                        if let file = tab.fileName, file != tab.title { Text(file).dockFont(.metadata).lineLimit(2) }
+                        if let miniature = tab.miniature { InspectorMiniatureView(value: miniature) }
                         Text(
                             [tab.profileID, tab.gatewayID, tab.isSelected ? "Active" : "Click to switch"].compactMap {
                                 $0
                             }.joined(separator: " · ")
                         ).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    }.dockPadding(10).frame(maxWidth: 280, alignment: .leading))))
+                    }.dockPadding(10).frame(maxWidth: 280, alignment: .leading)))))
     }
 
     private var glyph: some View {
