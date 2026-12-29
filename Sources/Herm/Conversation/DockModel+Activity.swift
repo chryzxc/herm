@@ -330,6 +330,7 @@ extension DockModel {
     func applyContextUsage(_ usage: [String: Any], sessionID id: String) {
         let summary = ControlCenterModel.parseSessionUsage(usage)
         guard let used = summary.contextUsed, let max = summary.contextMax, used > 0, max > 0 else { return }
+        observeContext(id, tokens: used, compacted: false)
         sessionContextUsage = (id, used, max)
         // Hermes omits these fields after a compaction until the next call measures the shorter prompt.
         if let record = compaction.last, record.sessionID == id, record.completedAt != nil, record.afterTokens == nil,
@@ -337,6 +338,16 @@ extension DockModel {
         {
             compaction.last?.afterTokens = used
         }
+    }
+
+    func observeContext(_ id: String, tokens: Int, compacted: Bool) {
+        guard id == sessionID else { return }
+        let owner = workspaceIdentity(profileID: sessionProfileID, sessionID: id)
+        if contextObservations.last?.owner != owner { contextObservations.removeAll() }
+        guard compacted || contextObservations.last?.tokens != tokens || contextObservations.last?.compacted == true
+        else { return }
+        contextObservations.append((owner, Date(), tokens, compacted))
+        if contextObservations.count > 24 { contextObservations.removeFirst() }
     }
 
     func recordCompactionProgress(_ text: String, isManual: Bool) {

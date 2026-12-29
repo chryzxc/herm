@@ -1109,7 +1109,7 @@ private struct SessionContextRing: View {
         Group {
             if let context = model.sessionContextUsage, context.sessionID == model.sessionID {
                 let trigger = triggerTokens(window: context.max)
-                let fraction = min(1, Double(context.used) / Double(trigger ?? context.max))
+                let fraction = min(1, Double(context.used) / Double(context.max))
                 let percent = Int((fraction * 100).rounded())
                 let compacting = model.compactingSessionID == model.sessionID
                 let tint: Color = compacting ? .dockAccent : fraction >= 0.8 ? .dockWarning : .dockMetadataText
@@ -1119,29 +1119,32 @@ private struct SessionContextRing: View {
                     dismissTask?.cancel()
                     showingDetails.toggle()
                 } label: {
-                    ZStack {
+                    HStack(spacing: 3) {
+                        ZStack {
                         Circle().stroke(Color.dockBorderLight, lineWidth: lineWidth)
                         Circle()
                             .trim(from: 0, to: fraction)
                             .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                             .rotationEffect(.degrees(-90))
-                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: fraction)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: fraction)
                         if compacting {
                             DockLoadingIndicator(size: 12)
                         } else {
                             DockIcon(.stackSimple, size: 12, color: tint)
                         }
                     }
-                    .frame(width: diameter, height: diameter)
-                    .frame(width: ComposerControlLabel.hitSize, height: ComposerControlLabel.hitSize)
+                        .frame(width: diameter, height: diameter)
+                        Text(fraction >= 0.8 ? "Near limit · \(percent)%" : "\(percent)%")
+                            .dockFont(.metadata).monospacedDigit().foregroundStyle(tint)
+                    }
+                    .frame(minHeight: ComposerControlLabel.hitSize)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.dockHover)
                 .accessibilityLabel(
                     compacting
                         ? "Compacting context"
-                        : trigger == nil
-                            ? "Context \(percent) percent full" : "Context \(percent) percent of the way to compaction"
+                        : "Context \(percent) percent full" + (fraction >= 0.8 ? ", near limit" : "")
                 )
                 .onHover { hovering in updateHover(hovering) }
                 .accessibilityAction(named: "Show context details") { showingDetails = true }
@@ -1158,8 +1161,11 @@ private struct SessionContextRing: View {
                         loadingDetails = true
                         await model.refreshCompactionPolicy()
                         async let fetchedUsage = model.fetchSessionUsageDetails()
-                        details = await model.fetchSessionContextDetails()
-                        usage = await fetchedUsage
+                        let result = await model.fetchSessionContextDetails()
+                        let reading = await fetchedUsage
+                        guard !Task.isCancelled, context.sessionID == model.sessionID else { return }
+                        details = result
+                        usage = reading
                         loadingDetails = false
                     }
                 }
@@ -1217,7 +1223,11 @@ private struct SessionContextRing: View {
             contextHeader(used: used, trigger: trigger, percent: percent)
             if let details {
                 if details.categories.contains(where: { $0.tokens > 0 }) {
-                    usageBar(details, scale: trigger ?? window)
+                    usageBar(details, scale: window)
+                    ContextTreemap(contributions: details.categories.map {
+                        ContextContribution(id: $0.id, label: $0.label, tokens: $0.tokens,
+                                            source: "Hermes category: \($0.label) · \($0.id)")
+                    }, tint: segmentColor)
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(details.categories.enumerated()), id: \.element.id) { index, category in
                             if category.tokens > 0 {
@@ -1242,6 +1252,26 @@ private struct SessionContextRing: View {
                     .foregroundStyle(Color.dockMetadataText)
             }
             Divider().overlay(Color.dockBorderLight)
+            if let files = details?.files, !files.isEmpty {
+                DisclosureGroup("Context files") {
+                    ContextTreemap(contributions: files.filter(\.loaded).map {
+                        ContextContribution(id: $0.id, label: $0.label, tokens: $0.estimatedTokens,
+                                            source: [$0.path, $0.note].compactMap { $0 }.joined(separator: " · "))
+                    }, tint: segmentColor)
+                    ForEach(files.filter { !$0.loaded || $0.estimatedTokens <= 0 }) { file in
+                        Text("\(file.path) · \(file.note ?? file.status)").textSelection(.enabled)
+                    }
+                }
+            }
+            DisclosureGroup("Observed growth and compactions") {
+                let owner = model.workspaceIdentity(profileID: model.sessionProfileID, sessionID: model.sessionID)
+                let history = model.contextObservations.filter { $0.owner == owner }
+                if history.isEmpty { Text("No changes observed in this pane.") }
+                ForEach(Array(history.reversed()), id: \.date) { entry in
+                    LabeledContent(entry.date.formatted(date: .abbreviated, time: .standard),
+                                   value: entry.compacted ? "Compacted" : "\(entry.tokens) tokens")
+                }
+            }
             compactionSection(used: used, window: window, trigger: trigger)
             if let usage, usage.calls > 0 || usage.totalTokens > 0 {
                 Divider().overlay(Color.dockBorderLight)
@@ -1284,7 +1314,7 @@ private struct SessionContextRing: View {
         }
     }
 
-    /// Drawn against the compaction trigger when known, so the empty part is the room left before it.
+    /// Use the reported window, not the estimated compaction trigger.
     private func usageBar(_ details: SessionContextSummary, scale: Int) -> some View {
         GeometryReader { geometry in
             HStack(spacing: 1) {

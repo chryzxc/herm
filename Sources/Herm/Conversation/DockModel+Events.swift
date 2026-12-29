@@ -1429,7 +1429,10 @@ extension DockModel {
             case "compacted", "ready":
                 if compactingSessionID != nil {
                     recordTurnCompaction(isComplete: true)
-                    if compaction.last?.sessionID == compactingSessionID { compaction.last?.completedAt = Date() }
+                    if let id = compactingSessionID, compaction.last?.sessionID == id {
+                        observeContext(id, tokens: compaction.last?.beforeTokens ?? 0, compacted: true)
+                        compaction.last?.completedAt = Date()
+                    }
                 }
                 compactingSessionID = nil
                 refreshSessionTokenUsage()

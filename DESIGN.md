@@ -4980,6 +4980,8 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
+The context ring and static percentage use the reported window. At 80% add a Near limit warning. Keep compaction thresholds separate. The popover maps category and file estimates separately, with a keyboard source picker and the last 24 observed changes or compactions in this pane. Never infer a compaction from a decrease alone.
+
 File delivery rows use a Download icon and keep Open and Open diff labeled.
 
 Hermes connection, MCP setup, and catalog install cards appear at the transcript tail while their operation is open. Restore pending operations from the owning session and accept newer snapshots for the same operation. Browser authorization opens only from a card action. Use the same callout, status capsule, and action footer as approval and clarification cards. Name the app in the title for a single sign-in. Show the proposed action and target under the setup header for MCP and catalog requests. Setup choices use the same outlined rows as clarification choices, and decision buttons stack when the pane is narrow. Keep the command or server host visible for review, place supporting diagnostics under Technical details, and keep labels visible above secure fields as the user types. Saved tool results use compact read-only cards alongside the turn’s activity. Add the shared micro spacing above and below each saved tool result. Guided setup uses the same callout treatment, including a skip action when a Hermes Desktop preset or tour needs a different host.
