@@ -296,7 +296,7 @@ struct ChatComposerView: View {
         let queuesAttachments =
             isSteeringTurn
             && (!model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty
-                || !model.attachedContexts.isEmpty || model.replyQuote != nil)
+                || !model.attachedContexts.isEmpty || model.replyQuote != nil || requiredContext != nil)
         let submitLabel = composerSubmitLabel(
             hasContent: hasComposerContent, queuesAttachments: queuesAttachments, isSteering: isSteeringTurn)
         // An idle composer with a queue left by a stopped turn sends the next one.
@@ -990,11 +990,21 @@ struct ChatComposerView: View {
 
     private func composerSubmitLabel(hasContent: Bool, queuesAttachments: Bool, isSteering: Bool) -> String {
         if let gateway = composer.peerBotMention?.peerGateway { return "Send to \(gateway.name)" }
+        let selected = composer.selectedBots
+        let recipients = selected.isEmpty ? botMode.bots.filter { !$0.isHidden } : selected
+        if requiredContext == nil, model.attachedContexts.isEmpty, model.pendingImages.isEmpty,
+            model.pendingPDFURLs.isEmpty, selected.count <= 1,
+            let request = ComposerMentionPresentation.botRelayRequest(in: composer.text, profileIDs: recipients.map(\.id)),
+            let bot = recipients.first(where: { $0.id == request.profileID })
+        {
+            if !model.hasQueuedOrRedirectingPrompt { return "Send to \(bot.name)" }
+        } else if !selected.isEmpty { return "Review Bot message" }
         if model.status == .needsClarification { return "Answer clarification" }
         let count = model.currentSessionQueuedPrompts.count
         if !hasContent && count > 0 { return "Resume" }
         if model.hasQueuedOrRedirectingPrompt || queuesAttachments
-            || (isSteering && (model.status != .working || ComposerSlashCommand(composer.text) != nil))
+            || (isSteering && (model.status != .working
+                || ComposerSlashCommand(composer.text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil))
         {
             return count > 0 ? "Queue after \(count)" : "Queue message"
         }
@@ -1543,7 +1553,8 @@ private struct QueuedPromptList: View {
             HStack {
                 LocalOutboxHeading(
                     count: prompts.count, paused: paused, held: prompts.first?.requiresExplicitSend == true,
-                    accepted: model.queuedPromptSessionID.flatMap { model.redirectingPrompts[$0] }?.isQueuedByHermes == true)
+                    accepted: model.queuedPromptSessionID.flatMap { model.redirectingPrompts[$0] }?.isQueuedByHermes == true
+                        || model.pendingSessionSends.contains { $0.owner == model.composerDraftKey && $0.isQueuedAtGateway })
                     .dockFont(.body, weight: .medium).foregroundStyle(Color.dockMetadataText)
                 Spacer()
                 Button(paused ? "Resume" : "Pause") { model.setLocalPause(!paused) }
@@ -1582,6 +1593,8 @@ private struct QueuedPromptList: View {
                             }
                         }
                         .draggable(prompt.id.uuidString)
+                        .padding(.top, dropTargetID == prompt.id ? 14 : 0)
+                        .contentShape(Rectangle())
                         .dropDestination(for: String.self) { items, _ in
                             dropTargetID = nil
                             guard let value = items.first, let id = UUID(uuidString: value),
@@ -1627,7 +1640,6 @@ private struct QueuedPromptList: View {
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
-                        .padding(.top, dropTargetID == prompt.id ? 14 : 0)
                         .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: dropTargetID)
                     }
                 }
@@ -1640,7 +1652,8 @@ private struct QueuedPromptList: View {
             Publishers.MergeMany(
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionStorageID),
                 DockModel.change(model.$sessionTranscriptLoadState), DockModel.change(model.$status),
-                DockModel.change(model.$interruptState), DockModel.change(model.$redirectingPrompts))
+                DockModel.change(model.$interruptState), DockModel.change(model.$redirectingPrompts),
+                DockModel.change(model.$pendingSessionSends))
         ) { _ in presentationRevision &+= 1 }
     }
 

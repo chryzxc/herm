@@ -21,7 +21,9 @@ struct NativeWorkflowFeatureTests {
         defer { model.shutdown() }
         model.status = .working
         model.isSending = true
+        let file = URL(fileURLWithPath: "/example/document.pdf")
         for text in ["A", "B", "C"] {
+            if text == "B" { model.pendingPDFURLs = [file] }
             model.draft = text
             model.queueDraft()
         }
@@ -32,7 +34,15 @@ struct NativeWorkflowFeatureTests {
         #expect(model.replaceLocalPrompt(edit, text: "B′"))
         #expect(model.queuedPrompts.map(\.text) == ["A", "B′", "C"])
         #expect(model.queuedPrompts.map(\.id) == ids)
+        #expect(model.queuedPrompts.map(\.pdfURLs) == [[], [file], []])
         #expect(model.queuedPrompts.allSatisfy(\.isLocallyPaused))
+        model.steerQueuedPrompt(ids[0])
+        model.sendQueuedPromptNow(ids[1])
+        #expect(model.queuedPrompts.map(\.id) == ids)
+        model.queuedPrompts.append(QueuedPrompt(sessionID: "owner", text: "Other", images: [], profileID: "other"))
+        model.setLocalPause(true)
+        #expect(model.currentSessionQueuedPrompts.map(\.id) == ids)
+        #expect(model.queuedPrompts.last?.isLocallyPaused == false)
         #expect(!model.replaceLocalPrompt(edit, text: "Stale"))
         let next = LocalPromptEdit(model.queuedPrompts[1])
         model.removeQueuedPrompt(next.id)

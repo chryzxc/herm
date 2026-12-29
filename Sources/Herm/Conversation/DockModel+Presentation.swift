@@ -263,8 +263,7 @@ extension DockModel {
     }
 
     var currentSessionQueuedPrompts: [QueuedPrompt] {
-        guard let queuedPromptSessionID else { return [] }
-        return queuedPrompts.filter { $0.sessionID == queuedPromptSessionID }
+        queuedPrompts.filter { ownsLocalPrompt(session: $0.sessionID, profile: $0.profileID) }
     }
 
     /// Approval requests arrive on the shared gateway stream, including while
