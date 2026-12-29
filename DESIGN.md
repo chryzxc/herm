@@ -5961,6 +5961,23 @@ badges reuse the same ancestor status index until the working-tree snapshot chan
 
 ### Artifacts
 
+Open Atlas in the fullscreen header for a temporary board of the active profile's
+indexed chats and outputs. The project picker filters the library, not existing
+cards. Drag the background to pan or a card to move it. Ordered selection drives
+clusters, region notes, links, comparison and draft attachments. Solid arrows
+show recorded relationships; dashed arrows are manual. Only successful branch
+actions observed during this run provide parent references. Never infer a fork
+from similar text. Alternative titles are local to the board.
+
+Sources shows linked excerpts, support and contradiction, and findings still
+missing citations. Shelf groups recorded revisions in filmstrips. Expanding a
+thumbnail returns focus on close and skips motion with Reduce Motion. Compare
+shares one scroll and zoom space for both layers. A review pin belongs to the
+ordered pair and layout. Draft review shows citations, selected references and
+notes before opening a new chat, without sending. Generated revisions carry
+their source digest; plain file paths and URLs are live references, not snapshots.
+Closing the board discards its arrangement, local names, notes and pins.
+
 The fullscreen Artifacts destination is a two-pane output browser. Its fixed
 header and toolbar keep search, type scope, counts, and refresh visible while a
 lazy newest-first results list drives a selected detail pane. Images use an
