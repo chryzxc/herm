@@ -6970,6 +6970,11 @@ Timeline uses compact 36pt bot faces and shows bot context only after selection.
 
 ### Integrations workspace
 
+Skills → Knowledge opens the selected profile’s learning graph. Keep connections
+inside that scope. Different values for the same explicit key are review hints,
+not findings. Flags last only for this visit. Open fingerprinted memories in
+the separate correction editor and reload after an acknowledged change.
+
 The Models & tools settings link directly from the installed Skills and MCP
 inventories to their respective Integrations categories. The workspace’s
 gateway and profile selectors identify the configuration being managed.

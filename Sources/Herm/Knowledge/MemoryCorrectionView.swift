@@ -2,6 +2,9 @@ import SwiftUI
 
 struct MemoryCorrectionView: View {
     let service: HermesWorkflowRPC
+    var target: WorkflowMemoryEntry?
+    var didChange: (() -> Void)?
+    @State private var expanded = false
     @State private var entries: [WorkflowMemoryEntry] = []
     @State private var selected: WorkflowMemoryEntry?
     @State private var content = ""
@@ -9,10 +12,11 @@ struct MemoryCorrectionView: View {
     @State private var pending = false
     @State private var confirmation: String?
     var body: some View {
-        DisclosureGroup("Correct a memory entry") {
+        DisclosureGroup("Correct a memory entry", isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 10) {
-                DockAsyncButton("Load memory entries") { await load() }.buttonStyle(.dockCompact).disabled(
-                    pending)
+                if target == nil {
+                    DockAsyncButton("Load memory entries") { await load() }.buttonStyle(.dockCompact).disabled(pending)
+                }
                 ForEach(entries) { entry in
                     DockAsyncButton(entry.label) { await inspect(entry) }.buttonStyle(.dockCompact).disabled(
                         pending)
@@ -36,6 +40,12 @@ struct MemoryCorrectionView: View {
             }.dockPadding(.top, 8)
         }.dockFont(.body)
             .disclosureGroupStyle(DockDisclosureGroupStyle())
+            .task(id: target?.id) {
+                if let target {
+                    expanded = true
+                    await inspect(target)
+                }
+            }
             .onDisappear {
                 content = ""
                 selected = nil
@@ -77,6 +87,7 @@ struct MemoryCorrectionView: View {
         defer { pending = false }
         do {
             let text = try await service.memoryDetail(entry.id)
+            guard !Task.isCancelled else { return }
             selected = entry
             content = text
             status = nil
@@ -92,8 +103,8 @@ struct MemoryCorrectionView: View {
             try await service.correctMemory(selected.id, content: remove ? nil : content)
             self.selected = nil
             content = ""
-            entries = try await service.memoryEntries()
             status = "Memory change acknowledged."
+            if let didChange { didChange() } else { entries = try await service.memoryEntries() }
         } catch {
             status = HermesDiagnosticsService.safeSummary(error.localizedDescription)
             DockActionErrorCenter.shared.report(
