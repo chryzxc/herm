@@ -14,6 +14,7 @@ extension DockThemePalette {
 }
 
 struct SessionNavConversationSessionRow: View, Equatable {
+    @Environment(\.hidesChatPreviews) private var hidesChatPreviews
     let session: HermesSession
     let isSelected: Bool
     let isProjectLinked: Bool
@@ -95,7 +96,7 @@ struct SessionNavConversationSessionRow: View, Equatable {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(badge.accessibilityLabel)
             }
-            if let preview = session.displayPreview {
+            if !hidesChatPreviews, let preview = session.displayPreview {
                 Text(preview)
                     .dockFont(.metadata)
                     .foregroundStyle(style.secondaryText)
@@ -160,6 +161,7 @@ struct ProjectDisclosureState: Equatable {
 }
 
 struct SessionNavProjectList: View {
+    @AppStorage("herm.chats.projectAccents") private var projectAccents = true
     let groups: [SessionNavConversationGroup]
     let order: ChatProjectOrder
     @Binding var sort: ChatListSort
@@ -231,6 +233,8 @@ struct SessionNavProjectList: View {
         let isCollapsed = disclosureState.isCollapsed(
             projectID: group.id, isEmpty: sessionCount == 0 && group.sessions.isEmpty)
         let isCreatingHere = creatingProjectPath != nil && creatingProjectPath == group.projectPath
+        let lead = SessionAttentionPolicy.projectLead(group.sessions) { sessionStatuses[$0.id] ?? .none }
+        let reason = isCollapsed ? lead?.reason : nil
         let toggle: () -> Void = {
             withAnimation(reduceMotion ? nil : .dockEase(duration: 0.18)) {
                 disclosureState.toggle(projectID: group.id)
@@ -242,7 +246,7 @@ struct SessionNavProjectList: View {
                     .frame(width: 12)
                 DockIcon(
                     .folder, size: 15,
-                    color: DockAccentColor.identity(for: group.title).color
+                    color: projectAccents ? DockAccentColor.identity(for: group.title).color : style.secondaryText
                 )
                 .frame(width: 16)
                 Text(group.title)
@@ -252,11 +256,15 @@ struct SessionNavProjectList: View {
                     .truncationMode(.middle)
                     .layoutPriority(1)
                 Spacer(minLength: 0)
+                if let reason {
+                    Text(reason).dockFont(.metadata).foregroundStyle(Color.dockWarning).lineLimit(1)
+                }
             }
             .dockPadding(.leading, 8)
             .dockPadding(.trailing, 8)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .chatProjectDisclosure(title: group.title, expanded: !isCollapsed, toggle: toggle)
+            .chatProjectDisclosure(title: reason.map { "\(group.title), \($0), \(sessionCount)" } ?? group.title,
+                expanded: !isCollapsed, toggle: toggle)
             .focused($focusedProjectControl, equals: "disclosure:\(group.id)")
             .layoutPriority(1)
 
@@ -352,7 +360,7 @@ struct SessionNavProjectList: View {
                 .dockPadding(.leading, 12)
             } else {
                 let sessions = disclosureState.visibleSortedSessions(
-                    group.sessions, projectID: group.id, limit: sessionLimit)
+                    SessionAttentionPolicy.revealing(lead?.index, in: group.sessions), projectID: group.id, limit: sessionLimit)
                 ForEach(sessions, id: \.[sidebarSection: group.id]) { session in
                     sessionRow(session, group: group).dockPadding(.leading, DockSpacing.tight)
                 }
@@ -551,6 +559,9 @@ private struct SessionModelIcon: View {
 /// A conversation that belongs to a Bot: avatar on the left and a tinted card
 /// so it reads differently from the selected Bot's own conversations.
 struct SessionNavBotSessionRow: View, Equatable {
+    @Environment(\.hidesChatPreviews) private var hidesChatPreviews
+    @Environment(\.sidebarPreview) private var sidebarPreview
+    @State private var hoveringPreview = false
     @Environment(\.sidebarPickerProfileID) private var pickerProfileID
     @FocusState private var rowFocused: Bool
     let session: HermesSession
@@ -599,7 +610,7 @@ struct SessionNavBotSessionRow: View, Equatable {
                             .fixedSize()
                     }
                 }
-                let preview = session.displayPreview
+                let preview = hidesChatPreviews ? nil : session.displayPreview
                 HStack(spacing: 6) {
                     if let gatewayName { SessionGatewayIcon(name: gatewayName, isLocal: isLocalGateway) }
                     if let preview {
@@ -633,6 +644,16 @@ struct SessionNavBotSessionRow: View, Equatable {
             return .handled
         }
         .sessionPaneDraggable(SessionPaneDrag(session: session))
+        .onHover { hoveringPreview = $0 }
+        .background {
+            if hoveringPreview, !hidesChatPreviews, let summary = sidebarPreview?(nil, session, sessionStatus) {
+                DockHoverTipAnchor(
+                    text: summary.lines.joined(separator: "\n"), edge: .trailing, gap: 8, hovering: true,
+                    preview: DockHoverTipPreview(contentID: AnyHashable(summary), content: AnyView(
+                        SessionRowHoverCard(session: session, ownerBot: bot, ownerAvatar: imageData,
+                            gatewayName: gatewayName, isLocalGateway: isLocalGateway, status: sessionStatus, summary: summary))))
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(gatewayName.map { "\(bot.name) agent chat, Gateway: \($0)" } ?? "\(bot.name) agent chat")
         .dockTapAction(perform: onOpen)
@@ -641,6 +662,9 @@ struct SessionNavBotSessionRow: View, Equatable {
 }
 
 struct SessionNavSidebarSessionRow: View, Equatable {
+    @Environment(\.hidesChatPreviews) private var hidesChatPreviews
+    @Environment(\.sidebarPreview) private var sidebarPreview
+    @State private var visibilityError: String?
     @Environment(\.sidebarPickerProfileID) private var pickerProfileID
     let session: HermesSession
     let selectedSessionID: String?
@@ -738,6 +762,8 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         if marker?.until == nil || sessionStatus.requiresInput || session.isHidden { visibleSessionRow }
     }
     @Environment(\.reminderScope) private var reminderScope
+    @State private var choosingWake = false
+    @State private var wakeDate = Date()
     private var marker: SidebarReminders.Marker? {
         guard gatewayID == nil, let scope = reminderScope else { return nil }
         return scope.store.markers[scope.key(session)]
@@ -751,12 +777,21 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         let source = session.sourceBadgeTitle
         let time = session.lastUpdatedAt.map { SidebarSessionTime.short($0) }
         let detail = SessionRowDetail.text(
-            title: session.displayTitle, preview: session.displayPreview, status: sessionStatus,
+            title: session.displayTitle, preview: hidesChatPreviews ? nil : session.displayPreview, status: sessionStatus,
             messageCount: session.messageCount)
         VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
             titleLine(time: time)
             HStack(spacing: 5) {
-                if !isEditingTitle {
+                if let renameError, isEditingTitle {
+                    Text(renameError).dockFont(.metadata).foregroundStyle(Color.dockWarning)
+                    Button("Cancel") { cancelRename() }.buttonStyle(.dockLink)
+                } else if let visibilityError, !isEditingTitle {
+                    Text(visibilityError).dockFont(.metadata).foregroundStyle(Color.dockWarning)
+                    Button("Dismiss") { self.visibilityError = nil }.buttonStyle(.dockLink)
+                } else if sessionStatus == .failed, !isEditingTitle {
+                    Text("Failed").dockFont(.metadata).foregroundStyle(Color.dockWarning)
+                    Button("Review chat") { openMarkedSession() }.buttonStyle(.dockLink)
+                } else if !isEditingTitle {
                     // Pills sit close together as one cluster; the detail keeps a wider gap.
                     let showsOwner = ownerBot.map { $0.id != pickerProfileID } ?? false
                     let modelMark = session.modelName.flatMap { ProviderMark.listImage(modelName: $0) }
@@ -834,6 +869,18 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .opacity(isDeleting ? 0.5 : 1)
         .onHover { isHovered = $0 }
         .overlay { DockRowContextMenu(hovering: isHovered) { contextActions } }
+        .dockPopover(isPresented: $choosingWake, arrowEdge: .trailing) {
+            if let scope = reminderScope {
+                VStack(alignment: .leading, spacing: 10) {
+                    DatePicker("Wake at", selection: $wakeDate, in: Date()...)
+                    Button("Snooze until \(SidebarReminderSchedule.label(wakeDate))") {
+                        guard wakeDate > Date() else { return }
+                        choosingWake = false
+                        scope.schedule(scope.key(session), until: wakeDate)
+                    }.buttonStyle(.dockPrimary).disabled(wakeDate <= Date())
+                }.dockPadding(12).dockMenuSurface()
+            }
+        }
         .onChange(of: isEditingTitle) { _, editing in
             if editing {
                 titleDraft = session.displayTitle
@@ -917,9 +964,11 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     }
 
     private var hoverAnchor: some View {
+        let summary = hidesChatPreviews ? SidebarResultPreview() : sidebarPreview?(gatewayID, session, sessionStatus)
+            ?? SidebarResultPreview(result: session.displayPreview)
         let tooltip = [
             session.displayTitle, gatewayName, ownerBot?.name, session.sourceBadgeTitle, session.modelName,
-            repositoryName, session.displayPreview,
+            repositoryName, summary.lines.joined(separator: "\n"),
         ]
         .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty }
@@ -933,7 +982,8 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             content: AnyView(
                 SessionRowHoverCard(
                     session: session, ownerBot: ownerBot, ownerAvatar: ownerAvatar, gatewayName: gatewayName,
-                    isLocalGateway: isLocalGateway, repositoryName: repositoryName, status: sessionStatus)))
+                    isLocalGateway: isLocalGateway, repositoryName: repositoryName, status: sessionStatus,
+                    summary: summary)))
         return DockHoverTipAnchor(text: tooltip, edge: .trailing, gap: 8, hovering: true, preview: preview)
     }
 
@@ -998,10 +1048,19 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             }
             if !sessionStatus.requiresInput {
                 Button("Snooze for one hour", icon: .alarm) {
-                    scope.store.snooze(key, until: Date().addingTimeInterval(3600))
+                    scope.schedule(key, until: Date().addingTimeInterval(3600))
                 }
                 Button("Snooze for one day", icon: .calendar) {
-                    scope.store.snooze(key, until: Calendar.current.date(byAdding: .day, value: 1, to: Date()))
+                    scope.schedule(key, until: Calendar.current.date(byAdding: .day, value: 1, to: Date()))
+                }
+                if let morning = SidebarReminderSchedule.tomorrowMorning(after: Date()) {
+                    Button("Tomorrow morning · \(SidebarReminderSchedule.label(morning))", icon: .alarm) {
+                        scope.schedule(key, until: morning)
+                    }
+                }
+                Button("Choose date and time…", icon: .calendar) {
+                    wakeDate = Date().addingTimeInterval(3600)
+                    choosingWake = true
                 }
             }
         }
@@ -1024,7 +1083,10 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         if let onToggleHidden {
             Button(presentation.visibilityTitle, icon: session.isHidden ? .eye : .eyeSlash) {
                 Task { @MainActor in
-                    _ = await onToggleHidden(session, !session.isHidden)
+                    visibilityError = nil
+                    if !(await onToggleHidden(session, !session.isHidden)) {
+                        visibilityError = session.isHidden ? "Restore failed" : "Archive failed"
+                    }
                 }
             }
             .disabled(isUpdatingVisibility || isDeleting)
@@ -1066,7 +1128,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             if succeeded {
                 isEditingTitle = false
             } else {
-                renameError = "Could not rename. Try again."
+                renameError = "Rename failed. Edit the title."
                 titleFieldFocused = true
             }
         }

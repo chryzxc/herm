@@ -2260,6 +2260,8 @@ The While quiet header pairs a back arrow with the retained count. Two-line rows
 show status, a gateway- and profile-matched chat title or short chat reference,
 profile and event detail, and the event time or date. Only actionable rows show
 a chevron. Keep the full reference in help and accessibility text.
+Stack repeated updates from the same gateway, profile, board and source. Show newest first. Expanding
+a stack changes no read state, and opening a child reviews only that event under its normal read rules.
 
 The digest replaces the preview body and keeps its surrounding slots. It holds
 at most 50 origin/event references and an overflow count, persisted with quiet
@@ -2667,10 +2669,12 @@ its scroll position. Open chat columns reflow during the drag on separate ticks.
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
 
 Below search, group the sliders icon, current view name, and down caret into one compact, unboxed menu on the left. Keep 10pt of horizontal padding on each side inside the hover area. Align the view actions on the right.
-The menu defaults to All, restores the saved view, and offers All, Inbox, Agents & Groups, Sessions only,
+The menu defaults to All, restores the saved view, and offers All, Inbox, Done, Agents & Groups, Sessions only,
 Projects only, and Runs. Selecting a view clears search and exits
 Pinned. Use an icon-only pin with a tooltip and accessible name in Inbox, Sessions only, and Projects only.
 Use overlapping chat bubbles for All in the menu. Reserve the four-square grid for Chat tiles.
+Done filters loaded conversations to read, idle history with a seen time covering the last update. New
+activity removes the match. Switch to Inbox for the unfiltered list. Neither view archives chats or changes files.
 Anchor transient bot activity near the lower edge of search. Stack notices downward
 across gateways and clip the overlay to the session pane, clear of the window toolbar.
 In All, stack independently scrolling sections with sticky, draggable Pinned, Recents, Agents & Groups, Projects, and Automations headers. Keep each header outside its scroll viewport so Glass clips rows at the edge without fading a whole folder or directory. Omit gateway headings in All and show directory rows regardless of gateway collapse state in Agents & Groups. Start with Recents expanded and Automations collapsed. Keep actions in each expanded header. Drag the boundary below an expanded section to resize it (row-resize cursor); the next sections share what is left and always keep their headers. Double-click the boundary to return to the automatic split. Resized heights persist.
@@ -2681,6 +2685,11 @@ Use underlined 11pt metadata text for Chats pagination links, brightening to pri
 Inbox, Sessions only, and Projects only offer the layout menu beside Pinned.
 Hide the layout menu during search and in Pinned. Group the switcher menu under Agent layout and Agent order.
 In Projects only, put Sort, Add, and Refresh in the view toolbar alongside the pin.
+Keep the folder and project name together on every gateway. The chat view menu can switch all folders
+to neutral ink. Its chat completion menu mutes one gateway on this Mac for one hour and shows the local
+expiry alongside Unmute. This never silences decisions or failures.
+Collapsed project folders show the most urgent loaded request beside their count. Opening the folder
+puts that chat first, even beyond the first page, without expanding other folders or changing saved order.
 In All and Projects only, drag the project icon or name within its gateway. Dim the source, show a folder preview, and mark the insertion edge. Use folder spring motion unless Reduce Motion is enabled. A successful move switches to Manual order from the visible order. Clicking toggles disclosure. Keep trailing actions outside the drag target. Preserve hidden profile positions and keep session ordering independent.
 Newest first uses the newest loaded session in each project without fetching collapsed histories. Show the agent-filtered project tree directly below the picker, with a disclosure for each folder. Switching between Horizontal list, Agent picker,
 and Agent rail preserves the view. Default to the horizontal list. Keep it pinned above the
@@ -2700,15 +2709,26 @@ matching sessions and that agent’s message headers on the same gateway. Keep u
 and activity marks visible. Align agent and group timestamps at the trailing edge.
 Use 14pt glyphs in 28pt square targets with 2pt spacing for trailing Chats view actions. Share the bare icon hover treatment and horizontal ellipsis. Fill the pin when Pinned is active.
 In Inbox, show conversations directly without a Recents heading, count, or disclosure.
+Snooze a primary chat for an hour, a day, tomorrow at 9 AM local time, or a chosen future date and time.
+Show the deadline with Undo. In Snoozed, order by earliest deadline, include the profile, session ID and
+time left, and offer Wake now. The reminder context menu can add another hour. Neither waking nor undoing changes the unread flag. Fresh decisions and
+failures wake their own chat; reconnect replay does not.
 Place Mark all as read and Refresh before the pin and layout controls in the Inbox toolbar.
 With an agent selected, show Main chat above the list and keep both actions in its context menu.
 Offer Open main chat in the horizontal avatar context menu.
+Session hover reads only the cached reply, delivered filename and current question or failure. Hide session
+previews removes this content from rows and hover help. Hover never acknowledges the chat. Review chat
+opens a failed session without sending anything. Rename and archive errors stay beside the affected row.
 Drag an avatar or its label horizontally to reorder it without selecting it. Keep the lifted item under the pointer as neighbors
 move. Holding at either horizontal edge scrolls the list. Share the rail’s
 per-gateway and All gateways orders, including VoiceOver adjustments.
 The picker replaces the list in the same area and
 filters by agent. Keep a selected agent visible with a clear action across views.
 The rail replaces both inline presentations. Show Needs you above the menu only for actionable requests.
+Stack live requests by urgency across connected gateways. The collapsed stack names the highest priority
+reason; opening it reveals that child first. Emphasize a new count once unless Reduce Motion is on.
+Next decision cycles through live rows. Confirm the remote host before navigating, recheck the destination
+and never submit a reply or decision. Opening one item leaves the other requests in place.
 Use a filled amber warning triangle and a matching count beside Needs you. Align request avatars under the triangle and titles under the heading. Keep the reason and agent on a separate line. Leave space around the divider above the view menu.
 
 In Agents & Groups, mix folders, rooms, and agents at the top level per gateway.

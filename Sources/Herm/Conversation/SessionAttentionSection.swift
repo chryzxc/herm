@@ -4,6 +4,11 @@ struct SessionAttentionSection<Content: View>: View {
     let count: Int
     @Binding var expanded: Bool
     let style: DockThemePalette
+    var priorityReason: String?
+    var destinations: [GatewaySessionReference] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var emphasized = false
+    @State private var previous = Set<GatewaySessionReference>()
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -19,8 +24,11 @@ struct SessionAttentionSection<Content: View>: View {
                     Text("Needs you").dockFont(.navigation, weight: .semibold)
                     Text("\(count)").monospacedDigit()
                         .dockStatusPill(tint: style.fill(.amber), compact: true)
+                        .scaleEffect(emphasized && !reduceMotion ? 1.15 : 1)
+                        .animation(reduceMotion ? nil : .dockEase(duration: 0.18), value: emphasized)
                     Spacer(minLength: 0)
-                    Text("All agents").dockFont(.metadata).foregroundStyle(style.metadataText)
+                    Text(expanded ? "All agents" : priorityReason ?? "All agents")
+                        .dockFont(.metadata).foregroundStyle(style.metadataText)
                     DockIcon(.caretRight, size: 10, color: style.metadataText)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
@@ -44,6 +52,16 @@ struct SessionAttentionSection<Content: View>: View {
         .dockPadding(.horizontal, 8)
         .dockPadding(.top, 4)
         .dockPadding(.bottom, 8)
+        .task(id: Set(destinations)) {
+            emphasized = false
+            let current = Set(destinations)
+            let added = !current.isSubset(of: previous)
+            previous = current
+            guard !reduceMotion, added else { return }
+            emphasized = true
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            emphasized = false
+        }
     }
 }
 

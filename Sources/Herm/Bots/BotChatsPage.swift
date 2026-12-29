@@ -571,6 +571,7 @@ struct BotSidebarHighlight: ViewModifier {
 }
 
 struct BotChatSidebarRowLabel: View {
+    @Environment(\.hidesChatPreviews) private var hidesChatPreviews
     let bot: BotSummary
     let avatar: Data?
     let style: DockThemePalette
@@ -654,10 +655,12 @@ struct BotChatSidebarRowLabel: View {
                             .fixedSize()
                     }
                 }
-                Text(BotRosterPresentation.chatPreview(bot.chat?.preview))
-                    .dockFont(.metadata)
-                    .foregroundStyle(style.metadataText)
-                    .lineLimit(isScoped ? 2 : 1)
+                if !hidesChatPreviews {
+                    Text(BotRosterPresentation.chatPreview(bot.chat?.preview))
+                        .dockFont(.metadata)
+                        .foregroundStyle(style.metadataText)
+                        .lineLimit(isScoped ? 2 : 1)
+                }
             }
         }
         .dockPadding(.leading, isScoped ? 0 : DockSidebarListMetrics.rowLeadingWithAvatar)

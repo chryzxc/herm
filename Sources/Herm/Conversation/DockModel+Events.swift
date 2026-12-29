@@ -245,6 +245,9 @@ extension DockModel {
             }
             return
         }
+        let approvalID = type == "approval.request" ? eventSessionID.flatMap {
+            pendingApprovalsBySessionID[$0]?.presentation.requestID
+        } : nil
         if type == "approval.request", !capturePendingApproval(event) { return }
         if settlesTurn, matchesSelection == true {
             currentTurnRuntimeID = nil
@@ -358,8 +361,25 @@ extension DockModel {
                 completionRowID: completionRow)
         }
         if storedTranscriptAttach == nil { captureObservedKanbanTaskIDs(type: type, params: params) }
+        let asks = type == "clarification.request" || type == "clarify.request"
+        let previousQuestion = asks ? eventSessionID.flatMap { pendingClarificationsBySessionID[$0] } : nil
         capturePendingClarification(type: type, params: params)
         eventRouter.route(event)
+        if !isStoredSelection, secondaryGatewaySettings == nil, failed || type == "approval.request" || asks,
+            let owner = eventSessionID, acceptsCanonicalOwner(owner), let profile = canonicalProfile(owner),
+            !asks || previousQuestion != pendingClarificationsBySessionID[owner],
+            approvalID == nil || approvalID != pendingApprovalsBySessionID[owner]?.presentation.requestID
+        {
+            var key = SidebarReminders.Key(
+                gateway: gatewaySettings.id, scope: .init(profileID: profile, resourceID: rowSessionID(owner)))
+            // Older launch-profile rows can lack a profile, unlike the event inventory.
+            if profile == "default", profileScopeID == nil, SidebarReminders.shared.markers[key] == nil {
+                key = .init(gateway: key.gateway, scope: .init(profileID: nil, resourceID: key.scope.resourceID))
+            }
+            SidebarReminders.shared.wakeForDecision(
+                key, at: dateValue(params["timestamp"]) ?? dateValue(noticePayload["timestamp"]) ?? Date(),
+                replayed: params["herm_trace_replayed"] as? Bool == true)
+        }
         reconcileDirectBotLifecycle(type: type, params: params)
         if interruptionCoordinator != nil, let owner = eventSessionID,
             secondaryGatewaySettings != nil || matchesSelection != true
