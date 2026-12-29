@@ -80,7 +80,9 @@ struct SessionSubagentMap: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     statusMenu(category, count: visible.count)
-                    Button { showsNetwork = true } label: {
+                    Button {
+                        showsNetwork = true
+                    } label: {
                         DockIcon(.usersThree, size: 15, color: .dockSecondaryText)
                             .frame(width: 28, height: 28).contentShape(Rectangle())
                     }

@@ -421,9 +421,11 @@ struct SessionSubagentJournal: View {
                 if let key = archiveKey {
                     Button("Open worker conversation") { conversationKey = key }
                         .buttonStyle(.dockLink)
-                        .popover(isPresented: Binding(
-                            get: { conversationKey == key }, set: { if !$0 { conversationKey = nil } }
-                        )) {
+                        .popover(
+                            isPresented: Binding(
+                                get: { conversationKey == key }, set: { if !$0 { conversationKey = nil } }
+                            )
+                        ) {
                             conversation(key).dockPadding(14).frame(width: 420, height: 360).dockMenuSurface()
                         }
                         .onChange(of: key) { _, _ in conversationKey = nil }

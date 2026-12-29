@@ -114,7 +114,9 @@ private struct AgentGridCard: View {
         .help("Open \(bot.name)")
         .accessibilityLabel(gatewayName.map { "Open \(bot.name) on \($0)" } ?? "Open \(bot.name)")
         .overlay(alignment: .bottomTrailing) {
-            Button { showsProfile = true } label: {
+            Button {
+                showsProfile = true
+            } label: {
                 DockIcon(.info, size: 14, color: .dockSecondaryText)
                     .frame(width: 28, height: 28).contentShape(Rectangle())
             }

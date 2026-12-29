@@ -482,12 +482,13 @@ struct SessionTraceCanvas: View {
     }
 
     private func failurePath(_ id: String) -> some View {
-        let events = currentTurn?.rows.map { row in
-            SessionFailurePath.Event(
-                id: row.id, parent: row.parentID, title: row.title, failed: row.failed,
-                start: row.timing == .unavailable ? nil : row.start,
-                end: row.timing == .unavailable ? nil : row.end)
-        } ?? []
+        let events =
+            currentTurn?.rows.map { row in
+                SessionFailurePath.Event(
+                    id: row.id, parent: row.parentID, title: row.title, failed: row.failed,
+                    start: row.timing == .unavailable ? nil : row.start,
+                    end: row.timing == .unavailable ? nil : row.end)
+            } ?? []
         return ScrollView {
             if let path = SessionFailurePath(id: id, events: events) {
                 SessionFailurePathView(

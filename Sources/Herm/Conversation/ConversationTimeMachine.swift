@@ -35,8 +35,10 @@ struct ConversationMoment {
     }
 
     var tracks: [String] {
-        [chat, agents.joined(separator: ", "), steps.map(\.label).joined(separator: "\n"),
-            files.joined(separator: "\n"), outputs.joined(separator: "\n")]
+        [
+            chat, agents.joined(separator: ", "), steps.map(\.label).joined(separator: "\n"),
+            files.joined(separator: "\n"), outputs.joined(separator: "\n"),
+        ]
     }
 
     var hasFailure: Bool { error || steps.contains(where: \.failed) }
@@ -82,15 +84,18 @@ struct ConversationTimeMachine<TileStyle: ButtonStyle>: View {
                 if unavailable { Text("This turn is no longer loaded.") }
                 filmstrip
                 if frames.count > 1 {
-                    Slider(value: Binding(
-                        get: { Double(position) }, set: { position = Int($0.rounded()) }
-                    ), in: 0...Double(frames.count - 1), step: 1)
+                    Slider(
+                        value: Binding(
+                            get: { Double(position) }, set: { position = Int($0.rounded()) }
+                        ), in: 0...Double(frames.count - 1), step: 1
+                    )
                     .accessibilityLabel("Recorded message").accessibilityValue("\(position + 1) of \(frames.count)")
                 }
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        ConversationTracks(current: current, position: position, baseline: baseline,
+                        ConversationTracks(
+                            current: current, position: position, baseline: baseline,
                             previous: baseline.map { frames[$0].read() })
                         if current.hasFailure { ConversationFailureTrace(moment: current) }
                     }
@@ -109,7 +114,9 @@ struct ConversationTimeMachine<TileStyle: ButtonStyle>: View {
                     ForEach(frames.indices, id: \.self) { index in
                         let frame = frames[index]
                         let moment = frame.read()
-                        Button { position = index } label: {
+                        Button {
+                            position = index
+                        } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("\(position == index ? "▸ " : "")\(index + 1)  \(frame.label)")
                                     .fontWeight(position == index ? .semibold : .regular).lineLimit(1)

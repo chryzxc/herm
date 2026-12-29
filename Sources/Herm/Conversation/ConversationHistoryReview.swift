@@ -30,7 +30,10 @@ struct ConversationHistoryReview: Identifiable {
         if message.role == .hermes {
             let segments = ChatMediaSegment.prepared(
                 messageID: message.id, revision: message.contentRevision, text: message.text, activity: safeCalls)
-            outputs = segments.compactMap { if case .media(let path) = $0 { return path }; return nil }
+            outputs = segments.compactMap {
+                if case .media(let path) = $0 { return path }
+                return nil
+            }
             outputs += message.attachmentURLs.map(\.lastPathComponent)
             if !message.images.isEmpty { outputs.append("Images: \(message.images.count)") }
             if let summary = TurnOutcomes(safeCalls).summary { outputs.append(summary) }
@@ -38,11 +41,12 @@ struct ConversationHistoryReview: Identifiable {
             files += message.attachmentURLs.map(\.lastPathComponent)
         }
         var seen = Set<String>()
-        let agents = ([message.botDisplayName ?? message.botProfileID].compactMap { $0 }
-            + calls.flatMap { [$0.agentID].compactMap { $0 } + ($0.startedSubagentIDs ?? []) })
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        let author = [message.botDisplayName ?? message.botProfileID].compactMap { $0 }
+        let workers = calls.flatMap { [$0.agentID].compactMap { $0 } + ($0.startedSubagentIDs ?? []) }
+        let agents = (author + workers).filter { !$0.isEmpty && seen.insert($0).inserted }
         let steps = calls.map { call in
-            let reason = call.didFail && call.outputRisk == nil
+            let reason =
+                call.didFail && call.outputRisk == nil
                 ? call.resultNote ?? call.evidence?.failureTail.last : nil
             return ConversationMoment.Step(
                 name: call.name, outcome: call.isComplete ? call.traceOutcome : nil, agent: call.agentID,

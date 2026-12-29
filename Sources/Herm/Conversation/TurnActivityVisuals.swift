@@ -483,7 +483,11 @@ private struct SubagentWorkerRow: View, Equatable {
             let _ = evaluation?("subagent-row", 0)
         #endif
         if let workspace {
-            Button { inspecting = true } label: { row }
+            Button {
+                inspecting = true
+            } label: {
+                row
+            }
             .buttonStyle(.dockHover)
             .help("Inspect this worker")
             .popover(isPresented: $inspecting) {
@@ -511,12 +515,13 @@ private struct SubagentWorkerRow: View, Equatable {
     private var row: some View {
         let record = RichHostActionRouter.ResolvedRecord(subagent: worker) {}
         let group = SessionSubagentJournalProjection.Group(worker)
-        let state: DockStatusIconState = switch group {
-        case .blocked: .blocked
-        case .waiting: .pending
-        case .cancelled, .interrupted: .closed
-        default: record.status ?? .unknown
-        }
+        let state: DockStatusIconState =
+            switch group {
+            case .blocked: .blocked
+            case .waiting: .pending
+            case .cancelled, .interrupted: .closed
+            default: record.status ?? .unknown
+            }
         let title = worker.name ?? SessionTraceProjection.taskTitle(worker.goal)
         let detail = DockModel.safeUserDiagnostic(record.detail)
         return HStack(alignment: .top, spacing: DockSpacing.control) {

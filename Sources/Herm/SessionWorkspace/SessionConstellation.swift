@@ -33,7 +33,9 @@ struct SessionConstellation: View {
     }
 
     enum Origin: Hashable {
-        case worker(String), call(String), unlinked
+        case worker(String)
+        case call(String)
+        case unlinked
     }
 
     struct Cluster: Identifiable {
@@ -49,11 +51,12 @@ struct SessionConstellation: View {
         return nodes.compactMap { node in
             let key = node.origin
             guard seen.insert(key).inserted, let children = buckets[key] else { return nil }
-            let source: String? = switch key {
-            case .worker(let id): names[id] ?? "Worker \(id)"
-            case .call(let id): "Call \(id)"
-            case .unlinked: nil
-            }
+            let source: String? =
+                switch key {
+                case .worker(let id): names[id] ?? "Worker \(id)"
+                case .call(let id): "Call \(id)"
+                case .unlinked: nil
+                }
             return Cluster(id: key, source: source, nodes: children)
         }
     }
@@ -81,12 +84,17 @@ struct SessionConstellation: View {
             }
             ForEach(Self.groups(nodes)) { cluster in
                 Divider()
-                DisclosureGroup(isExpanded: Binding(
-                    get: { !folded.contains(cluster.id) },
-                    set: { if $0 { folded.remove(cluster.id) } else { folded.insert(cluster.id) } }
-                )) {
+                DisclosureGroup(
+                    isExpanded: Binding(
+                        get: { !folded.contains(cluster.id) },
+                        set: { if $0 { folded.remove(cluster.id) } else { folded.insert(cluster.id) } }
+                    )
+                ) {
                     ForEach(cluster.nodes) { node in
-                        Button { select(node.id) } label: {
+                        let prefix = cluster.source.map { "From \($0) to " } ?? ""
+                        Button {
+                            select(node.id)
+                        } label: {
                             HStack(spacing: 8) {
                                 if cluster.source != nil { Text("↳").accessibilityHidden(true) }
                                 Text(node.title).lineLimit(2)
@@ -96,7 +104,7 @@ struct SessionConstellation: View {
                             .frame(minHeight: 28).contentShape(Rectangle())
                         }
                         .help("Inspect \(node.title) (\(node.id))")
-                        .accessibilityLabel("\(cluster.source.map { "From \($0) to " } ?? "")\(node.title), \(node.status)")
+                        .accessibilityLabel("\(prefix)\(node.title), \(node.status)")
                     }
                 } label: {
                     Text("\(cluster.source ?? "No reported parent") (\(cluster.nodes.count))")
@@ -109,8 +117,12 @@ struct SessionConstellation: View {
 
     @ViewBuilder private func endpoint(_ id: String) -> some View {
         if let node = nodes.first(where: { $0.id == id }) {
-            Button { select(id) } label: { Text(node.title).underline().lineLimit(2) }
-                .help("Inspect \(node.title) (\(id))")
+            Button {
+                select(id)
+            } label: {
+                Text(node.title).underline().lineLimit(2)
+            }
+            .help("Inspect \(node.title) (\(id))")
         } else {
             Text(id).lineLimit(2)
         }

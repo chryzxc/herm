@@ -265,13 +265,7 @@ struct ConversationTranscriptView: View, Equatable {
                             sessionID: snapshot.sessionID ?? "", isSearchPresented: $isShowingMessageSearch,
                             showsMap: showsMap, isLoadingHistory: snapshot.context.historyLoading,
                             searchHistory: { try await model.searchTranscript($0) },
-                            reviewHistory: snapshot.isPreview || snapshot.sessionID == nil ? nil : {
-                                guard model.sessionID == snapshot.sessionID, model.sessionTranscriptPreview == nil
-                                else { return }
-                                historyReview = ConversationHistoryReview(
-                                    owner: WorkspaceIdentity.session(model), messages: model.messages,
-                                    streamingID: model.streamingMessageIDForPresentation)
-                            },
+                            reviewHistory: reviewAction(snapshot),
                             onSelect: { jumpToMessage($0, proxy: proxy) }
                         )
                         .popover(item: $historyReview) { review in
@@ -337,6 +331,16 @@ struct ConversationTranscriptView: View, Equatable {
             coordinator.invalidate()
             coordinator.onScrollToBottom = nil
             source.suspend()
+        }
+    }
+
+    private func reviewAction(_ snapshot: ConversationTranscriptSnapshot) -> (() -> Void)? {
+        guard !snapshot.isPreview, let sessionID = snapshot.sessionID else { return nil }
+        return {
+            guard model.sessionID == sessionID, model.sessionTranscriptPreview == nil else { return }
+            historyReview = ConversationHistoryReview(
+                owner: WorkspaceIdentity.session(model), messages: model.messages,
+                streamingID: model.streamingMessageIDForPresentation)
         }
     }
 
