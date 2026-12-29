@@ -15,6 +15,7 @@ struct SharedDiffView: View {
     var projectPath: String?
     var reveal: DiffSearchMatch?
     @State private var hunkTarget: DiffSearchMatch?
+    @State private var workingHTML: String?
     @State private var expanded = false
     @State private var availableWidth: CGFloat = 0
     var comparison: DiffComparisonIdentity?
@@ -95,6 +96,7 @@ struct SharedDiffView: View {
             state.revisionNotes.register(path: path, identity: sourceIdentity)
         }
         .onChange(of: sourceIdentity) { _, value in
+            workingHTML = nil
             state.resetBlame()
             state.activeSourceIdentity = value
             state.contextPatch = nil
@@ -121,6 +123,19 @@ struct SharedDiffView: View {
             WorkspacePresentationStore.shared.saveReferences(state.viewport.metadata, identity: viewportIdentity)
         }
         .onChange(of: preferredSplit) { _, _ in state.splitOverride = nil }
+        .onChange(of: state.revisionNotes.revisit, initial: true) { _, id in
+            guard let id, let note = state.notes.first(where: { $0.id == id && $0.path == path }) else { return }
+            state.revisionNotes.revisit = nil
+            guard !document.isTruncated,
+                let match = note.anchorWindow?.unique(note.selection, in: document.lines), let first = match.first
+            else {
+                state.contextError =
+                    "No unique location. Select new lines to re-anchor this note:\n" + note.selection.excerpt
+                return
+            }
+            state.contextError = nil
+            jump(first.index)
+        }
         .onChange(of: patch) { _, _ in
             state.contextPatch = nil
             state.contextLines = 3
@@ -135,13 +150,24 @@ struct SharedDiffView: View {
             if let notice = document.fileNotice {
                 Text(notice).dockFont(.body).foregroundStyle(Color.dockSecondaryText).dockPadding(12)
             }
-            canvas
-                .frame(
-                    minHeight: expandedPresentation
-                        ? (reviewAccessory == nil ? 400 : 120)
-                        : min(520, max(100, CGFloat(document.lines.count) * 21 + 20)),
-                    maxHeight: expandedPresentation
-                        ? .infinity : min(520, max(100, CGFloat(document.lines.count) * 21 + 20)))
+            HStack(spacing: 0) {
+                canvas
+                if !hunks.isEmpty {
+                    DiffOverviewRuler(lines: document.lines, notes: Set(noteMarks.flatMap(\.lineIndexes)), jump: jump)
+                }
+                if let workingHTML {
+                    VStack {
+                        Text("Working copy · scripts and network disabled").dockFont(.metadata)
+                        WorkingCopyPreview(html: workingHTML).id(workingHTML)
+                    }.frame(maxWidth: .infinity)
+                }
+            }
+            .frame(
+                minHeight: expandedPresentation
+                    ? (reviewAccessory == nil ? 400 : 120)
+                    : min(520, max(100, CGFloat(document.lines.count) * 21 + 20)),
+                maxHeight: expandedPresentation
+                    ? .infinity : min(520, max(100, CGFloat(document.lines.count) * 21 + 20)))
             if let reviewAccessory {
                 if expandedPresentation {
                     ViewThatFits(in: .vertical) {
@@ -226,7 +252,6 @@ struct SharedDiffView: View {
         if state.showsBlame, let reason = state.blame.reason {
             Text(reason).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
         }
-        let hunks = document.lines.filter { $0.kind == .hunk }.map(\.index)
         if !hunks.isEmpty {
             HStack(spacing: 2) {
                 ForEach([false, true], id: \.self) { forward in
@@ -234,10 +259,7 @@ struct SharedDiffView: View {
                         icon: forward ? .caretDown : .caretUp, label: forward ? "Next hunk" : "Previous hunk",
                         style: toolbarStyle
                     ) {
-                        if let line = reviewStep(hunks, current: hunkTarget?.lineIndex, forward: forward) {
-                            hunkTarget = DiffSearchMatch(
-                                path: path, lineIndex: line, range: NSRange(location: 0, length: 0))
-                        }
+                        step(forward)
                     }
                 }
             }
@@ -246,6 +268,11 @@ struct SharedDiffView: View {
         }
         DockIconButton(icon: .magnifyingGlass, label: "Find in diff", style: toolbarStyle) {
             state.findRequest += 1
+        }
+        if let projectPath, projectPath.hasPrefix("/"),
+            ["html", "htm"].contains((path as NSString).pathExtension.lowercased())
+        {
+            WorkingCopyControl(root: projectPath, path: path, preview: $workingHTML).id(projectPath + "/" + path)
         }
         if let contextLoader {
             DockIconButton(
@@ -276,6 +303,21 @@ struct SharedDiffView: View {
         }
     }
 
+    private var hunks: [Int] { document.lines.filter { $0.kind == .hunk }.map(\.index) }
+
+    private func step(_ forward: Bool) {
+        if let line = reviewStep(hunks, current: hunkTarget?.lineIndex, forward: forward) { jump(line) }
+    }
+
+    private func jump(_ line: Int) {
+        guard state.pendingNote == nil else { return }
+        hunkTarget = DiffSearchMatch(
+            path: path, lineIndex: line, range: NSRange(location: 0, length: 0), request: UUID())
+        if let index = hunks.firstIndex(of: line) {
+            AccessibilityNotification.Announcement("Change \(index + 1) of \(hunks.count)").post()
+        }
+    }
+
     private var canvas: some View {
         GeometryReader { geometry in
             NativeDiffCanvas(
@@ -286,9 +328,11 @@ struct SharedDiffView: View {
                 blame: state.showsBlame ? state.blame : DiffBlame(),
                 onNote: { selection in
                     state.beginNote(
-                        selection: selection, documentID: sourceIdentity, path: path, comparison: comparison)
+                        selection: selection, documentID: sourceIdentity, path: path, comparison: comparison,
+                        lines: document.lines)
                 }, onComment: commentAction,
                 noteMarks: noteMarks,
+                stepChange: step,
                 onEditNote: { id in
                     guard let note = state.notes.first(where: { $0.id == id }) else { return false }
                     state.editNote(note)
@@ -336,7 +380,7 @@ struct SharedDiffView: View {
 
     @ViewBuilder private var noteButton: some View {
         if !notesInHeader {
-            RevisionNotesButton(store: state.revisionNotes, canSend: router?.model != nil) { destination in
+            RevisionNotesButton(store: state.revisionNotes, canSend: router?.model != nil, locate: nil) { destination in
                 guard let router else { return }
                 router.attachRevisionNotes(
                     state.revisionNotes.chatContext(

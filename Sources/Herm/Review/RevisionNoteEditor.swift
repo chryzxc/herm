@@ -12,6 +12,18 @@ struct RevisionNotePopover: View {
         VStack(alignment: .leading, spacing: 12) {
             if let pending = state.pendingNote {
                 RevisionNoteLocation(note: pending)
+                if !isEditing, state.notes.contains(where: { $0.path == pending.path }) {
+                    DockMenu(outlined: true) {
+                        ForEach(state.notes.filter { $0.path == pending.path }) { saved in
+                            Button(saved.locationLabel + " · " + String(saved.text.prefix(60))) {
+                                state.replaceAnchor(of: saved)
+                            }
+                        }
+                    } label: {
+                        Text("Re-anchor existing note here")
+                    }
+                }
+                if state.replacingAnchor { Text("Save to confirm the new location.").dockFont(.metadata) }
                 if state.revisionNotes.isStale(pending) { RevisionNoteStaleLabel(explainsAnchor: true) }
             }
             TextField("What should change here?", text: $state.note, axis: .vertical)
@@ -24,7 +36,7 @@ struct RevisionNotePopover: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
-                if isEditing {
+                if isEditing && !state.replacingAnchor {
                     Button {
                         state.deleteEditingNote()
                         close()

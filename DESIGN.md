@@ -6283,6 +6283,14 @@ Group the Copy hash and Open on GitHub icons beside the commit identifier.
 
 ### Pull requests and Issues metadata
 
+The release train groups development, review, checks and release evidence for the
+selected PR. A merge alone does not verify a release. Show the published tag only
+when GitHub confirms ancestry. Show declared prerequisites separately from the
+proposed order; missing or cyclic dependencies block ordering. The pipeline uses
+literal workflow dependencies at the PR head. Keep check results separate from
+job names, which can differ for matrix builds. Verify selected failures against
+the current head before staging a chat draft. Never attach logs or trigger CI.
+
 On the standalone Pull Requests page, full-width search leads the list toolbar.
 The shared GitHub browse row names the current repository scope and lifecycle
 state with single-caret menus. Long repository names truncate in the middle
@@ -6535,6 +6543,28 @@ Terminal foreground-job confirmation and
 Command-Shift-T reopening continue to apply. Empty state persists on restoration.
 
 ### Native review and local workflows
+
+Repository universe opens from Source Control. Compare local worktrees and
+explicitly chosen repositories read-only. Show unavailable status rather than a
+clean count when a read fails. Keep the lexical index coverage visible. Source
+locations and relative imports link to the file that supplied the evidence;
+shared imports are not callers. History and PR treemaps use reported additions
+plus deletions. Binary files remain separate; a missing patch is not proof of
+binary content. The Tests lens compares two local JUnit reports in memory and
+prepares a focused request without executing it.
+
+The diff ruler separates additions, deletions and private notes. A click or the
+focused Go commands moves by hunk and announces the position. The note editor
+keeps keyboard ownership. Sending selected open notes keeps the private checklist;
+Submit review never includes it. Locate requires unique side and source context.
+For an ambiguous match, retain the excerpt and confirm a new selection before
+replacing the anchor. Local and PR tree filters identify their scope and count.
+HTML beside a diff is the local working copy with page scripts and network
+resources disabled. Long Markdown previews navigate by heading occurrence.
+
+This turn requires a verified local interval, including edits outside Herm. Show
+reported workers and their tool events at file scope only. Neither time nor a
+file report establishes who wrote a particular line.
 
 Shortcuts identify projects and sessions by gateway, profile, and record ID.
 A project shortcut opens a new session with editable prompt text. Task creation

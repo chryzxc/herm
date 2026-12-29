@@ -233,6 +233,10 @@ struct HermCommandMenus: Commands {
         }
         CommandMenu(HermCommand.Menu.go.rawValue) {
             commandButtons(in: .go)
+            Button("Next change") { DiffCanvasContainer.stepFocused(true) }
+                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            Button("Previous change") { DiffCanvasContainer.stepFocused(false) }
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
         }
         CommandMenu(HermCommand.Menu.session.rawValue) {
             commandButtons(in: .session)

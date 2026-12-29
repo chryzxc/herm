@@ -20,6 +20,7 @@ struct RepositoryChangesBrowser: View {
     @Environment(\.expandedReviewRouter) private var reviewRouter
     @Environment(\.dockHostVisible) private var hostVisible
     @State private var showingReview = false
+    @State private var showingUniverse = false
     @StateObject private var diffReads = RepositoryInlineDiffReads()
     @State private var expandedFileIDs: Set<String> = []
     @State private var commitMessages: [String: String] = [:]
@@ -107,6 +108,15 @@ struct RepositoryChangesBrowser: View {
                 }
                 .buttonStyle(.dockCompact)
                 .help("Review working-tree, staged, branch, or commit comparisons")
+                if model.sharesMacWorkspace {
+                    DockIconButton(icon: .folder, label: "Repository universe and test reports", style: style) {
+                        showingUniverse = true
+                    }
+                    .dockSheet(isPresented: $showingUniverse) {
+                        RepositoryUniverse(model: model, root: workflow.repository.path)
+                            .id(workflow.repository.path).modifier(ReviewSheetContext())
+                    }
+                }
                 Spacer()
                 if !showsBranch { refreshButton }
             }.dockPadding(.vertical, 8)
@@ -830,6 +840,10 @@ struct RepositoryChangesBrowser: View {
         Group {
             if case .ready(let diff?) = diffReads.states[file.id] {
                 let lines = Self.displayLines(diff.text)
+                if let projectPath, model.sharesMacWorkspace {
+                    ReviewFileActivity(model: model, root: projectPath, path: file.path)
+                        .id(sessionIdentity + file.id)
+                }
                 if lines.isEmpty {
                     diffNotice(
                         file.status == .untracked || file.status == .added

@@ -403,7 +403,8 @@ struct PullRequestCenterAPI: Sendable, PullRequestMutationExecuting {
             return GitHubCheckSummary(
                 id: String(describing: check["id"] ?? name), name: name,
                 status: check["status"] as? String ?? "unknown", conclusion: check["conclusion"] as? String,
-                detailsURL: (check["details_url"] as? String).flatMap(URL.init))
+                detailsURL: (check["details_url"] as? String).flatMap(URL.init),
+                startedAt: date(check["started_at"]), completedAt: date(check["completed_at"]))
         }
         let reviews = (row["reviews"] as? [[String: Any]] ?? []).compactMap { review -> GitHubReviewSummary? in
             guard let state = review["state"] as? String else { return nil }

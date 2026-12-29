@@ -87,6 +87,8 @@ struct RevisionNote: Identifiable, Codable, Sendable {
     let selection: DiffSelection
     var text: String
     var comparison: DiffComparisonIdentity? = nil
+    var disposition: RevisionDisposition?
+    var anchorWindow: RevisionAnchor?
     var locationLabel: String {
         let range = selection.anchor
         return "\(path):\(range.first)" + (range.last == range.first ? "" : "–\(range.last)") + " · " + range.side

@@ -4,9 +4,10 @@ extension ChatContextRouter {
     func attachRevisionNotes(
         _ context: ChatContext, store: RevisionNoteStore, currentSession: HermesSession?, destination: ChatDestination?
     ) {
-        let attached = store.notes
+        let attached = store.selectedOpen
+        guard !attached.isEmpty else { return }
         let clear = {
-            store.notes.removeAll { note in attached.contains { $0.id == note.id && $0.text == note.text } }
+            store.selected.subtract(attached.map(\.id))
         }
         if let destination {
             attach(context, toBot: destination.bot, chat: destination.chat, onAttached: clear)
@@ -47,10 +48,11 @@ struct RevisionNoteStaleLabel: View {
 }
 
 /// Toolbar entry for private revision notes: an icon with a count badge, shown only once a
-/// note exists. The list popover sends every note to chat as one attachment.
+/// note exists. Only selected open notes are attached to a chat draft.
 struct RevisionNotesButton: View {
     @ObservedObject var store: RevisionNoteStore
     let canSend: Bool
+    var locate: ((RevisionNote) -> Void)?
     let send: (ChatDestination?) -> Void
     @State private var showingList = false
     private var label: String { store.notes.count == 1 ? "1 revision note" : "\(store.notes.count) revision notes" }
@@ -72,7 +74,14 @@ struct RevisionNotesButton: View {
             }
             .buttonStyle(.dockHover).fixedSize()
             .dockPopover(isPresented: $showingList, arrowEdge: .bottom) {
-                RevisionNoteList(store: store, canSend: canSend) { destination in
+                RevisionNoteList(
+                    store: store, canSend: canSend,
+                    locate: { note in
+                        showingList = false
+                        locate?(note)
+                        store.revisit = note.id
+                    }
+                ) { destination in
                     send(destination)
                     showingList = false
                 }
@@ -84,6 +93,7 @@ struct RevisionNotesButton: View {
 struct RevisionNoteList: View {
     @ObservedObject var store: RevisionNoteStore
     let canSend: Bool
+    var locate: ((RevisionNote) -> Void)?
     let send: (ChatDestination?) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -91,7 +101,7 @@ struct RevisionNoteList: View {
                 Text("Revision notes").dockFont(.body, weight: .semibold)
                 Spacer(minLength: DockSpacing.group)
                 SendToChatButton(onChoose: send) { Text("Send to chat") }
-                    .disabled(!canSend || store.notes.isEmpty)
+                    .disabled(!canSend || store.selectedOpen.isEmpty)
                     .help(
                         canSend ? "Attach these notes to your chat draft" : "Open this review from a chat to send notes"
                     )
@@ -108,10 +118,12 @@ struct RevisionNoteList: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: 360).fixedSize(horizontal: false, vertical: true)
-            Text("Click highlighted lines in the diff to edit a note.")
-                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                .dockPadding(DockSpacing.group)
-                .overlay(alignment: .top) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
+            Text(
+                "Private · not submitted to GitHub. Open the file before locating a note. Select new lines to replace an ambiguous note."
+            )
+            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            .dockPadding(DockSpacing.group)
+            .overlay(alignment: .top) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
         }
         .frame(width: 360).foregroundStyle(Color.dockPrimaryText).dockMenuSurface()
     }
@@ -130,7 +142,33 @@ struct RevisionNoteList: View {
             }
             Text(note.text).dockFont(.body).lineLimit(4).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            if store.isStale(note) { RevisionNoteStaleLabel() }
+            HStack {
+                Toggle(
+                    "Include",
+                    isOn: Binding(
+                        get: { store.selected.contains(note.id) },
+                        set: { if $0 { store.selected.insert(note.id) } else { store.selected.remove(note.id) } }
+                    )
+                ).disabled((note.disposition ?? .open) != .open)
+                Picker(
+                    "Status",
+                    selection: Binding(
+                        get: { note.disposition ?? .open },
+                        set: { value in
+                            guard let index = store.notes.firstIndex(where: { $0.id == note.id }) else { return }
+                            store.notes[index].disposition = value
+                            store.selected.remove(note.id)
+                        }
+                    )
+                ) {
+                    ForEach(RevisionDisposition.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }.labelsHidden()
+                Button("Locate") { locate?(note) }.buttonStyle(.dockSecondary)
+            }
+            if store.isStale(note) {
+                RevisionNoteStaleLabel()
+                Text(note.selection.excerpt).font(.body.monospaced()).textSelection(.enabled)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .dockPadding(.horizontal, DockSpacing.group).dockPadding(.vertical, DockSpacing.control)
