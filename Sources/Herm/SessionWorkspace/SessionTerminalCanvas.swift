@@ -126,6 +126,16 @@ struct SessionTerminalCanvas: NSViewRepresentable {
 }
 
 final class ContextTerminalView: TerminalView {
+    let reviewChanges = PassthroughSubject<Void, Never>()
+    var dismissReview: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, let dismissReview {
+            dismissReview()
+            return
+        }
+        super.keyDown(with: event)
+    }
     var paletteRevision: Int?
     weak var actions: SessionTerminalCanvas.Coordinator?
     var presentationOwner: ObjectIdentifier?
@@ -141,6 +151,7 @@ final class ContextTerminalView: TerminalView {
     }
 
     func receiveOutput(_ bytes: ArraySlice<UInt8>) {
+        if dismissReview != nil { reviewChanges.send() }
         if presentsOutput {
             feed(byteArray: bytes)
         } else {

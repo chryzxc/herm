@@ -8,6 +8,14 @@ final class TerminalWorkspaceStore {
     let verificationChanges = PassthroughSubject<Void, Never>()
     private var workspaces: [String: TerminalTabStore] = [:]
     private var gatewayTerminals: [String: GatewayTerminalSession] = [:]
+    var environments: [TerminalEnvironment] {
+        let local = workspaces.values.flatMap(\.sessions).compactMap { session -> TerminalEnvironment? in
+            guard let directory = session.workingDirectory, session.shellProcessID > 0 else { return nil }
+            return TerminalEnvironment(settings: session.backend, directory: directory)
+        }
+        let remote = gatewayTerminals.values.filter(\.isOpen).compactMap(\.environment)
+        return Array(Set(local + remote)).sorted { $0.title < $1.title }
+    }
     func existingWorkspace(key: String) -> TerminalTabStore? { workspaces[key] }
 
     func workspace(
@@ -111,6 +119,7 @@ final class TerminalTabStore: ObservableObject {
     @Published var splitAxis = 0 { didSet { persistLayout() } }
     @Published var splitIDs: [UUID] = [] { didSet { persistLayout() } }
     private let persistenceKey: String?
+    var reviewKey: String? { persistenceKey }
     let owner: String?
     private let backend: GatewayConnectionSettings
     private var subscriptions: [AnyCancellable] = []
@@ -131,7 +140,9 @@ final class TerminalTabStore: ObservableObject {
             restored.indices.contains($0) ? restored[$0].id : nil
         }
         splitAxis = layout?.axis == 1 ? 1 : 0
+        for session in restored { session.restoredLayout = (layout?.count ?? 0) > 0 }
         sessions.forEach(observe)
+        if (layout?.count ?? 0) == 0 { persistLayout() }
     }
     init(session: LocalTerminalSession, persistenceKey: String, owner: String? = nil) {
         self.owner = owner

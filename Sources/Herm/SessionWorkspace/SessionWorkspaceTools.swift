@@ -41,6 +41,10 @@ struct SessionTerminalView: View {
     @Environment(\.chatContextRouter) private var contextRouter
     @Environment(\.dockHostVisible) private var hostVisible
     private let menuActions: TerminalMenuActions
+    @State private var finding = false
+    @State private var errors = false
+    @State private var shelf = false
+    @State private var comparing = false
 
     init(
         projectPath: String?, recipes: [VerificationRecipe], repositoryID: String?, repositoryFingerprint: String?,
@@ -75,6 +79,12 @@ struct SessionTerminalView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             terminalControls
+            if finding {
+                TerminalReviewBar(
+                    canvas: terminal.emulator.view, output: { (terminal.output, terminal.outputOffset) },
+                    errors: $errors, close: { finding = false }
+                ).id(terminal.id)
+            }
             if let run = terminal.lastVerificationRun {
                 verificationRunBanner(run)
             }
@@ -85,6 +95,7 @@ struct SessionTerminalView: View {
 
         }
         .background(Color.dockCanvas)
+        .onChange(of: terminal.id) { finding = false; shelf = false; comparing = false }
         .task(id: hostVisible ? terminal.id : nil) {
             guard hostVisible, !Task.isCancelled else { return }
             if terminal.workingDirectory == nil { terminal.start(directory: directory) }
@@ -111,6 +122,8 @@ struct SessionTerminalView: View {
                 if case .failed(let error) = terminal.state {
                     Text(error).dockFont(.metadata).foregroundStyle(Color.dockWarning)
                         .lineLimit(1).help(error)
+                } else if terminal.restoredLayout {
+                    Text("New shell").dockFont(.metadata).help("Layout restored. No commands replayed.")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -144,10 +157,17 @@ struct SessionTerminalView: View {
             }
 
             DockToolGroup {
+                DockIconButton(icon: .magnifyingGlass, label: "Find in terminal output") {
+                    errors = false
+                    finding = true
+                }.keyboardShortcut("f", modifiers: .command)
                 if backend.mode == .local {
                     LocalServersMenu(processIDs: terminalTabs.sessions.map(\.shellProcessID), active: discoveryActive)
                 }
                 DockMenu {
+                    Button("Find error lines", icon: .warning) { errors = true; finding = true }
+                    Button("Commands and snapshot", icon: .terminal) { shelf = true }
+                    Button("Compare environments", icon: .devices) { comparing = true }
                     if backend.mode == .local { SavedTerminalCommands(commands: menuActions.commands) }
                     Button("Clear output", icon: .eraser) { terminal.clear() }
                     Button("Interrupt", icon: .stop, action: terminal.interrupt).disabled(!canInterrupt)
@@ -158,9 +178,21 @@ struct SessionTerminalView: View {
                 .help("Terminal options")
                 .accessibilityLabel("Terminal options")
             }
+            .dockPopover(isPresented: $shelf, arrowEdge: .bottom) {
+                if let scope = terminalTabs.reviewKey {
+                    TerminalShelf(session: terminal, scope: scope, environment: environment, close: { shelf = false })
+                }
+            }
+            .dockPopover(isPresented: $comparing, arrowEdge: .bottom) {
+                TerminalEnvironmentComparison(current: environment)
+            }
         }
         .frame(minHeight: DockControlMetrics.hitTarget)
         .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
+    }
+
+    private var environment: TerminalEnvironment {
+        TerminalEnvironment(settings: backend, directory: terminal.workingDirectory ?? directory)
     }
 
     private func verificationRunBanner(_ run: VerificationRun) -> some View {

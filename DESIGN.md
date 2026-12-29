@@ -6118,6 +6118,16 @@ Group the Copy hash and Open on GitHub icons beside the commit identifier.
   Interrupt discards a blocked paste and signals the foreground job. Verification
   waits for a complete exit receipt before reporting a result.
   User-entered commands never create verification evidence.
+- Find searches the active terminal’s bounded output literally. Error lines open
+  the same read-only excerpt without taking shell focus. Escape closes the
+  excerpt. Follow the selected occurrence as new output arrives.
+- Commands and snapshot groups known checks with their receipts. Do not infer
+  shell results from prompt text. Copy never runs a block. Local pins are
+  labeled, scoped to the terminal layout and insert only reviewed single-line
+  commands without Return. Restored layouts say New shell. Optional snapshots
+  keep line lengths and error positions only, never text or replayable input.
+- Compare open terminals by host, transport, shell and start folder. Never
+  enumerate environment variables, credentials or user profiles.
 - **Attach to chat** adds only the selected terminal output to the owning chat’s
   draft. Local, SSH and gateway terminals share a 32 KiB excerpt limit and mark
   truncated output. In local terminals, **Open in Herm** sends an HTTP(S) link
