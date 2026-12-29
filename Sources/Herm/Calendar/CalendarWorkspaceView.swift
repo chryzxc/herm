@@ -898,8 +898,9 @@ private struct CalendarPrepSheet: View {
     let item: CalendarItem
     @ObservedObject var control: ControlCenterModel
     let onScheduled: () -> Void
-    let profile: String?
-    let bindingGeneration: UInt64
+    @State private var profile: String?
+    @State private var bindingGeneration: UInt64
+    @State private var gatewayName: String
     @State private var submitted = false
     @Environment(\.dismiss) private var dismiss
     @State private var lead = 30
@@ -911,8 +912,9 @@ private struct CalendarPrepSheet: View {
         self.item = item
         self.control = control
         self.onScheduled = onScheduled
-        profile = control.routineProfileID
-        bindingGeneration = control.clientBindingGeneration
+        _profile = State(initialValue: control.routineProfileID)
+        _bindingGeneration = State(initialValue: control.clientBindingGeneration)
+        _gatewayName = State(initialValue: control.dockModel?.gatewaySettings.name ?? "Current gateway")
         _prompt = State(
             initialValue:
                 (item.isEvent ? "Prepare a short brief for this event. Do not contact attendees.\n\n"
@@ -924,9 +926,9 @@ private struct CalendarPrepSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(isSaving ? "Submitted · Awaiting confirmation" : "Draft · Schedule prep")
+            Text(isSaving ? "Submitted · Awaiting confirmation" : (submitted ? "Schedule unconfirmed" : "Draft · Schedule prep"))
                 .dockFont(.pageTitle, weight: .semibold).foregroundStyle(Color.dockPrimaryText)
-            Text("Account: \(profile ?? "Launch profile") · \(control.dockModel?.gatewaySettings.name ?? "Current gateway")")
+            Text("Account: \(profile ?? "Launch profile") · \(gatewayName)")
             Text("Recipients: local output only · \(TimeZone.current.identifier)")
             Text(item.start.addingTimeInterval(-Double(lead) * 60).formatted())
             Text("Hermes runs this once before \(item.title). It appears under Automations.")
@@ -990,7 +992,8 @@ private struct CalendarPrepSheet: View {
                 onScheduled()
                 dismiss()
             } else {
-                error = control.lastError ?? "Hermes did not create the automation."
+                submitted = true
+                error = (control.lastError ?? "No confirmation received.") + " Check Automations before trying again."
             }
             isSaving = false
         }
