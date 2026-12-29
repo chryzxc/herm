@@ -101,6 +101,14 @@ struct LocalReviewWorkspace: View {
                         DockIconButton(icon: .caretDown, label: "Next match") { moveMatch(1) }
                     }.disabled(matches.isEmpty)
                 }.dockPadding(.horizontal, 16).dockPadding(.bottom, 10)
+                HStack {
+                    Text("Local · \(scope.rawValue) · \(files.count) of \(review.comparison?.files.count ?? 0)")
+                    if !query.isEmpty { Text(query).lineLimit(1).truncationMode(.middle) }
+                    if ignoreWhitespace { Text("Ignoring whitespace") }
+                    if !query.isEmpty || ignoreWhitespace {
+                        Button("Reset filters") { query = ""; ignoreWhitespace = false }.buttonStyle(.dockSecondary)
+                    }
+                }.dockFont(.metadata).dockPadding(.horizontal, 16)
                 Divider().overlay(Color.dockBorderLight)
                 DockWorkspaceSplit(
                     leading: List(files, id: \.self, selection: $selected) { file in
@@ -145,7 +153,7 @@ struct LocalReviewWorkspace: View {
                             Text(
                                 review.loading
                                     ? "Loading changes…"
-                                    : files.isEmpty ? "No changes in this comparison." : "Choose a changed file."
+                                    : files.isEmpty ? (ignoreWhitespace ? "No changes visible with whitespace ignored." : "No changes in this comparison.") : "Choose a changed file."
                             )
                             .dockFont(.body).foregroundStyle(Color.dockSecondaryText).dockPadding(20)
                         }

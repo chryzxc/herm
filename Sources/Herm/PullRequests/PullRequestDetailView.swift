@@ -94,6 +94,7 @@ struct PullRequestDetailView: View {
                 inlineTarget = nil
                 commitDiffTarget = nil
                 selectedFileID = nil
+                fileQuery = ""
                 sourceDiffFileIDs.removeAll()
                 fileTreeProjection = nil
                 checksExpanded = true
@@ -1063,13 +1064,14 @@ struct PullRequestDetailView: View {
 
     private func fileTree(_ files: [PullRequestFile]) -> some View {
         let input = PullRequestFileTreeInput(files: files, query: fileQuery)
-        let current = fileTreeProjection.flatMap { $0.input.files == files ? $0.output : nil }
+        let current = fileTreeProjection.flatMap { $0.input == input ? $0.output : nil }
+        let visible = files.filter { fileQuery.isEmpty || $0.path.localizedCaseInsensitiveContains(fileQuery) }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Text("Changed files")
+                Text("PR files")
                     .dockFont(.body, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
-                Text("\(files.count)")
+                Text("\(visible.count)/\(files.count)")
                     .dockFont(.metadata, weight: .regular)
                     .foregroundStyle(Color.dockMetadataText)
                     .dockPill()
@@ -1079,9 +1081,14 @@ struct PullRequestDetailView: View {
             .dockPadding(.horizontal, 12)
             .frame(height: 36)
 
-            TextField("Find changed file", text: $fileQuery).textFieldStyle(.dockGlass).dockPadding(8)
+            DockSearchField(placeholder: "Filter PR tree", text: $fileQuery).dockPadding(8)
+            if visible.isEmpty { Text("Changes hidden by filter").dockFont(.metadata).dockPadding(8) }
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 1) {
+                    PullRequestVolumeMap(files: visible) { id in
+                        selectedFileID = id
+                        if !reviewPreferences.expandedFileIDs.contains(id) { reviewPreferences.toggleExpanded(id) }
+                    }
                     ForEach(current?.nodes ?? []) { node in
                         PullRequestFileTreeRow(
                             node: node,
