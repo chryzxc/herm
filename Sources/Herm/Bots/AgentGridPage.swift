@@ -50,6 +50,7 @@ private struct AgentGridCard: View {
     let style: DockThemePalette
     let action: () -> Void
     @State private var hovered = false
+    @State private var showsProfile = false
 
     var body: some View {
         let status = roster.activity.status(of: bot.id)
@@ -102,6 +103,7 @@ private struct AgentGridCard: View {
                 .dockFont(.metadata)
                 .lineLimit(1)
                 .redacted(reason: counts == nil ? .placeholder : [])
+                .dockPadding(.trailing, 24)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .dockCard(isActive: hovered)
@@ -111,6 +113,27 @@ private struct AgentGridCard: View {
         .onHover { hovered = $0 }
         .help("Open \(bot.name)")
         .accessibilityLabel(gatewayName.map { "Open \(bot.name) on \($0)" } ?? "Open \(bot.name)")
+        .overlay(alignment: .bottomTrailing) {
+            Button { showsProfile = true } label: {
+                DockIcon(.info, size: 14, color: .dockSecondaryText)
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.dockHover)
+            .help("Inspect \(bot.name)’s profile")
+            .accessibilityLabel("Inspect \(bot.name)’s profile")
+            .popover(isPresented: $showsProfile) {
+                let live = roster.botsByID[bot.id]
+                let recent = live?.recentSession ?? live?.chat.flatMap { $0.lastActive != nil ? $0 : nil }
+                BotWorkPortrait(
+                    name: live?.name ?? bot.name, profile: bot.id, gateway: gatewayName,
+                    description: live?.description, capabilities: counts?.label,
+                    current: live != nil && roster.inventory.availability == .ready, busy: live?.liveBusy,
+                    recent: recent?.title.map { DockModel.safeUserDiagnostic($0) }, lastActive: recent?.lastActive
+                )
+                .dockFont(.body).foregroundStyle(Color.dockPrimaryText)
+                .dockPadding(16).frame(width: 340).dockMenuSurface()
+            }
+        }
     }
 
     /// The pinned model, else the profile's configured one; "Default model" only once Hermes says neither.

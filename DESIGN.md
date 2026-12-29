@@ -4606,6 +4606,10 @@ the menu bare.
 
 ### Bots
 
+The Agents grid’s profile button opens a read-only portrait without switching chats.
+Keep identity, enabled capabilities and the recent session on the card’s gateway.
+Only a current live-session report establishes busy or idle, never a recent timestamp.
+
 Chats owns the only conversation sidebar. Under search, show **Needs you** only for actionable sessions across agents in the current gateway scope. Use the warning token only for the count. Keep the disclosure and All agents scope muted. Align request titles with session titles and show the reason before the small agent avatar and name on the second line. Open the exact owning session. The roster is separate from the scope picker: All agents shows **Agents**, while a single profile keeps its main chat shortcut. The plus action starts a separate session. Keep folders and picker ordering on their owning gateway. Show group chats alongside agents and match scoped rooms by local membership, not remote handles. Never auto-open an agent when the roster refreshes.
 
 In Groups, All gateways shows a collapsible heading for every gateway, including
