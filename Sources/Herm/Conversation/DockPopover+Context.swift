@@ -236,7 +236,7 @@ extension DockPopover {
         showSessionRailInspector(.timeline, conversation: conversation)
     }
 
-    private func openKanbanChat(_ session: HermesSession, gateway: SecondaryGatewayWorkspace? = nil) {
+    func openKanbanChat(_ session: HermesSession, gateway: SecondaryGatewayWorkspace? = nil) {
         leaveIntegrations {
             if let gateway, gatewayWorkspaces.workspace(gateway.id) !== gateway { return }
             let target = SessionPaneDrag(session: session, gatewayID: gateway?.id).destination

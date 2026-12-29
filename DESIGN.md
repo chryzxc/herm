@@ -2648,6 +2648,8 @@ No percentages, invented timelines, or resource meters are shown.
 
 ### Navigation sidebar
 
+Gateway connections expands by machine and gateway. List reported agents, active chats and decisions with their owners. Open a chat through its original gateway only. Separate reconciliation from transport health and message delivery. Count mounted visible transcripts on demand and explain what they follow without adding a poller or a performance mode.
+
 The desktop shell lays out the Chats list, current page, and session inspector in
 the window's SwiftUI host. It commits final widths immediately when visibility
 changes. The narrow divider has a wider grab area and can be adjusted with VoiceOver.

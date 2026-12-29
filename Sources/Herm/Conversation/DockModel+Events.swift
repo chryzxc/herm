@@ -664,8 +664,10 @@ extension DockModel {
 
     func replayTrackedGatewayEvents(includingSelectedTranscript: Bool = true) {
         gatewayReplayTask?.cancel()
+        reconcilingGateway = true
         gatewayReplayTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { if !Task.isCancelled { self.reconcilingGateway = false } }
             let selectedIDs = Set([self.sessionID, self.sessionStorageID].compactMap { $0 })
             let trackedIDs = selectedIDs.union([self.kanbanAttributionSessionID].compactMap { $0 })
             let ids = includingSelectedTranscript ? trackedIDs : trackedIDs.subtracting(selectedIDs)
