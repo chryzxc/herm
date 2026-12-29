@@ -395,6 +395,13 @@ verify authenticated session reads. Project changes use their own notification,
 with a coalesced backstop after session activity for project metadata and older
 gateways. Project scope and connection generations reject superseded results.
 
+`WorkspaceStore` indexes display tasks by task and session ID. Structural edits
+and folder attachments rebuild the indexes. The sidebar and workspace overview
+follow `projectPathsDidChange`. The workspace shell also follows worktree,
+current folder and save failure changes through `workspacePresentationChanges`.
+Task status and title edits publish to task consumers without refreshing folder
+inventories. These indexes are rebuilt in memory when the workspace opens.
+
 ## Contracts
 
 - Local mode discovers the running gateway through `hermes gateway attach` and verifies the profile, instance, and session capabilities before publishing a connection. After confirmed absence, Herm uses `attach --start` when the installed CLI advertises it. An explicit starting receipt schedules rediscovery with backoff. One ticket process per connection supplies fresh, purpose-scoped grants. The private loopback backend is available on first connect for older installations after confirmed absence or a supported compatibility result.

@@ -12,7 +12,7 @@ struct WorkspaceNavigator: View {
     let reveal: (UUID) -> Void
     let close: () -> Void
 
-    private struct Row: Identifiable {
+    fileprivate struct Row: Identifiable {
         let id: NavigatorLayout.Key
         let drag: SessionPaneDrag
         let host: String
@@ -27,18 +27,6 @@ struct WorkspaceNavigator: View {
         }
     }
 
-    @State private var state: String?
-    @State private var host: String?
-    @State private var project: String?
-    @State private var branch: String?
-    @State private var model: String?
-    @State private var query = ""
-    @State private var selected: [NavigatorLayout.Key] = []
-    @State private var target: NavigatorLayout.Key?
-    @State private var notice = ""
-    @FocusState private var searching: Bool
-    @State private var cursor: NavigatorLayout.Key?
-
     @State private var presentationRevision = 0
 
     private var liveConversations: [DockModel] {
@@ -49,7 +37,8 @@ struct WorkspaceNavigator: View {
     private var navigatorChanges: AnyPublisher<Void, Never> {
         var changes = [
             DockModel.changed(primary.$sessions), DockModel.changed(primary.$pinnedSessions),
-            primary.sessionHistoryTotalChanges.eraseToAnyPublisher(), DockModel.changed(projects.$tasks),
+            primary.sessionHistoryTotalChanges.eraseToAnyPublisher(),
+            projects.projectPathsDidChange.eraseToAnyPublisher(),
         ]
         for chat in liveConversations {
             changes += [
@@ -81,16 +70,60 @@ struct WorkspaceNavigator: View {
                 let path =
                     workspace?.repositoryPath ?? (gateway == nil ? projects.projectPathsBySessionID[session.id] : nil)
                 let project =
-                    gateway?.project(for: session)?.name ?? path.map { URL(fileURLWithPath: $0).lastPathComponent }
+                    gateway?.project(for: session)?.name
+                    ?? path.map { URL(fileURLWithPath: $0, isDirectory: true).lastPathComponent }
                 return Row(
                     id: key, drag: drag, host: name, session: session, project: project, branch: workspace?.branch,
                     column: columns.firstIndex(of: key).map { $0 + 1 }, mounted: mounted)
             }
         }
-        var result = collect(primary.sessions + primary.pinnedSessions, gateway: nil)
+        var result = collect(primary.sessions, gateway: nil)
+        result += collect(primary.pinnedSessions, gateway: nil)
         for gateway in gateways.workspaces { result += collect(gateway.sidebarSessions, gateway: gateway) }
-        return result.sorted { ($0.session.lastUpdatedAt ?? .distantPast) > ($1.session.lastUpdatedAt ?? .distantPast) }
+        let primaryID = primary.gatewaySettings.id
+        return result.sorted { lhs, rhs in
+            if lhs.column != rhs.column { return (lhs.column ?? .max) < (rhs.column ?? .max) }
+            let left = lhs.id.gateway ?? primaryID
+            let right = rhs.id.gateway ?? primaryID
+            if left != right { return left < right }
+            return (lhs.session.lastUpdatedAt ?? .distantPast) > (rhs.session.lastUpdatedAt ?? .distantPast)
+        }
     }
+
+    var body: some View {
+        let _ = presentationRevision
+        NavigatorBrowser(
+            all: rows, panes: panes, primary: primary, gateways: gateways, canSplit: canSplit,
+            hideInspector: hideInspector, revealTool: revealTool, reveal: reveal, close: close
+        )
+        .onReceive(navigatorChanges) { presentationRevision &+= 1 }
+    }
+}
+
+/// Keep keyboard, drag and filter state below the construction of the ordered session inventory.
+private struct NavigatorBrowser: View {
+    typealias Row = WorkspaceNavigator.Row
+    let all: [Row]
+    @ObservedObject var panes: SessionPaneStore
+    let primary: DockModel
+    let gateways: GatewayWorkspaces
+    let canSplit: Bool
+    let hideInspector: () -> Void
+    let revealTool: (SessionInspector.Section) -> Void
+    let reveal: (UUID) -> Void
+    let close: () -> Void
+
+    @State private var state: String?
+    @State private var host: String?
+    @State private var project: String?
+    @State private var branch: String?
+    @State private var model: String?
+    @State private var query = ""
+    @State private var selected: [NavigatorLayout.Key] = []
+    @State private var target: NavigatorLayout.Key?
+    @State private var notice = ""
+    @FocusState private var searching: Bool
+    @State private var cursor: NavigatorLayout.Key?
 
     private func hostID(_ row: Row) -> String { row.id.gateway ?? primary.gatewaySettings.id }
 
@@ -104,12 +137,7 @@ struct WorkspaceNavigator: View {
     }
 
     var body: some View {
-        let _ = presentationRevision
-        let all = rows
-        let visible = all.filter { matches($0) }.sorted { lhs, rhs in
-            if lhs.column != rhs.column { return (lhs.column ?? .max) < (rhs.column ?? .max) }
-            return hostID(lhs) < hostID(rhs)
-        }
+        let visible = all.filter { matches($0) }
         let bounds = NSScreen.main?.visibleFrame.size ?? CGSize(width: 920, height: 760)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -175,7 +203,6 @@ struct WorkspaceNavigator: View {
         .dockPadding(14)
         .frame(width: min(860, max(340, bounds.width - 120)), height: min(650, max(410, bounds.height - 110)))
         .onExitCommand(perform: close)
-        .onReceive(navigatorChanges) { presentationRevision &+= 1 }
     }
 
     private func resetFilters() {

@@ -884,7 +884,7 @@ extension WorkspaceActivitySidebar {
 
     /// Every repository Herm has attached to a session, for the Activity page's git log.
     var calendarRepoPaths: [String] {
-        Array(Set(store.tasks.compactMap(\.projectPath) + [store.projectPath].compactMap { $0 }))
+        store.repositoryPaths
     }
 
     var compactOverflowNavigation: [ControlTab] {

@@ -39,7 +39,7 @@ struct WorkspaceActivitySidebar: View {
 
     let model: DockModel
     @ObservedObject var botMode: BotModeModel
-    @ObservedObject var store: WorkspaceStore
+    let store: WorkspaceStore
     @ObservedObject var control: ControlCenterModel
     @ObservedObject var workflow: DeveloperWorkflowModel
     @ObservedObject var dockThemeStore: DockThemeStore
@@ -764,9 +764,10 @@ struct WorkspaceActivitySidebar: View {
 
     private var pageModelChanges: AnyPublisher<Void, Never> {
         var sources = [
-            DockModel.change(model.$sessionID), DockModel.change(model.$sessionStorageID),
-            DockModel.change(model.$profileScopeID), DockModel.change(model.$status),
-            DockModel.change(model.$approvalText),
+            store.workspacePresentationChanges,
+            DockModel.changed(model.$sessionID), DockModel.changed(model.$sessionStorageID),
+            DockModel.changed(model.$profileScopeID), DockModel.changed(model.$status),
+            DockModel.changed(model.$approvalText),
         ]
         switch selectedMode {
         case .core:

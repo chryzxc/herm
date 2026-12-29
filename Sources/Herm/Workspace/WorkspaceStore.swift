@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 enum WorkspaceTaskStatus: String, Codable, CaseIterable {
@@ -96,28 +97,53 @@ struct WorkspaceTask: Identifiable, Codable, Equatable {
 
 @MainActor
 final class WorkspaceStore: ObservableObject {
-    @Published private(set) var tasks: [WorkspaceTask] = [] {
-        didSet {
-            let sameLookupKeys =
-                tasks.count == oldValue.count
-                && !zip(tasks, oldValue).contains { new, old in
-                    new.id != old.id || new.sessionID != old.sessionID || new.projectPath != old.projectPath
-                }
-            guard !sameLookupKeys else { return }
-            taskIndexBySessionID = Dictionary(
-                tasks.indices.compactMap { index in tasks[index].sessionID.map { ($0, index) } },
-                uniquingKeysWith: { first, _ in first })
-            projectPathsBySessionID = tasks.reduce(into: [:]) { result, task in
-                if let id = task.sessionID, let path = task.projectPath, !path.isEmpty { result[id] = path }
-            }
-        }
-    }
-    /// Views read these several times per render across thousands of tasks;
-    /// Rebuild only when identity, association, or row positions change.
+    @Published private(set) var tasks: [WorkspaceTask] = []
+    private var taskIndexByID: [UUID: Int] = [:]
     private var taskIndexBySessionID: [String: Int] = [:]
     private(set) var projectPathsBySessionID: [String: String] = [:]
+    private var attachedPaths = Set<String>()
+    let projectPathsDidChange = PassthroughSubject<Void, Never>()
+    private let worktreeDidChange = PassthroughSubject<Void, Never>()
+    var repositoryPaths: [String] {
+        var paths = attachedPaths
+        if let projectPath { paths.insert(projectPath) }
+        return paths.sorted()
+    }
+
+    var workspacePresentationChanges: AnyPublisher<Void, Never> {
+        Publishers.Merge4(
+            projectPathsDidChange, worktreeDidChange,
+            $projectPath.removeDuplicates().dropFirst().map { _ in () },
+            $hasUnsavedChanges.removeDuplicates().dropFirst().map { _ in () }
+        ).eraseToAnyPublisher()
+    }
+
+    /// Only structural edits and folder changes affect the indexes. Title, status and summary edits
+    /// replace a single row without comparing the entire inventory on the main actor.
+    private func replaceTasks(_ rows: [WorkspaceTask]) {
+        var byID: [UUID: Int] = [:]
+        var bySession: [String: Int] = [:]
+        var paths: [String: String] = [:]
+        var folders = Set<String>()
+        for (index, task) in rows.enumerated() {
+            if byID[task.id] == nil { byID[task.id] = index }
+            if let path = task.projectPath { folders.insert(path) }
+            guard let id = task.sessionID else { continue }
+            if bySession[id] == nil { bySession[id] = index }
+            if let path = task.projectPath, !path.isEmpty { paths[id] = path }
+        }
+        tasks = rows
+        taskIndexByID = byID
+        taskIndexBySessionID = bySession
+        guard paths != projectPathsBySessionID || folders != attachedPaths else { return }
+        projectPathsBySessionID = paths
+        attachedPaths = folders
+        projectPathsDidChange.send()
+    }
+
     @Published private(set) var agentRuns: [WorkspaceAgentRun] = []
     @Published private(set) var controlReferences: [ControlReference] = []
+    private var referenceIDs = Set<String>()
     @Published var projectPath: String?
 
     @Published private(set) var lastIntegrationsCategory: IntegrationsCategory = .skills
@@ -211,14 +237,16 @@ final class WorkspaceStore: ObservableObject {
     @discardableResult
     func ensureTask(title: String, sessionID: String) -> WorkspaceTask {
         let normalizedTitle = normalizedTaskTitle(title)
-        if let index = tasks.firstIndex(where: { $0.sessionID == sessionID }) {
-            addControlReference(for: tasks[index])
-            if tasks[index].title != normalizedTitle {
-                tasks[index].title = normalizedTitle
-                tasks[index].updatedAt = Date()
+        if let index = taskIndexBySessionID[sessionID] {
+            var task = tasks[index]
+            addControlReference(for: task)
+            if task.title != normalizedTitle {
+                task.title = normalizedTitle
+                task.updatedAt = Date()
+                tasks[index] = task
                 save()
             }
-            return tasks[index]
+            return task
         }
 
         return createTask(title: normalizedTitle, sessionID: sessionID)
@@ -232,14 +260,14 @@ final class WorkspaceStore: ObservableObject {
         let task = WorkspaceTask(
             title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled task" : title,
             status: .inProgress, projectPath: nil, sessionID: sessionID)
-        tasks.insert(task, at: 0)
+        replaceTasks([task] + tasks)
         addControlReference(for: task)
         save()
         return task
     }
 
     func updateStatus(_ status: WorkspaceTaskStatus, for taskID: UUID) {
-        guard let index = tasks.firstIndex(where: { $0.id == taskID }) else { return }
+        guard let index = taskIndexByID[taskID] else { return }
         guard tasks[index].status != status else { return }
         var task = tasks[index]
         task.status = status
@@ -254,7 +282,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func updateTaskFromHermes(taskID: UUID, status: WorkspaceTaskStatus, summary: String? = nil) {
-        guard let index = tasks.firstIndex(where: { $0.id == taskID }) else { return }
+        guard let index = taskIndexByID[taskID] else { return }
         var task = tasks[index]
         task.status = status
         task.updatedAt = Date()
@@ -264,10 +292,13 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func deleteTask(_ taskID: UUID) {
-        if let task = tasks.first(where: { $0.id == taskID }), let sessionID = task.sessionID {
-            controlReferences.removeAll { $0.source == .hermesSession && $0.sourceID == sessionID }
+        guard let index = taskIndexByID[taskID] else { return }
+        let task = tasks[index]
+        if let sessionID = task.sessionID {
+            replaceReferences(controlReferences.filter { $0.source != .hermesSession || $0.sourceID != sessionID })
         }
-        tasks.removeAll { $0.id == taskID }
+        replaceTasks(tasks.filter { $0.id != taskID })
+        if task.worktreePath != nil { worktreeDidChange.send() }
         save()
     }
 
@@ -278,27 +309,33 @@ final class WorkspaceStore: ObservableObject {
     /// View-only: changes what Herm shows for the session, never the agent's cwd.
     func setWorktreePath(_ path: String?, forSessionID sessionID: String, title: String) {
         if task(forSessionID: sessionID) == nil { ensureTask(title: title, sessionID: sessionID) }
-        guard let index = tasks.firstIndex(where: { $0.sessionID == sessionID }),
+        guard let index = taskIndexBySessionID[sessionID],
             tasks[index].worktreePath != path
         else { return }
         tasks[index].worktreePath = path
+        worktreeDidChange.send()
         save()
     }
 
     func attachProject(at path: String) {
+        guard projectPath != path else { return retrySave() }
         projectPath = path
         save()
     }
 
     func attachProject(at path: String, toSessionID sessionID: String?) {
-        if let sessionID, task(forSessionID: sessionID) == nil {
+        guard let sessionID else { return attachProject(at: path) }
+        if task(forSessionID: sessionID) == nil {
             ensureTask(title: "Untitled task", sessionID: sessionID)
         }
-        projectPath = path
-        if let sessionID, let index = tasks.firstIndex(where: { $0.sessionID == sessionID }) {
-            tasks[index].projectPath = path
-            tasks[index].updatedAt = Date()
+        guard let index = taskIndexBySessionID[sessionID], tasks[index].projectPath != path else {
+            return attachProject(at: path)
         }
+        if projectPath != path { projectPath = path }
+        var rows = tasks
+        rows[index].projectPath = path
+        rows[index].updatedAt = Date()
+        replaceTasks(rows)
         save()
     }
 
@@ -340,15 +377,15 @@ final class WorkspaceStore: ObservableObject {
             references: controlReferences, now: .now)
         guard projectPath != path || attachment.tasks != nil || attachment.references != nil else { return }
         if projectPath != path { projectPath = path }
-        if let tasks = attachment.tasks { self.tasks = tasks }
-        if let references = attachment.references { controlReferences = references }
+        if let tasks = attachment.tasks { replaceTasks(tasks) }
+        if let references = attachment.references { replaceReferences(references) }
         save()
     }
 
     private func apply(_ state: WorkspaceState) {
         lastIntegrationsCategory =
             state.lastIntegrationsCategory.flatMap(IntegrationsCategory.init(rawValue:)) ?? .skills
-        tasks = state.tasks
+        replaceTasks(state.tasks)
         agentRuns = state.agentRuns
         projectPath = state.projectPath
 
@@ -359,7 +396,7 @@ final class WorkspaceStore: ObservableObject {
                 return ControlReference(source: .hermesSession, sourceID: sessionID, sessionID: sessionID)
             }
             : state.controlReferences
-        controlReferences = deduplicatedReferences(migratedReferences)
+        replaceReferences(migratedReferences)
 
         if state.schemaVersion < WorkspaceState.currentSchemaVersion {
             backupLegacyWorkspaceIfNeeded()
@@ -371,14 +408,14 @@ final class WorkspaceStore: ObservableObject {
         guard let sessionID = task.sessionID else { return }
         let reference = ControlReference(
             source: .hermesSession, sourceID: sessionID, sessionID: sessionID, projectID: task.projectPath)
-        if !controlReferences.contains(where: { $0.id == reference.id }) {
+        if referenceIDs.insert(reference.id).inserted {
             controlReferences.append(reference)
         }
     }
 
-    private func deduplicatedReferences(_ references: [ControlReference]) -> [ControlReference] {
-        var seen = Set<String>()
-        return references.filter { seen.insert($0.id).inserted }
+    private func replaceReferences(_ references: [ControlReference]) {
+        referenceIDs.removeAll(keepingCapacity: true)
+        controlReferences = references.filter { referenceIDs.insert($0.id).inserted }
     }
 
     private func backupLegacyWorkspaceIfNeeded() {

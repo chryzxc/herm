@@ -20,14 +20,24 @@ func latestScreenshot() -> URL? {
 }
 
 extension DockPopover {
-    var allActions: [WorkspaceAction] { (try? JSONDecoder().decode([WorkspaceAction].self, from: actionData)) ?? [] }
+    var allActions: [WorkspaceAction] {
+        guard !actionData.isEmpty else { return [] }
+        return (try? JSONDecoder().decode([WorkspaceAction].self, from: actionData)) ?? []
+    }
     var profileActions: [WorkspaceAction] {
-        let ids = actionPrompts.savedPrompts(for: model.profileScopeID).map(\.id)
-        return allActions.filter { item in item.promptID.map(ids.contains) ?? true }
+        let actions = allActions
+        guard actions.contains(where: { $0.promptID != nil }) else { return actions }
+        let ids = Set(actionPrompts.savedPrompts(for: model.profileScopeID).map(\.id))
+        return actions.filter { item in item.promptID.map(ids.contains) ?? true }
     }
     var visibleActions: [WorkspaceAction] {
-        canShowWorkspaceActions
-            ? profileActions.filter { $0.visible(in: activeSessionRepositoryPath) } : []
+        guard canShowWorkspaceActions else { return [] }
+        return actionsForCurrentProject(profileActions)
+    }
+    private func actionsForCurrentProject(_ items: [WorkspaceAction]) -> [WorkspaceAction] {
+        guard !items.isEmpty else { return [] }
+        let path = activeSessionRepositoryPath
+        return items.filter { $0.visible(in: path) }
     }
     var localActionsAllowed: Bool {
         GatewayConnectionStore.isLocalBackend && model.secondaryGatewaySettings == nil
@@ -86,7 +96,8 @@ extension DockPopover {
     }
 
     var workspaceActionsMenu: some View {
-        let items = visibleActions
+        let actions = profileActions
+        let items = canShowWorkspaceActions ? actionsForCurrentProject(actions) : []
         return DockMenu("Workspace actions", icon: .play) {
             if let latest = lastActionResult, items.contains(where: { $0.id == latest.id }) {
                 Text(latest.status).dockFont(.metadata)
@@ -104,9 +115,9 @@ extension DockPopover {
                 .help(actionHelp(item))
             }
             Button("New action…", icon: .plus) { editingAction = WorkspaceAction(project: activeSessionRepositoryPath) }
-            if !profileActions.isEmpty {
+            if !actions.isEmpty {
                 DockMenu {
-                    ForEach(profileActions) { item in
+                    ForEach(actions) { item in
                         Button(item.title + " · " + (item.project ?? "Global"), icon: .pencilSimple) {
                             editingAction = item
                         }

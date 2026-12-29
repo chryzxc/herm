@@ -663,7 +663,7 @@ final class SessionNavSidebarModel: ObservableObject {
                 model: model, control: control, localProjectPaths: store.projectPathsBySessionID, seenStore: seenStore))
 
         Publishers.Merge4(
-            model.sidebarPresentationChanges, control.sidebarPresentationChanges, store.objectWillChange.map { _ in },
+            model.sidebarPresentationChanges, control.sidebarPresentationChanges, store.projectPathsDidChange,
             seenStore.objectWillChange.map { _ in }
         )
         // objectWillChange fires before the mutation lands; one main-queue

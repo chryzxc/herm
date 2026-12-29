@@ -6,6 +6,24 @@ import Testing
 
 @MainActor
 struct PerformanceAuditRegressionTests {
+    @Test func draftEditsOnlyInvalidateShortcutsWhenSavedMembershipChanges() {
+        let store = QuickDraftStore()
+        var updates = 0
+        let subscription = store.savedPromptIDChanges(for: "one").sink { updates += 1 }
+        var draft = QuickDraftRecord(destination: QuickDestination(profileID: "one"), text: "Draft")
+        store.save(draft)
+        store.save(.init(destination: .init(profileID: "two"), text: "Other", savedName: "Saved"))
+        #expect(updates == 0)
+        draft.savedName = "Template"
+        store.save(draft)
+        draft.text = "Edited"
+        store.save(draft)
+        #expect(updates == 1)
+        store.remove(draft)
+        #expect(updates == 2)
+        withExtendedLifetime(subscription) {}
+    }
+
     @MainActor @Test func demandRemainsVisibleUntilLastHostHides() {
         let demand = DockPresentationDemand()
         let first = UUID()

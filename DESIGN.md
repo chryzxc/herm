@@ -5492,6 +5492,8 @@ The icon rail keeps the selected destination when the Chats list collapses.
 Workspace overview groups loaded chats by gateway identity. Filter by state,
 host, reported model or a mounted branch; follow the current project and chat
 back to its open preview. Recent destinations keep their original gateway.
+Keep the loaded inventory in column, gateway and newest-first order. Typing,
+moving the cursor and dragging tiles reuse that order until the inventory changes.
 Drag one tile onto another to compare them without acknowledging unread replies,
 or select tiles in their menus and choose a fitting column diagram. Chat + tool
 pairs the focused session with Timeline or Artifacts when space permits. Existing
