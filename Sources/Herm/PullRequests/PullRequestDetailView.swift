@@ -459,7 +459,8 @@ struct PullRequestDetailView: View {
             }.dockFont(.body)
             Color.dockBorderLight.frame(height: DockLayout.hairline)
             VStack(alignment: .leading, spacing: 10) {
-                ReleaseTrain(current: pr, records: center.records) { center.selectedID = $0 }
+                ReleaseTrain(current: pr, records: center.records, api: center.api) { center.selectedID = $0 }
+                    .id(pr.id)
                 DockSectionHeader(
                     title: "Checks", count: pr.checks.isEmpty ? nil : pr.checks.count, isExpanded: $checksExpanded,
                     style: DockThemePalette(theme: DockThemeRuntime.current), isContentHeader: true)
