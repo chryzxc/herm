@@ -35,7 +35,7 @@ struct NativeWorkflowFeatureTests {
         #expect(model.queuedPrompts.map(\.text) == ["A", "B′", "C"])
         #expect(model.queuedPrompts.map(\.id) == ids)
         #expect(model.queuedPrompts.map(\.pdfURLs) == [[], [file], []])
-        #expect(model.queuedPrompts.allSatisfy(\.isLocallyPaused))
+        #expect(model.queuedPrompts.allSatisfy { $0.isLocallyPaused })
         model.steerQueuedPrompt(ids[0])
         model.sendQueuedPromptNow(ids[1])
         #expect(model.queuedPrompts.map(\.id) == ids)
