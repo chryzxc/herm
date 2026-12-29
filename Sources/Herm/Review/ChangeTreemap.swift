@@ -44,25 +44,41 @@ struct ChangeTreemap: View {
     var body: some View {
         GeometryReader { proxy in
             let tiles = ChangeVolume.layout(files, in: CGRect(origin: .zero, size: proxy.size))
-            Canvas { context, _ in
+            Canvas { context, size in
                 for tile in tiles {
-                    let box = tile.rect.insetBy(dx: 1, dy: 1)
+                    let gap = min(2, min(tile.rect.width, tile.rect.height) / 5)
+                    let box = tile.rect.insetBy(dx: gap, dy: gap)
                     guard box.width > 0, box.height > 0 else { continue }
                     let file = tile.file
                     let ink = file.added >= file.removed ? addition : deletion
-                    context.fill(Path(box), with: .color(ink.opacity(0.16)))
-                    let bar = box.divided(atDistance: min(4, box.height), from: .minYEdge).slice
+                    let outline = Path(roundedRect: box, cornerRadius: 7)
+                    context.fill(outline, with: .color(ink.opacity(0.10)))
+                    context.stroke(outline, with: .color(ink.opacity(0.38)), lineWidth: 1)
+                    var local = context
+                    local.clip(to: outline)
+                    let bar = box.divided(atDistance: min(4, box.height), from: .maxYEdge).slice
                     let parts = bar.divided(atDistance: bar.width * Double(file.added) / file.weight, from: .minXEdge)
-                    context.fill(Path(parts.slice), with: .color(addition))
-                    context.fill(Path(parts.remainder), with: .color(deletion))
+                    local.fill(Path(parts.slice), with: .color(addition))
+                    local.fill(Path(parts.remainder), with: .color(deletion))
                     guard box.width > 56, box.height > 36 else { continue }
                     let fullName = (file.id as NSString).lastPathComponent
                     let capacity = max(4, Int((box.width - 12) / 7))
                     let name = fullName.count > capacity ? String(fullName.prefix(capacity - 1)) + "…" : fullName
-                    let label = Text("\(name)\n+\(file.added)  −\(file.removed)").font(.caption).monospacedDigit()
-                    var local = context
-                    local.clip(to: Path(box))
-                    local.draw(label, in: box.insetBy(dx: 6, dy: 7))
+                    let roomy = box.height >= 84 && box.width >= 110
+                    let label = Text(verbatim: name).font(
+                        roomy ? .system(size: 12, weight: .semibold) : .caption.weight(.medium))
+                    let inset: CGFloat = roomy ? 12 : 6
+                    let origin = CGPoint(x: box.minX + inset, y: box.minY + inset)
+                    local.draw(label, at: origin, anchor: .topLeading)
+                    let counts = Text("+\(file.added)  −\(file.removed)").font(.caption).monospacedDigit()
+                    local.draw(counts, at: CGPoint(x: origin.x, y: origin.y + (roomy ? 21 : 13)), anchor: .topLeading)
+                    if roomy {
+                        let share = tile.rect.width * tile.rect.height / (size.width * size.height)
+                        let portion = Text(share, format: .percent.precision(.fractionLength(0))).font(
+                            .title2.weight(.medium)
+                        ).monospacedDigit()
+                        local.draw(portion, at: CGPoint(x: origin.x, y: box.maxY - 10), anchor: .bottomLeading)
+                    }
                 }
             }
             .contentShape(Rectangle()).onTapGesture { point in

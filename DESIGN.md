@@ -1492,6 +1492,7 @@ and input while the preview catches up.
 Keep emulated CSS dimensions, recent widths and visual fit per browser tab.
 Changing visual scale keeps CSS dimensions fixed. Return to original restores
 the starting width and scale. An emulated preview is not a device test.
+Recording summaries align numbered steps with thumbnails and viewport details.
 The storyboard orders selected notes independently of their stable pin numbers.
 Preview exactly which notes, screenshots, viewport measurements and element
 details will enter the unsent draft. Note only excludes page data. Before leaving
@@ -5064,7 +5065,8 @@ Below a finished reply, Turn summary discloses the reported duration, model,
 tools, changed paths, last test result and token delta. Omit unknown fields and
 the entire disclosure when there is no receipt. Do not infer tests from prose.
 
-The clock in Find a message opens Time Machine. Scrub loaded, finished messages
+The clock in Find a message opens Time Machine. A dashed outline marks the
+comparison baseline, a solid outline the current turn. Warnings mark failures. Scrub loaded, finished messages
 in transcript order. The filmstrip uses recorded images or text and output excerpts.
 Compare from here holds one message beside the selected chat, agents, tools, files
 and outputs. Missing fields mean not recorded, not unchanged. Go to turn jumps by
@@ -6103,7 +6105,8 @@ badges reuse the same ancestor status index until the working-tree snapshot chan
 
 Choose Open Map in the fullscreen header for a temporary board of the active profile's
 indexed chats and outputs. The project picker filters the library, not existing
-cards. Drag the background to pan or a card to move it. Ordered selection drives
+cards. Pan the dotted surface or drag a card. Numbered outlines show selection
+order. Links show their relationship when there is space between cards. Ordered selection drives
 clusters, region notes, links, comparison and draft attachments. Solid arrows
 show recorded relationships; dashed arrows are manual. Only successful branch
 actions observed during this run provide parent references. Never infer a fork
@@ -6670,7 +6673,8 @@ Repository universe opens from Source Control. Compare local worktrees and
 explicitly chosen repositories read-only. Show unavailable status rather than a
 clean count when a read fails. Keep the lexical index coverage visible. Source
 locations and relative imports link to the file that supplied the evidence;
-shared imports are not callers. History and PR treemaps use reported additions
+shared imports are not callers. Large tiles show their share of changed lines.
+History and PR treemaps use reported additions
 plus deletions. Binary files remain separate; a missing patch is not proof of
 binary content. The Tests lens compares two local JUnit reports in memory and
 prepares a focused request without executing it.

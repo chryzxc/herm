@@ -66,13 +66,13 @@ struct ConversationTimeMachine<TileStyle: ButtonStyle>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Time Machine").fontWeight(.semibold)
+            Label("Time Machine", systemImage: "clock.arrow.circlepath").font(.headline)
             if frames.isEmpty {
                 Text("No finished messages loaded.")
             } else {
                 let current = frames[position].read()
                 HStack {
-                    Text("Loaded messages · \(position + 1) of \(frames.count)").monospacedDigit()
+                    Text("Message \(position + 1) of \(frames.count)").monospacedDigit()
                     Spacer()
                     if frames.count > 1 {
                         Button(baseline == nil ? "Compare from here" : "End comparison") {
@@ -118,15 +118,36 @@ struct ConversationTimeMachine<TileStyle: ButtonStyle>: View {
                             position = index
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("\(position == index ? "▸ " : "")\(index + 1)  \(frame.label)")
-                                    .fontWeight(position == index ? .semibold : .regular).lineLimit(1)
+                                HStack(spacing: 5) {
+                                    Image(
+                                        systemName: moment.hasFailure
+                                            ? "exclamationmark.triangle.fill"
+                                            : (index == baseline ? "flag.fill" : "bubble.left")
+                                    )
+                                    .foregroundStyle(moment.hasFailure ? Color.dockWarning : Color.dockSecondaryText)
+                                    Text("\(index + 1)  \(frame.label)")
+                                        .fontWeight(position == index ? .semibold : .regular).lineLimit(1)
+                                }
                                 if let image = frame.image {
                                     Image(nsImage: image).resizable().scaledToFit().frame(height: 36)
                                 } else {
                                     Text(verbatim: moment.outputs.first ?? moment.steps.last?.label ?? moment.chat)
                                         .lineLimit(2).multilineTextAlignment(.leading)
                                 }
-                            }.frame(width: 128, height: 62, alignment: .topLeading).contentShape(Rectangle())
+                            }.frame(width: 122, height: 54, alignment: .topLeading).padding(8)
+                                .background(
+                                    (position == index ? Color.dockAccent : Color.dockSecondaryText).opacity(
+                                        position == index ? 0.14 : 0.07), in: RoundedRectangle(cornerRadius: 8)
+                                )
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 8).strokeBorder(
+                                        position == index
+                                            ? Color.dockAccent
+                                            : Color.dockSecondaryText.opacity(index == baseline ? 0.7 : 0.2),
+                                        style: StrokeStyle(
+                                            lineWidth: 1.5, dash: index == baseline && index != position ? [4, 3] : []))
+                                }
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(tileStyle)
                         .accessibilityLabel("Message \(index + 1), \(frame.label), \(moment.chat)")
@@ -161,7 +182,10 @@ struct ConversationTracks: View {
             }
             ForEach(labels.indices, id: \.self) { index in
                 GridRow {
-                    Text(labels[index]).foregroundStyle(.secondary)
+                    Label(
+                        labels[index],
+                        systemImage: ["bubble.left", "person.2", "wrench", "folder", "doc.richtext"][index]
+                    ).foregroundStyle(.secondary)
                     if let earlier { value(earlier[index]) }
                     value(values[index])
                 }
@@ -170,8 +194,10 @@ struct ConversationTracks: View {
     }
 
     private func value(_ text: String) -> some View {
-        Text(verbatim: text.isEmpty ? "Not recorded" : text)
-            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        Text(verbatim: text.isEmpty ? "Not recorded" : text).foregroundStyle(
+            text.isEmpty ? Color.dockSecondaryText : Color.dockPrimaryText
+        )
+        .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -180,8 +206,8 @@ struct ConversationFailureTrace: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Divider()
-            Text("Failure trace").fontWeight(.semibold)
+            Label("Failure trace", systemImage: "exclamationmark.triangle.fill").fontWeight(.semibold).foregroundStyle(
+                Color.dockWarning)
             if moment.error { Text("Reported error: \(moment.chat)") }
             ForEach(moment.steps.indices.filter { moment.steps[$0].failed }, id: \.self) { index in
                 let step = moment.steps[index]
@@ -201,7 +227,8 @@ struct ConversationFailureTrace: View {
                 }
             }
             Text("Possible explanations are unverified. Earlier events alone do not establish a cause.")
-                .foregroundStyle(.secondary)
-        }
+                .font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            .background(Color.dockWarning.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
     }
 }

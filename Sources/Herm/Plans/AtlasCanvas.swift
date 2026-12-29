@@ -9,7 +9,17 @@ struct AtlasCanvas: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
-                Rectangle().fill(Color.dockCanvas).contentShape(Rectangle())
+                Canvas { context, size in
+                    let x = (pan.width + panning.width).truncatingRemainder(dividingBy: 20)
+                    let y = (pan.height + panning.height).truncatingRemainder(dividingBy: 20)
+                    var dots = Path()
+                    for column in stride(from: x, to: size.width, by: 20) {
+                        for row in stride(from: y, to: size.height, by: 20) {
+                            dots.addEllipse(in: CGRect(x: column, y: row, width: 1.6, height: 1.6))
+                        }
+                    }
+                    context.fill(dots, with: .color(Color.dockSecondaryText.opacity(0.3)))
+                }.background(Color.dockCanvas).contentShape(Rectangle())
                     .gesture(
                         DragGesture().updating($panning) { value, state, _ in state = value.translation }
                             .onEnded { value in
@@ -65,15 +75,34 @@ struct AtlasCanvas: View {
         return Group {
             Path { path in
                 path.move(to: start)
-                path.addLine(to: end)
+                let mid = (start.x + end.x) / 2
+                path.addCurve(to: end, control1: CGPoint(x: mid, y: start.y), control2: CGPoint(x: mid, y: end.y))
             }.stroke(Color.dockSecondaryText, style: style)
-            Image(systemName: "arrow.right.circle.fill")
-                .rotationEffect(.radians(atan2(end.y - start.y, end.x - start.x)))
+            HStack(spacing: 3) {
+                if abs(end.x - start.x) > 318 || abs(end.y - start.y) > 152 {
+                    Text(edge.relation == .output ? "Output" : edge.relation.rawValue).font(.caption.weight(.medium))
+                }
+                Image(systemName: "arrow.right")
+                    .rotationEffect(.radians(atan2(2 * (end.y - start.y), end.x - start.x)))
+            }.padding(4)
                 .foregroundStyle(Color.dockPrimaryText)
-                .background(Color.dockCanvas, in: Circle())
+                .background(Color.dockCanvas, in: Capsule())
                 .position(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
         }
         .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func symbol(_ kind: ArtifactAtlas.Kind) -> String {
+        switch kind {
+        case .chat: "bubble.left.and.bubble.right"
+        case .output: "doc.richtext"
+        case .answer: "text.bubble"
+        case .question: "questionmark.bubble"
+        case .finding: "lightbulb"
+        case .quote: "quote.opening"
+        case .source: "link"
+        case .region: "rectangle.dashed"
+        }
     }
 
     private func tile(_ card: ArtifactAtlas.Card) -> some View {
@@ -83,13 +112,17 @@ struct AtlasCanvas: View {
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(card.kind.rawValue)
+                    Label(card.kind.rawValue, systemImage: symbol(card.kind)).fontWeight(.medium)
                     if !card.group.isEmpty { Text(card.group).lineLimit(1) }
                     Spacer()
                     if card.pinned { Image(systemName: "pin.fill") }
-                    if let order { Text("✓ \(order + 1)") }
+                    if let order {
+                        Text("\(order + 1)").fontWeight(.bold).foregroundStyle(Color.dockPrimaryText).frame(
+                            width: 19, height: 19
+                        ).background(Color.dockAccent.opacity(0.24), in: Circle())
+                    }
                 }.font(.caption).foregroundStyle(Color.dockSecondaryText)
-                Text(card.title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+                Text(card.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
                 Text(card.excerpt.isEmpty ? card.reference : card.excerpt)
                     .font(.system(size: 12)).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
             }
@@ -97,6 +130,11 @@ struct AtlasCanvas: View {
             .frame(width: 192, height: 88, alignment: .topLeading)
             .dockCard(padding: 12, isActive: order != nil)
             .background(Color.dockCanvas, in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(
+                    order == nil ? Color.dockSecondaryText.opacity(0.38) : Color.dockAccent,
+                    lineWidth: order == nil ? 1 : 2)
+            }
         }
         .buttonStyle(.dockHover)
         .accessibilityAddTraits(order == nil ? [] : .isSelected)

@@ -3,6 +3,7 @@
 
     // Standalone component fixture. Substitute system appearance for the app's theme service.
     extension Color {
+        static var dockAccent: Color { .accentColor }
         static var dockCanvas: Color { Color(nsColor: .windowBackgroundColor) }
         static var dockPrimaryText: Color { .primary }
         static var dockSecondaryText: Color { .secondary }
@@ -28,12 +29,15 @@
             let fork = board.add(.chat, title: "By habitat", excerpt: "Organize observations by landscape.")
             let output = board.add(.output, title: "Wetlands", excerpt: "Interactive field notes · version 2")
             let quote = board.add(.quote, title: "Survey notes", excerpt: "Three species returned to the marsh.")
-            let finding = board.add(.finding, title: "Marsh habitat recovered")
+            let finding = board.add(
+                .finding, title: "Signs of recovery", excerpt: "Compare the spring counts with last year’s survey.")
+            let source = board.add(.source, title: "Spring census", excerpt: "Observation log · March to May")
+            board.record(.citation, from: output, to: source)
             board.record(.fork, from: base, to: fork, detail: "Message #16")
             board.record(.output, from: fork, to: output)
             board.selection = [quote, finding]
             board.connect(.supports)
-            try save(AtlasCanvas(board: .constant(board), pan: .constant(.zero)).frame(width: 820, height: 350), "map")
+            try save(AtlasCanvas(board: .constant(board), pan: .constant(.zero)).frame(width: 936, height: 350), "map")
             for layout in AtlasLayout.allCases {
                 let view = AtlasComparison(
                     layout: layout, fraction: 0.55,

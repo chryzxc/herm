@@ -56,7 +56,7 @@ struct ArtifactAtlas {
     @discardableResult
     mutating func add(_ kind: Kind, title: String, excerpt: String = "", reference: String = "") -> UUID {
         let index = cards.count
-        let point = CGPoint(x: 140 + CGFloat(index % 3) * 270, y: 92 + CGFloat(index / 3) * 166)
+        let point = CGPoint(x: 140 + CGFloat(index % 3) * 328, y: 92 + CGFloat(index / 3) * 166)
         let item = Card(kind: kind, title: title, excerpt: excerpt, reference: reference, center: point)
         cards.append(item)
         return item.id

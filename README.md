@@ -37,18 +37,18 @@ Herm keeps visible workspace and notch animations moving on battery and while yo
 
 ## Follow work across chats, plans and files
 
-Open **Artifacts** in full screen and choose **Open Map**. Arrange conversations, outputs and sources on a temporary board. Select a quote and a finding in order to link them, or compare two revisions before drafting feedback. Solid links show recorded relationships; dashed links are yours.
+Open **Artifacts** in full screen and choose **Open Map**. Arrange conversations, outputs and sources on a temporary board. Select a quote and a finding in order to link them, or compare two revisions before drafting feedback. Numbers show selection order. Follow the labeled arrows: solid links are recorded, dashed links are yours.
 
 ![A field guide conversation branches into a habitat study and a second revision of the field notes. A dashed link connects a survey quote to a finding.](docs/media/artifact-map.webp)
 
-In **Find a message**, choose the clock to open **Time Machine**. Compare two loaded turns, check which tool failed and jump back to the conversation. Moving the playhead never runs a command.
+In **Find a message**, choose the clock to open **Time Machine**. Choose **Compare from here**, then scrub to another turn. The dashed outline marks your starting point. Select a warning to inspect the failed step. Moving the playhead never runs a command.
 
 <img src="docs/media/time-machine.webp" width="620" alt="Time Machine compares a layout review request with the reply and shows the failing terminal step and its parent">
 
 | Review changed files | Explain a browser issue |
 | --- | --- |
 | ![Four files sized by lines added and removed](docs/media/change-map.webp) | ![A two-step browser storyboard with a captured product list and viewport dimensions](docs/media/web-storyboard.webp) |
-| Select a rectangle to inspect a file. Larger areas mean more lines changed. | Review the captured steps and remove sensitive frames before attaching them to a draft. |
+| Select a rectangle to inspect a file. Larger tiles show their share of changed lines. The bottom bar splits additions from removals. | Review the captured steps and remove sensitive frames before attaching them to a draft. |
 
 *These close-ups show individual native views with sample data.*
 
