@@ -1332,6 +1332,19 @@ diagnostics, history, and setup guidance follow it.
   belong inside the affected section with stable placement; they must not
   reflow unrelated content.
 
+### Connected workspaces
+
+Keep the work visible while the selection changes. Maps use the viewport for
+panning and zooming; the inspector describes the selected item. Distinguish
+recorded links from user annotations without relying on color. In the timeline,
+keep the comparison anchor dashed and the playhead solid. Keyboard focus
+strengthens the selected column. Scrubbing changes only the inspected record.
+
+Keep the same selection when switching roadmap views. Preview a proposed date
+before applying it. A draft branch or approval is not a scheduled operation.
+Use reported command outcomes and durations; missing evidence stays unknown.
+A workspace miniature reflects content structure, not a capture of private text.
+
 ### Lists, statuses, and empty states
 
 - Every row needs a stable semantic ID from Hermes or a locally owned

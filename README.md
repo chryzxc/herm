@@ -37,20 +37,48 @@ Herm keeps visible workspace and notch animations moving on battery and while yo
 
 ## Follow work across chats, plans and files
 
-Open **Artifacts** in full screen and choose **Open Map**. Arrange conversations, outputs and sources on a temporary board. Select a quote and a finding in order to link them, or compare two revisions before drafting feedback. Numbers show selection order. Follow the labeled arrows: solid links are recorded, dashed links are yours.
+**Trace a conversation**
 
-![A field guide conversation branches into a habitat study and a second revision of the field notes. A dashed link connects a survey quote to a finding.](docs/media/artifact-map.webp)
+In **Artifacts**, choose **Open Map**. Pan across branches, zoom in on a result or use the minimap to find your way back. Solid links come from recorded work. Dashed links are connections you draw.
 
-In **Find a message**, choose the clock to open **Time Machine**. Choose **Compare from here**, then scrub to another turn. The dashed outline marks your starting point. Select a warning to inspect the failed step. Moving the playhead never runs a command.
+![Conversation branches with a selected output and a minimap](docs/media/artifact-map.webp)
 
-<img src="docs/media/time-machine.webp" width="620" alt="Time Machine compares a layout review request with the reply and shows the failing terminal step and its parent">
+**Compare two moments**
 
-| Review changed files | Explain a browser issue |
-| --- | --- |
-| ![Four files sized by lines added and removed](docs/media/change-map.webp) | ![A two-step browser storyboard with a captured product list and viewport dimensions](docs/media/web-storyboard.webp) |
-| Select a rectangle to inspect a file. Larger tiles show their share of changed lines. The bottom bar splits additions from removals. | Review the captured steps and remove sensitive frames before attaching them to a draft. |
+In **Find a message**, open **Time Machine** and choose **Compare from here**. Drag the playhead or use the arrow keys. Follow the same column across chat, agents, tools, files and outputs. Scrubbing never runs a command.
 
-*These close-ups show individual native views with sample data.*
+![Time Machine comparing two replies across five tracks](docs/media/time-machine.webp)
+
+**Go from a file to a changed line**
+
+Select a file by change volume, then use the ruler beside the diff to jump between edits.
+
+![Change volume beside the selected patch and its overview ruler](docs/media/change-map.webp)
+
+<details>
+<summary>More examples: planning, research, chat and browser review</summary>
+
+![Roadmap with scheduling dependencies and a proposed date](docs/media/roadmap-schedule.webp)
+
+![Workflow draft with a condition, parallel paths and an approval](docs/media/workflow-studio.webp)
+
+![Knowledge graph with a selected study and its connections](docs/media/knowledge-network.webp)
+
+![Repository imports with the selected source file and working changes](docs/media/repository-network.webp)
+
+![Two selected outputs and a note on the canvas](docs/media/artifact-canvas.webp)
+
+![Agent handoffs beside terminal commands and exit codes](docs/media/agent-workspace.webp)
+
+![Command search with a preview of the selected conversation](docs/media/command-preview.webp)
+
+![Reviewing a quote and attachments before sending](docs/media/chat-review.webp)
+
+![Browser filmstrip with an excluded step and an annotated capture](docs/media/web-storyboard.webp)
+
+</details>
+
+*These native views use sample data and stand-ins for some surrounding controls and themes. They are not screenshots of a running Herm window.*
 
 In **Plan actions**, open **Project roadmap** to switch between dependencies, schedule, board and milestones without losing the selected task. In chat, edit a queued message without moving it to the back, or pause the local queue while the current turn continues. Use **⌘K** to return to open work.
 
