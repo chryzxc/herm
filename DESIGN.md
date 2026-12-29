@@ -6762,6 +6762,8 @@ headers and selection. Apply the day selection treatment once to its header.
 
 ### Activity usage heatmap
 
+Select a reported day by square or menu to inspect work on the reporting gateway. Activity dates may differ from session-start usage dates. Work’s project trends follow its period and gateway and show linked chats and task completions only. Do not assign gateway-wide tokens to projects.
+
 Activity → Spend shows the yearly usage heatmap above the fixed 30-day spend report.
 Tokens, Cost, and API calls select the measured intensity; hovering a day shows
 its reported usage. The year loads independently of the spend report

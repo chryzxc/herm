@@ -4,9 +4,11 @@ import SwiftUI
 struct UsageHeatmap: View, Equatable {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     let daily: [TokenUsageReport.Day]
+    let open: ((Date) -> Void)?
     private let values: [Date: TokenUsageReport.Day]
 
-    init(daily: [TokenUsageReport.Day]) {
+    init(daily: [TokenUsageReport.Day], open: ((Date) -> Void)? = nil) {
+        self.open = open
         self.daily = daily
         values = Dictionary(daily.map { (Calendar.current.startOfDay(for: $0.day), $0) }, uniquingKeysWith: { $1 })
     }
@@ -77,9 +79,16 @@ struct UsageHeatmap: View, Equatable {
                 .aspectRatio(Double(Self.weeks) / 7, contentMode: .fit)
                 .padding(.top, labelHeight)
                 .overlay { canvas(start: start, values: values, peak: peak) }
-                .overlay { Hover(start: start, labelHeight: labelHeight, values: values) }
+                .overlay { Hover(start: start, labelHeight: labelHeight, values: values, open: open) }
 
-            Text("Main conversation only · days bucketed by session start · hover a square for details")
+            if let open {
+                DockMenu("Open reported day", icon: .calendarBlank) {
+                    ForEach(values.keys.filter { $0 <= today }.sorted(by: >), id: \.self) { day in
+                        Button(day.formatted(date: .long, time: .omitted)) { open(day) }
+                    }
+                }
+            }
+            Text("Main conversation only · days bucketed by session start · select a reported day for work")
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockMetadataText)
         }
@@ -133,6 +142,7 @@ struct UsageHeatmap: View, Equatable {
         let start: Date
         let labelHeight: CGFloat
         let values: [Date: TokenUsageReport.Day]
+        let open: ((Date) -> Void)?
         @State private var index: Int?
 
         var body: some View {
@@ -155,6 +165,12 @@ struct UsageHeatmap: View, Equatable {
                         }
                     }
                     .contentShape(Rectangle())
+                    .onTapGesture { point in
+                        guard let index = UsageHeatmap.dayIndex(at: point, pitch: pitch, labelHeight: labelHeight),
+                            let day = Calendar.current.date(byAdding: .day, value: index, to: start),
+                            day <= Date(), values[day] != nil else { return }
+                        open?(day)
+                    }
                     .onContinuousHover { phase in
                         let next: Int? =
                             switch phase {

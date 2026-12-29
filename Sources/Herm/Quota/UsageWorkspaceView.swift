@@ -27,6 +27,7 @@ struct UsageWorkspaceHost: View {
 /// The Activity page's Spend tab: what Hermes has spent, read from its
 /// `/api/analytics/usage` report. The Dock only draws; every figure is Hermes'.
 struct UsageWorkspaceView: View, Equatable {
+    @State private var selectedDay: Date?
     let control: ControlCenterModel
     let inputs: Inputs
     var availableWidth: CGFloat = 640
@@ -87,7 +88,10 @@ struct UsageWorkspaceView: View, Equatable {
         let state = inputs.yearRefresh
         return VStack(alignment: .leading, spacing: 8) {
             if let daily = inputs.year {
-                UsageHeatmap(daily: daily).equatable()
+                UsageHeatmap(daily: daily) { selectedDay = $0 }.equatable()
+                if let selectedDay {
+                    HeatmapDayDetail(control: control, day: selectedDay) { self.selectedDay = nil }
+                }
             } else {
                 message(
                     title: state?.isRefreshing == true
