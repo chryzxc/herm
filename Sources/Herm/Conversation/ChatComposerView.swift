@@ -1102,8 +1102,7 @@ struct ChatComposerView: View {
 }
 
 /// Context-window occupancy ring, matching Hermes desktop's context gauge.
-/// It fills toward the compaction trigger, which can sit far below the full window
-/// (200k of 1M), and falls back to the window when the trigger is unknown.
+/// It fills toward the reported window. The compaction trigger is shown separately.
 /// Compaction replaces the context icon until Hermes reports completion.
 private struct SessionContextRing: View {
     let model: DockModel
@@ -1121,8 +1120,10 @@ private struct SessionContextRing: View {
 
     var body: some View {
         let _ = presentationRevision
+        let owner = model.contextOwner
         Group {
-            if let context = model.sessionContextUsage, context.sessionID == model.sessionID {
+            if let context = model.sessionContextUsage, context.sessionID == model.sessionID, context.max > 0,
+                model.contextObservations.last.map({ $0.owner == owner }) ?? true {
                 let trigger = triggerTokens(window: context.max)
                 let fraction = min(1, Double(context.used) / Double(context.max))
                 let percent = Int((fraction * 100).rounded())
@@ -1136,18 +1137,18 @@ private struct SessionContextRing: View {
                 } label: {
                     HStack(spacing: 3) {
                         ZStack {
-                        Circle().stroke(Color.dockBorderLight, lineWidth: lineWidth)
-                        Circle()
-                            .trim(from: 0, to: fraction)
-                            .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: fraction)
-                        if compacting {
-                            DockLoadingIndicator(size: 12)
-                        } else {
-                            DockIcon(.stackSimple, size: 12, color: tint)
+                            Circle().stroke(Color.dockBorderLight, lineWidth: lineWidth)
+                            Circle()
+                                .trim(from: 0, to: fraction)
+                                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: fraction)
+                            if compacting {
+                                DockLoadingIndicator(size: 12)
+                            } else {
+                                DockIcon(.stackSimple, size: 12, color: tint)
+                            }
                         }
-                    }
                         .frame(width: diameter, height: diameter)
                         Text(fraction >= 0.8 ? "Near limit · \(percent)%" : "\(percent)%")
                             .dockFont(.metadata).monospacedDigit().foregroundStyle(tint)
@@ -1178,7 +1179,7 @@ private struct SessionContextRing: View {
                         async let fetchedUsage = model.fetchSessionUsageDetails()
                         let result = await model.fetchSessionContextDetails()
                         let reading = await fetchedUsage
-                        guard !Task.isCancelled, context.sessionID == model.sessionID else { return }
+                        guard !Task.isCancelled, owner == model.contextOwner else { return }
                         details = result
                         usage = reading
                         loadingDetails = false
@@ -1189,15 +1190,16 @@ private struct SessionContextRing: View {
         .onReceive(
             Publishers.MergeMany(
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionContextUsage),
+                DockModel.change(model.$sessionProfileID), DockModel.change(model.$profileScopeID),
                 DockModel.change(model.$compactingSessionID), DockModel.change(model.compaction.$policy),
                 DockModel.change(model.compaction.$last), DockModel.change(model.$status))
         ) { _ in presentationRevision &+= 1 }
-        .task(id: model.sessionID) {
+        .task(id: owner) {
             model.refreshSessionTokenUsage()
             await model.refreshCompactionPolicy()
         }
         .onChange(of: showingDetails) { _, showing in if !showing { confirmingCompaction = false } }
-        .onChange(of: model.sessionID) { _, _ in
+        .onChange(of: owner) { _, _ in
             showingDetails = false
             details = nil
             usage = nil
@@ -1279,7 +1281,7 @@ private struct SessionContextRing: View {
                 }
             }
             DisclosureGroup("Observed growth and compactions") {
-                let owner = model.workspaceIdentity(profileID: model.sessionProfileID, sessionID: model.sessionID)
+                let owner = model.contextOwner
                 let history = model.contextObservations.filter { $0.owner == owner }
                 if history.isEmpty { Text("No changes observed in this pane.") }
                 ForEach(Array(history.reversed()), id: \.date) { entry in

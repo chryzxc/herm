@@ -297,9 +297,10 @@ extension DockModel {
 
     func refreshSessionTokenUsage() {
         guard let id = sessionID, !id.isEmpty else { return }
+        let owner = contextOwner
         Task { @MainActor [weak self] in
             guard let result = try? await self?.interruptRPC.sessionUsage(sessionID: id),
-                let self, self.sessionID == id
+                let self, self.sessionID == id, self.contextOwner == owner
             else { return }
             self.updateSessionTokenUsage(sessionID: id, total: ControlCenterModel.parseSessionUsage(result).totalTokens)
             self.applyContextUsage(result, sessionID: id)
@@ -327,7 +328,12 @@ extension DockModel {
         return ControlCenterModel.parseSessionContext(result)
     }
 
+    var contextOwner: String {
+        workspaceIdentity(profileID: sessionProfileID ?? profileScopeID, sessionID: sessionID)
+    }
+
     func applyContextUsage(_ usage: [String: Any], sessionID id: String) {
+        guard id == sessionID else { return }
         let summary = ControlCenterModel.parseSessionUsage(usage)
         guard let used = summary.contextUsed, let max = summary.contextMax, used > 0, max > 0 else { return }
         observeContext(id, tokens: used, compacted: false)
@@ -342,7 +348,7 @@ extension DockModel {
 
     func observeContext(_ id: String, tokens: Int, compacted: Bool) {
         guard id == sessionID else { return }
-        let owner = workspaceIdentity(profileID: sessionProfileID, sessionID: id)
+        let owner = contextOwner
         if contextObservations.last?.owner != owner { contextObservations.removeAll() }
         guard compacted || contextObservations.last?.tokens != tokens || contextObservations.last?.compacted == true
         else { return }
