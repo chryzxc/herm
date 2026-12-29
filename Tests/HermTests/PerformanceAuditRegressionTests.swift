@@ -6,6 +6,38 @@ import Testing
 
 @MainActor
 struct PerformanceAuditRegressionTests {
+    @Test func chatObserversReactOnlyToTheirOwnInputs() async throws {
+        let model = DockModel(initialSessionID: "current", loadArchives: false)
+        defer { model.shutdown() }
+        model.status = .working
+        var pins = 0
+        var replies = 0
+        var artifacts = 0
+        var effort = 0
+        var sidebar = 0
+        let subscriptions = [
+            model.messagePinFeedbackChanges.sink { pins += 1 },
+            model.richReplySessionChanges.sink { replies += 1 },
+            model.artifactPresentationChanges.sink { artifacts += 1 },
+            model.composerModelLabelChanges.sink { effort += 1 },
+            model.sidebarPresentationChanges.sink { sidebar += 1 },
+        ]
+        model.status = .working
+        model.activityPresentationRevision += 1
+        #expect(sidebar == 0 && pins == 0 && replies == 0 && artifacts == 0)
+        model.messagePinMutationFeedback = .init(error: nil)
+        #expect(pins == 1 && replies == 0 && artifacts == 0)
+        model.sessionStorageID = "stored"
+        model.sessionStorageID = "stored"
+        #expect(replies == 1 && artifacts == 1 && sidebar == 1)
+        model.isSending = true
+        #expect(artifacts == 2 && replies == 1)
+        model.pendingSessionFastEnabled = true
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(effort == 1)
+        withExtendedLifetime(subscriptions) {}
+    }
+
     @Test func draftEditsOnlyInvalidateShortcutsWhenSavedMembershipChanges() {
         let store = QuickDraftStore()
         var updates = 0

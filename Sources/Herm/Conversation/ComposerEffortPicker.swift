@@ -44,7 +44,8 @@ private final class EffortChoicesMemory: ObservableObject {
 }
 
 struct ComposerEffortControls: View {
-    @ObservedObject var model: DockModel
+    let model: DockModel
+    @State private var revision = 0
     @StateObject private var memory = EffortChoicesMemory()
     let modelID: String?
     @Binding var selection: HermesReasoningVariant?
@@ -93,6 +94,8 @@ struct ComposerEffortControls: View {
     }
 
     var body: some View {
+        let _ = revision
+        let presentation = presentation
         VStack(alignment: .leading, spacing: 8) {
             if presentation.needsRefresh {
                 Button("Refresh effort availability") {
@@ -146,6 +149,7 @@ struct ComposerEffortControls: View {
         }
         .frame(minHeight: stacked ? 54 : 0, alignment: .top)
         .help(presentation.explanation)
+        .onReceive(model.composerModelLabelChanges) { revision &+= 1 }
     }
 
     private func effortChoices(_ choices: [HermesReasoningVariant]) -> some View {
@@ -165,7 +169,8 @@ struct ComposerEffortControls: View {
 }
 
 struct ComposerEffortPicker<Label: View>: View {
-    @ObservedObject var model: DockModel
+    let model: DockModel
+    @State private var revision = 0
     let modelID: String?
     @Binding var selection: HermesReasoningVariant?
     let label: (String) -> Label
@@ -179,6 +184,8 @@ struct ComposerEffortPicker<Label: View>: View {
     }
 
     var body: some View {
+        let _ = revision
+        let presentation = presentation
         DockMenu {
             ComposerEffortControls(model: model, modelID: modelID, selection: $selection)
                 .frame(width: 270)
@@ -189,5 +196,6 @@ struct ComposerEffortPicker<Label: View>: View {
         .accessibilityLabel(presentation.accessibilityLabel)
         .accessibilityHint(presentation.explanation)
         .help(presentation.explanation)
+        .onReceive(model.composerModelLabelChanges) { revision &+= 1 }
     }
 }

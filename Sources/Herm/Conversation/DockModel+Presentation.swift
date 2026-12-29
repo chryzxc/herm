@@ -394,26 +394,13 @@ extension DockModel {
     /// workspace activity from invalidating the navigation projection.
     var sidebarPresentationChanges: AnyPublisher<Void, Never> {
         let changes: [AnyPublisher<Void, Never>] = [
-            $sessionID.map { _ in () }.eraseToAnyPublisher(),
-            $sessionProfileID.map { _ in () }.eraseToAnyPublisher(),
-            $sessionStorageID.map { _ in () }.eraseToAnyPublisher(),
-            $activeBotProfileID.map { _ in () }.eraseToAnyPublisher(),
-            kanbanAttributionChanges.eraseToAnyPublisher(),
-            $profileScopeID.map { _ in () }.eraseToAnyPublisher(),
-            $runtimeConfiguration.map { _ in () }.eraseToAnyPublisher(),
-            $status.map { _ in () }.eraseToAnyPublisher(),
-            $sessionAttention.map { _ in () }.eraseToAnyPublisher(),
-            $isSending.map { _ in () }.eraseToAnyPublisher(),
-            $sessions.map { _ in () }.eraseToAnyPublisher(),
-            $sessionProjectionState.map { _ in () }.eraseToAnyPublisher(),
-            $isLoadingSessions.map { _ in () }.eraseToAnyPublisher(),
-            $deletingSessionID.map { _ in () }.eraseToAnyPublisher(),
-            $renamingSessionID.map { _ in () }.eraseToAnyPublisher(),
-            $updatingSessionVisibilityID.map { _ in () }.eraseToAnyPublisher(),
-            $pinnedSessions.map { _ in () }.eraseToAnyPublisher(),
-            $pinningSessionID.map { _ in () }.eraseToAnyPublisher(),
-            $isCreatingSession.map { _ in () }.eraseToAnyPublisher(),
-            $allBotSessionsState.map { _ in () }.eraseToAnyPublisher(),
+            Self.changed($sessionID), Self.changed($sessionProfileID), Self.changed($sessionStorageID),
+            Self.changed($activeBotProfileID), kanbanAttributionChanges.eraseToAnyPublisher(),
+            Self.changed($profileScopeID), Self.changed($runtimeConfiguration), Self.changed($status),
+            Self.change($sessionAttention), Self.changed($isSending), Self.change($sessions),
+            Self.change($sessionProjectionState), Self.changed($isLoadingSessions), Self.changed($deletingSessionID),
+            Self.changed($renamingSessionID), Self.changed($updatingSessionVisibilityID), Self.change($pinnedSessions),
+            Self.changed($pinningSessionID), Self.changed($isCreatingSession), Self.change($allBotSessionsState),
             sidebarPinChanges.eraseToAnyPublisher(),
         ]
         return Publishers.MergeMany(changes).eraseToAnyPublisher()
