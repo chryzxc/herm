@@ -67,6 +67,17 @@ struct ChatFlowTests {
         #expect(chapters.groups.isEmpty && chapters.hidden.isEmpty)
     }
 
+    @Test func longNavigatorPrioritizesFailureBetweenSamples() throws {
+        var rows = (0..<100).map { ChatMessage(role: .hermes, text: String($0)) }
+        let snapshot = MessageNavigatorSnapshot(items: MessageNavigator.items(messages: rows, sessionID: "chat"))
+        rows[2] = ChatMessage(id: rows[2].id, role: .hermes, text: "Failure", isError: true)
+        let next = try #require(MessageNavigator.updating(snapshot, oldMessageCount: rows.count, messages: rows,
+            changed: [2], sessionID: "chat"))
+        #expect(next.markers.count == 24)
+        #expect(next.markers[1].messageID == rows[2].id)
+        #expect(next.markers[1].event == "Failure")
+    }
+
     @Test func outlineSkipsCodeAndRetainsDuplicateHeadings() {
         let markdown = "# One\n```swift\n# Not a heading\n```\n## One\nText"
         let passages = ResponseOutline.passages(markdown)
