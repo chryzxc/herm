@@ -31,8 +31,8 @@ final class ObservedRequestChanges: ObservableObject {
     }
 
     func capture(_ baseline: TurnRepositoryBaseline, concurrent: Bool) {
-        guard baseline.eligible, baseline.clean, !concurrent, let head = baseline.head,
-            let completionRowID = baseline.completionRowID, completionRowID > 0,
+        guard baseline.hasVerifiedStart, !concurrent, let head = baseline.head,
+            let completionRowID = baseline.completionRowID,
             GatewayConnectionStore.isLocalBackend
         else { return }
         let token = UUID()

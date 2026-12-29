@@ -13,6 +13,9 @@ struct TurnRepositoryBaseline: Equatable {
     var concurrent = false
     var completionRowID: Int?
     var eligible: Bool { acknowledged && started && completed }
+    var hasVerifiedStart: Bool {
+        eligible && clean && !concurrent && head?.isEmpty == false && (completionRowID ?? 0) > 0
+    }
 }
 
 extension DeveloperWorkflowModel {
