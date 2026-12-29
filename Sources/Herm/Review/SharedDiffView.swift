@@ -121,6 +121,18 @@ struct SharedDiffView: View {
             WorkspacePresentationStore.shared.saveReferences(state.viewport.metadata, identity: viewportIdentity)
         }
         .onChange(of: preferredSplit) { _, _ in state.splitOverride = nil }
+        .onChange(of: state.revisionNotes.revisit) { _, id in
+            guard let id, let note = state.notes.first(where: { $0.id == id && $0.path == path }) else { return }
+            state.revisionNotes.revisit = nil
+            guard !document.isTruncated,
+                let match = note.anchorWindow?.unique(note.selection, in: document.lines), let first = match.first
+            else {
+                state.contextError = "No unique location. Select new lines to re-anchor this note:\n" + note.selection.excerpt
+                return
+            }
+            state.contextError = nil
+            jump(first.index)
+        }
         .onChange(of: patch) { _, _ in
             state.contextPatch = nil
             state.contextLines = 3
@@ -301,7 +313,8 @@ struct SharedDiffView: View {
                 blame: state.showsBlame ? state.blame : DiffBlame(),
                 onNote: { selection in
                     state.beginNote(
-                        selection: selection, documentID: sourceIdentity, path: path, comparison: comparison)
+                        selection: selection, documentID: sourceIdentity, path: path, comparison: comparison,
+                        lines: document.lines)
                 }, onComment: commentAction,
                 noteMarks: noteMarks,
                 stepChange: step,

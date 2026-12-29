@@ -35,14 +35,18 @@ final class RevisionNoteStore: ObservableObject {
     func register(path: String, identity: String) { if sources[path] != identity { sources[path] = identity } }
     func invalidateSources() { sources = [:] }
     func isStale(_ note: RevisionNote) -> Bool { sources[note.path] != note.documentID }
+    @Published var selected = Set<UUID>()
+    @Published var revisit: UUID?
+    var selectedOpen: [RevisionNote] {
+        notes.filter { selected.contains($0.id) && ($0.disposition ?? .open) == .open }
+    }
     var prompt: String {
-        notes.map { $0.context(currentIdentity: sources[$0.path] ?? "unverified").body }.joined(separator: "\n\n")
+        selectedOpen.map { $0.context(currentIdentity: sources[$0.path] ?? "unverified").body }.joined(separator: "\n\n")
     }
 
-    /// One chat attachment for every note; the caller clears the notes once it is attached.
     func chatContext(repository: String, projectPath: String?) -> ChatContext {
         ChatContext(
-            id: UUID().uuidString, title: notes.count == 1 ? "1 revision note" : "\(notes.count) revision notes",
+            id: UUID().uuidString, title: "\(selectedOpen.count) selected revision notes",
             body: "Please revise the selected code using these review notes.\nRepository: \(repository)\n\n\(prompt)",
             projectPath: projectPath)
     }

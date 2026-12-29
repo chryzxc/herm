@@ -77,14 +77,18 @@ final class DiffReviewState: ObservableObject {
     /// Bumped per begin/edit so a closing popover only discards the draft it opened.
     private(set) var noteGeneration = 0
 
-    func beginNote(selection: DiffSelection, documentID: String, path: String, comparison: DiffComparisonIdentity?) {
+    func beginNote(
+        selection: DiffSelection, documentID: String, path: String, comparison: DiffComparisonIdentity?,
+        lines: [DiffLine] = []
+    ) {
         guard selection.first != nil else {
             contextError = "Select a source line before adding a revision note."
             return
         }
         noteGeneration += 1
         pendingNote = RevisionNote(
-            documentID: documentID, path: path, selection: selection, text: "", comparison: comparison)
+            documentID: documentID, path: path, selection: selection, text: "", comparison: comparison,
+            anchorWindow: lines.isEmpty ? nil : RevisionAnchor(selection: selection, lines: lines))
         note = ""
         editingNoteID = nil
     }
@@ -119,7 +123,7 @@ final class DiffReviewState: ObservableObject {
             notes[index].text = value.text
         } else {
             guard notes.count < 100 else {
-                noteError = "You have 100 notes. Send or remove some before adding another."
+                noteError = "You have 100 notes. Remove some before adding another."
                 return false
             }
             notes.append(value)
