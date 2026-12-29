@@ -123,7 +123,7 @@ struct SharedDiffView: View {
             WorkspacePresentationStore.shared.saveReferences(state.viewport.metadata, identity: viewportIdentity)
         }
         .onChange(of: preferredSplit) { _, _ in state.splitOverride = nil }
-        .onChange(of: state.revisionNotes.revisit) { _, id in
+        .onChange(of: state.revisionNotes.revisit, initial: true) { _, id in
             guard let id, let note = state.notes.first(where: { $0.id == id && $0.path == path }) else { return }
             state.revisionNotes.revisit = nil
             guard !document.isTruncated,
@@ -376,7 +376,7 @@ struct SharedDiffView: View {
 
     @ViewBuilder private var noteButton: some View {
         if !notesInHeader {
-            RevisionNotesButton(store: state.revisionNotes, canSend: router?.model != nil) { destination in
+            RevisionNotesButton(store: state.revisionNotes, canSend: router?.model != nil, locate: nil) { destination in
                 guard let router else { return }
                 router.attachRevisionNotes(
                     state.revisionNotes.chatContext(

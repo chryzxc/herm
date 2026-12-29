@@ -940,7 +940,12 @@ struct PullRequestDetailView: View {
         HStack(spacing: 4) {
             if let pr = center.selected {
                 reviewNavigation(pr)
-                RevisionNotesButton(store: revisionNotes(pr), canSend: contextRouter?.model != nil) { destination in
+                RevisionNotesButton(store: revisionNotes(pr), canSend: contextRouter?.model != nil, locate: { note in
+                    guard fileIDs.contains(note.path) else { return }
+                    selectedFileID = note.path
+                    sourceDiffFileIDs.insert(note.path)
+                    if !reviewPreferences.expandedFileIDs.contains(note.path) { reviewPreferences.toggleExpanded(note.path) }
+                }) { destination in
                     guard let contextRouter else { return }
                     let store = revisionNotes(pr)
                     let context = store.chatContext(
@@ -1080,6 +1085,7 @@ struct PullRequestDetailView: View {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     PullRequestVolumeMap(files: visible) { id in
                         selectedFileID = id
+                        sourceDiffFileIDs.insert(id)
                         if !reviewPreferences.expandedFileIDs.contains(id) { reviewPreferences.toggleExpanded(id) }
                     }
                     ForEach(current?.nodes ?? []) { node in
@@ -1273,7 +1279,7 @@ struct PullRequestDetailView: View {
                     center.selected?.headRevision == pr.headRevision
                 else { throw GitHubRequestError.changed }
                 return value
-            }, comparison: center.selected.map(DiffComparisonIdentity.pullRequest),
+            }, projectPath: capturedRecord?.localPath, comparison: center.selected.map(DiffComparisonIdentity.pullRequest),
             revisionNotes: center.selected.map(revisionNotes),
             reviewAccessory: capturedRecord.map { pr in
                 AnyView(

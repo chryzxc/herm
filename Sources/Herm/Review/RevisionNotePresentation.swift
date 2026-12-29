@@ -52,6 +52,7 @@ struct RevisionNoteStaleLabel: View {
 struct RevisionNotesButton: View {
     @ObservedObject var store: RevisionNoteStore
     let canSend: Bool
+    var locate: ((RevisionNote) -> Void)?
     let send: (ChatDestination?) -> Void
     @State private var showingList = false
     private var label: String { store.notes.count == 1 ? "1 revision note" : "\(store.notes.count) revision notes" }
@@ -73,7 +74,11 @@ struct RevisionNotesButton: View {
             }
             .buttonStyle(.dockHover).fixedSize()
             .dockPopover(isPresented: $showingList, arrowEdge: .bottom) {
-                RevisionNoteList(store: store, canSend: canSend) { destination in
+                RevisionNoteList(store: store, canSend: canSend, locate: { note in
+                    showingList = false
+                    locate?(note)
+                    store.revisit = note.id
+                }) { destination in
                     send(destination)
                     showingList = false
                 }
@@ -85,6 +90,7 @@ struct RevisionNotesButton: View {
 struct RevisionNoteList: View {
     @ObservedObject var store: RevisionNoteStore
     let canSend: Bool
+    var locate: ((RevisionNote) -> Void)?
     let send: (ChatDestination?) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -146,7 +152,7 @@ struct RevisionNoteList: View {
                 )) {
                     ForEach(RevisionDisposition.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }.labelsHidden()
-                Button("Locate") { store.revisit = note.id }.buttonStyle(.dockSecondary)
+                Button("Locate") { locate?(note) }.buttonStyle(.dockSecondary)
             }
             if store.isStale(note) {
                 RevisionNoteStaleLabel()

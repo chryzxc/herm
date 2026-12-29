@@ -97,6 +97,7 @@ final class DiffReviewState: ObservableObject {
             return
         }
         noteGeneration += 1
+        replacingAnchor = false
         pendingNote = RevisionNote(
             documentID: documentID, path: path, selection: selection, text: "", comparison: comparison,
             anchorWindow: lines.isEmpty ? nil : RevisionAnchor(selection: selection, lines: lines))
@@ -104,6 +105,7 @@ final class DiffReviewState: ObservableObject {
         editingNoteID = nil
     }
     func editNote(_ value: RevisionNote) {
+        replacingAnchor = false
         noteGeneration += 1
         pendingNote = value
         editingNoteID = value.id
