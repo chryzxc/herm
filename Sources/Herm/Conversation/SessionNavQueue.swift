@@ -637,14 +637,14 @@ struct SessionNavQueue: View, Equatable {
         .frame(maxWidth: .infinity)
     }
 
+    private func selectChatLayout(_ layout: ChatLayout) {
+        chatLayout = layout
+        pinnedOnly = false
+        sessionSearchQuery = ""
+    }
+
     private var chatViewMenu: some View {
-        let selection = Binding(
-            get: { chatLayout },
-            set: { layout in
-                chatLayout = layout
-                pinnedOnly = false
-                sessionSearchQuery = ""
-            })
+        let selection = Binding(get: { chatLayout }, set: selectChatLayout)
         return DockMenu {
             DockMenuSection("Chat view") {
                 DockMenuChoices(selection: selection) {
@@ -901,8 +901,7 @@ struct SessionNavQueue: View, Equatable {
         let calendar = Calendar.current
         let groups = Dictionary(grouping: rows) { calendar.startOfDay(for: $0.session.lastUpdatedAt ?? .distantPast) }
         if rows.isEmpty {
-            queueEmpty(
-                list.refreshing ? "Loading sessions…" : "No recent sessions", style: style, loading: list.refreshing)
+            emptyConversations(list, type: .conversations, style: style)
         }
         ForEach(groups.keys.sorted(by: >), id: \.self) { day in
             let title =
@@ -912,7 +911,9 @@ struct SessionNavQueue: View, Equatable {
                     ? "Yesterday"
                     : day == calendar.startOfDay(for: .distantPast)
                         ? "Earlier" : day.formatted(date: .abbreviated, time: .omitted)
-            Text(title).dockFont(.metadata).foregroundStyle(style.secondaryText).padding(.leading, 12).padding(.top, 8)
+            Text(title).dockFont(.body, weight: .semibold).foregroundStyle(style.secondaryText)
+                .accessibilityAddTraits(.isHeader)
+                .dockPadding(.leading, DockSidebarListMetrics.sessionInset).dockPadding(.top, 8)
             combinedRows(groups[day] ?? [], statuses: statuses, style: style)
         }
         if hasConversationOverflow(list.count) {
@@ -1857,6 +1858,7 @@ struct SessionNavQueue: View, Equatable {
         let list =
             open && (section == .recents || section == .automations)
             ? conversationList(type == .automation ? automations : conversations, type: type, statuses: statuses) : nil
+        let order = navigationState.sectionOrder.filter(\.isOverviewSection)
         return SessionSidebarOverviewSection(
             expanded: open, divider: open || followsOpenSection ? style.divider : nil,
             resizedHeight: disclosure.heightBinding(for: section)
@@ -1892,7 +1894,7 @@ struct SessionNavQueue: View, Equatable {
             .frame(maxWidth: .infinity)
             // The header's 30pt minimum height already spaces stacked titles; extra top padding doubled the gap.
             .dockPadding(.bottom, open ? 2 : 0)
-            .sessionRailReorder(section, state: navigationState)
+            .sessionRailReorder(section, state: navigationState, order: order)
             .accessibilityAddTraits(.isHeader)
         }
     }
@@ -2026,10 +2028,16 @@ struct SessionNavQueue: View, Equatable {
                                 }.dockFont(.metadata).dockPadding(.horizontal, 8)
                             }
                             if let inbox, chatLayout == .done {
-                                if inbox.count == 0 {
-                                    queueEmpty(
-                                        inbox.refreshing ? "Loading sessions…" : "No read, finished chats",
-                                        style: style, loading: inbox.refreshing)
+                                if inbox.count == 0 && !inbox.refreshing {
+                                    DockEmptyState(
+                                        title: "No finished chats", detail: "Read chats appear here when work ends.",
+                                        icon: .checks
+                                    ) {
+                                        Button("Show Inbox") { selectChatLayout(.all) }.buttonStyle(.dockLink)
+                                    }
+                                    .dockPadding(10)
+                                } else if inbox.count == 0 {
+                                    queueEmpty("Loading sessions…", style: style, loading: true)
                                 } else {
                                     conversationListRows(inbox, type: .conversations, statuses: statuses, style: style)
                                 }
@@ -2050,7 +2058,7 @@ struct SessionNavQueue: View, Equatable {
                                 ForEach(sections, id: \.self) { section in
                                     let expanded = disclosure.binding(
                                         for: section, rendered: expandedSections.contains(section))
-                                    filterOutline(section, expanded: expanded, style: style)
+                                    filterOutline(section, expanded: expanded, style: style, order: sections)
                                 }
                             } else {
                                 selectedMainChat(style: style)
@@ -2573,7 +2581,8 @@ struct SessionNavQueue: View, Equatable {
 
     @ViewBuilder
     private func filterOutline(
-        _ section: SessionRailSection, expanded: Binding<Bool>, style: DockThemePalette
+        _ section: SessionRailSection, expanded: Binding<Bool>, style: DockThemePalette,
+        order: [SessionRailSection] = []
     ) -> some View {
         let snapshot = sidebarSnapshot
         let request = expanded.wrappedValue ? sidebarLiveRequest : nil
@@ -2681,7 +2690,7 @@ struct SessionNavQueue: View, Equatable {
             .frame(maxWidth: .infinity)
             .dockPadding(.top, style.sectionSpacing)
             .dockPadding(.bottom, expanded.wrappedValue ? 2 : 0)
-            .sessionRailReorder(section, state: navigationState)
+            .sessionRailReorder(section, state: navigationState, order: order)
             .sessionSidebarStickyBackground()
             .accessibilityAddTraits(.isHeader)
         }
@@ -2787,7 +2796,10 @@ struct SessionNavQueue: View, Equatable {
         }
         .dockPadding(8)
         if result != nil, count == 0 {
-            queueEmpty("No matching loaded sessions", style: style)
+            DockEmptyState(title: "No matching loaded sessions", icon: .magnifyingGlass) {
+                Button("Clear search") { sessionSearchQuery = "" }.buttonStyle(.dockLink)
+            }
+            .dockPadding(10)
         }
         if includesPrimaryGateway, case .stale(let message) = pinned.status {
             queueEmpty(message, style: style)
@@ -3145,22 +3157,32 @@ struct SessionNavQueue: View, Equatable {
                 manual
                 ? pinnedOrder.ordered(pinned.sessions, in: scope)
                 : SidebarAgentGrouping.sortedNewestFirst(pinned.sessions, tieBreakByID: false)
-            PinnedSessionReorderList(sessions: sessions, enabled: manual && sessions.count > 1) {
-                source, target, after in
-                guard source.scope == scope, scope == pinnedOrderScope else { return }
+            let reminders = reminderScope
+            let order =
+                manual
+                ? sessions.filter { session in
+                    reminders.store.markers[reminders.key(session)]?.until == nil || session.isHidden
+                        || statuses[session.id]?.requiresInput == true
+                }.map(\.scopedID) : []
+            let move = { (source: PinnedSessionDrag, target: ProfileScopedID, after: Bool) in
+                guard source.scope == scope, scope == pinnedOrderScope, pinSort == .manual else { return }
                 pinnedOrder.move(
                     source.id, relativeTo: target, after: after,
                     sessions: pinnedSessionPresentation.sessions, in: scope)
-            } row: { session in
-                pinnedSessionRow(
-                    session, statuses: statuses, style: style,
-                    drag: manual ? PinnedSessionDrag(session: SessionPaneDrag(session: session), scope: scope) : nil)
+            }
+            PinnedSessionReorderList(sessions: sessions, enabled: order.count > 1, move: move) { session in
+                let drag = PinnedSessionDrag(session: SessionPaneDrag(session: session), scope: scope)
+                pinnedSessionRow(session, statuses: statuses, style: style, drag: manual ? drag : nil)
+                    .modifier(SidebarMoveCommands(id: session.scopedID, order: order) { move(drag, $0, $1) })
             }
         }
         if hasRemotePins { secondaryGatewayRows(.pinned, style: style) }
         if !bookmarks.isEmpty { sidebarBookmarkRows(bookmarks, style: style) }
         if !hasLocalPins && !hasRemotePins && bookmarks.isEmpty && notice == nil {
-            queueEmpty("No pinned chats or messages", style: style).dockPadding(.leading, 12)
+            DockEmptyState(title: "No pins", detail: "Pin a chat or message to keep it here.", icon: .pushPin) {
+                Button("Show Inbox") { selectChatLayout(.all) }.buttonStyle(.dockLink)
+            }
+            .dockPadding(10)
         }
     }
 
@@ -3356,15 +3378,8 @@ struct SessionNavQueue: View, Equatable {
         let count = list.count
         let limit = navigationState.recentSessionLimits[type] ?? 10
         return Group {
-            if !includesPrimaryGateway, count == 0 {
-                queueEmpty(
-                    list.refreshing ? "Loading \(type.rowName)…" : "No loaded \(type.rowName)",
-                    style: style, loading: list.refreshing
-                )
-                .dockPadding(.leading, 12)
-            } else if count == 0 {
-                conversationRows(
-                    primary, type: type, statuses: statuses, style: style)
+            if count == 0 {
+                emptyConversations(list, type: type, style: style)
             } else {
                 let held = pointerOrder[type]
                 let rows = GatewaySidebarSession.merge(
@@ -3372,11 +3387,14 @@ struct SessionNavQueue: View, Equatable {
                 let visible = GatewaySidebarSession.preservingOrder(held, in: rows, limit: limit)
                 VStack(spacing: 0) {
                     if additional.isEmpty {
-                        conversationRows(visible.map(\.session), type: type, statuses: statuses, style: style)
+                        ForEach(visible.map(\.session), id: \.[sidebarSection: "conversations"]) { session in
+                            conversationSessionRow(session, statuses: statuses, style: style)
+                        }
                     } else {
                         combinedRows(visible, statuses: statuses, style: style)
                     }
                 }
+                .animation(DockMotion.animation(reduceMotion: reduceMotion), value: visible.map(\.id))
                 .onHover { inside in pointerOrder[type] = inside ? visible.map(\.id) : nil }
                 .onDisappear { pointerOrder[type] = nil }
             }
@@ -3388,24 +3406,19 @@ struct SessionNavQueue: View, Equatable {
     }
 
     @ViewBuilder
-    private func conversationRows(
-        _ conversations: [HermesSession], type: SessionRecentsType,
-        statuses: [String: SidebarSessionStatus], style: DockThemePalette
+    private func emptyConversations(
+        _ list: ConversationList, type: SessionRecentsType, style: DockThemePalette
     ) -> some View {
-        if conversations.isEmpty {
-            queueEmpty(
-                sidebarSnapshot.inputs.isLoadingSessions
-                    ? "Loading \(type.rowName)…"
-                    : (type == .automation
-                        ? "No automation sessions" : "No saved conversations"),
-                style: style, loading: sidebarSnapshot.inputs.isLoadingSessions
-            )
-            .dockPadding(.leading, 20)
+        if list.refreshing {
+            queueEmpty("Loading \(type.rowName)…", style: style, loading: true).dockPadding(.leading, 12)
         } else {
-            let visibleSessions = Array(conversations.prefix(navigationState.recentSessionLimits[type] ?? 10))
-            ForEach(visibleSessions, id: \.[sidebarSection: "conversations"]) { session in
-                conversationSessionRow(session, statuses: statuses, style: style)
+            DockEmptyState(
+                title: type == .automation ? "No loaded runs" : "No loaded chats",
+                icon: type == .automation ? .timer : .chatsCircle
+            ) {
+                Button("Refresh", action: list.refresh).buttonStyle(.dockLink)
             }
+            .dockPadding(10)
         }
     }
 

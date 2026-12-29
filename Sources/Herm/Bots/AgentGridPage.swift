@@ -1,55 +1,73 @@
 import SwiftUI
 
-/// Every agent across the listed gateways as cards, shown in the conversation area beside the
-/// session list, each with its configuration. Choosing a card opens that agent's main chat.
+/// Gateway membership is not delegation. Only the session graph shows worker edges.
 struct AgentGridPage: View {
     let sources: [GatewayBotListSource]
     let style: DockThemePalette
     let onOpen: (GatewayBotListSource, BotSummary) -> Void
 
     var body: some View {
-        let showsGateway = sources.count > 1
-        let entries = sources.flatMap { source in
-            source.bots.visibleBots.map { (source: source, bot: $0, cardID: source.id + "/" + $0.id) }
-        }
         ScrollView {
-            if entries.isEmpty {
-                DockEmptyState(title: "No agents", detail: "Agents you create appear here.", icon: .robot) {}
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .dockPadding(DockSpacing.inspectorInset)
-            } else {
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 4),
-                    spacing: 12
-                ) {
-                    // The same profile ID can exist on several gateways, so key by both.
-                    ForEach(entries, id: \.cardID) { source, bot, _ in
-                        AgentGridCard(
-                            bot: bot, roster: source.bots, gatewayName: showsGateway ? source.name : nil,
-                            isLocal: source.isLocal, style: style
-                        ) { onOpen(source, bot) }
-                    }
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if sources.isEmpty {
+                    DockEmptyState(title: "No gateways", detail: "Connect a gateway to see its agents.", icon: .globe)
                 }
-                .dockPadding(DockSpacing.inspectorInset)
+                ForEach(sources) { source in
+                    AgentGatewayRoster(source: source, roster: source.bots, style: style) { onOpen(source, $0) }
+                }
             }
-        }
-        .task {
-            // Cached per bot; only the first open reads each profile's config. Gateways load together.
-            await withTaskGroup(of: Void.self) { group in
-                for source in sources { group.addTask { await source.bots.loadRuntimeConfigs() } }
-            }
+            .dockPadding(DockSpacing.inspectorInset)
         }
     }
 }
 
-private struct AgentGridCard: View {
+private struct AgentGatewayRoster: View {
+    let source: GatewayBotListSource
+    @ObservedObject var roster: BotModeModel
+    let style: DockThemePalette
+    let open: (BotSummary) -> Void
+    @State private var expanded = true
+
+    var body: some View {
+        let bots = roster.visibleBots
+        let ready = roster.inventory.availability == .ready
+        VStack(alignment: .leading, spacing: 0) {
+            source.header(count: ready ? bots.count : nil, isExpanded: $expanded, style: style)
+            if expanded {
+                if bots.isEmpty {
+                    DockEmptyState(
+                        title: ready ? "No visible agents" : "Agents unavailable",
+                        detail: ready
+                            ? "Check the roster filter or refresh this gateway." : "Check the gateway connection.",
+                        icon: .robot
+                    ) {
+                        if !roster.searchText.isEmpty {
+                            Button("Clear filter") { roster.searchText = "" }.buttonStyle(.dockLink)
+                        }
+                        Button("Refresh") {
+                            Task { await roster.refreshNow(force: true) }
+                        }.buttonStyle(.dockLink).disabled(roster.isRefreshing)
+                    }.dockPadding(12)
+                }
+                ForEach(bots, id: \.id) { bot in
+                    AgentRosterRow(bot: bot, roster: roster, gatewayName: source.name, style: style) { open(bot) }
+                }
+            }
+        }
+        .task(id: ready ? roster.inventory.bots.map(\.id) : []) {
+            if ready { await roster.loadRuntimeConfigs() }
+        }
+    }
+}
+
+private struct AgentRosterRow: View {
     let bot: BotSummary
     @ObservedObject var roster: BotModeModel
     let gatewayName: String?
-    let isLocal: Bool
+
     let style: DockThemePalette
     let action: () -> Void
-    @State private var hovered = false
+
     @State private var showsProfile = false
 
     var body: some View {
@@ -57,63 +75,41 @@ private struct AgentGridCard: View {
         let config = roster.runtimeConfigs[bot.id]
         let counts = roster.capabilityCounts[bot.id]
         let failed = config == nil && roster.runtimeConfigUnavailable.contains(bot.id)
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
+        HStack(spacing: 4) {
+            Button(action: action) {
+                HStack(alignment: .center, spacing: 10) {
                     BotAvatarView(
                         bot: bot, imageData: roster.avatarImages[bot.id], size: 40, animatesToolRing: true,
                         mood: roster.activity.mood(for: bot.id))
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(bot.name).dockFont(.rowTitle).foregroundStyle(style.primaryText)
-                        HStack(spacing: 4) {
-                            if let gatewayName {
-                                DockIcon(isLocal ? .desktop : .globe, size: 10, color: Color.dockMetadataText)
-                                    .help(gatewayName)
-                                    .accessibilityLabel(gatewayName)
-                            }
-                            Text(bot.title ?? "Agent")
+                        if let role = bot.title ?? bot.description {
+                            Text(role).dockFont(.metadata).foregroundStyle(style.secondaryText)
                         }
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockMetadataText)
-                    }
-                    .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if status == .blocked || status == .working {
-                        Text(status == .blocked ? "Waiting" : "Working")
-                            .dockStatusPill(tint: status == .blocked ? style.warning : style.success, compact: true)
-                    }
+                        if roster.inventory.availability == .ready, status == .blocked || status == .working {
+                            Text(status == .blocked ? "Waiting" : "Working")
+                                .dockStatusPill(tint: status == .blocked ? style.warning : style.success, compact: true)
+                        }
+                    }.lineLimit(1).frame(minWidth: 74, maxWidth: .infinity, alignment: .leading)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) {
+                            configuration(config, failed: failed).frame(width: 210)
+                            if let counts {
+                                HStack(spacing: 12) {
+                                    stat(.bookOpen, counts.skills, "skills")
+                                    stat(.stackSimple, counts.toolsets, "toolsets")
+                                    stat(.hardDrives, counts.mcpServers, "MCP")
+                                }.dockFont(.metadata).fixedSize()
+                            }
+                        }
+                        configuration(config, failed: failed).frame(width: 180)
+                        Color.clear.frame(width: 0, height: 0)
+                    }.layoutPriority(1)
                 }
-                Text(bot.description ?? "No description")
-                    .dockFont(.metadata)
-                    .foregroundStyle(bot.description == nil ? Color.dockMetadataText : style.secondaryText)
-                    .lineLimit(2, reservesSpace: true)
-                // Placeholder shapes, not values, until Hermes answers.
-                VStack(alignment: .leading, spacing: 8) {
-                    modelBlock(config)
-                    fallbackLine(config, failed: failed)
-                }
-                .dockPadding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .dockWell(radius: 8)
-                HStack(spacing: 14) {
-                    stat(.bookOpen, counts?.skills, "skills")
-                    stat(.stackSimple, counts?.toolsets, "toolsets")
-                    stat(.hardDrives, counts?.mcpServers, "MCP")
-                }
-                .dockFont(.metadata)
-                .lineLimit(1)
-                .redacted(reason: counts == nil ? .placeholder : [])
-                .dockPadding(.trailing, 24)
+                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading).contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .dockCard(isActive: hovered)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.dockHover)
-        .onHover { hovered = $0 }
-        .help("Open \(bot.name)")
-        .accessibilityLabel(gatewayName.map { "Open \(bot.name) on \($0)" } ?? "Open \(bot.name)")
-        .overlay(alignment: .bottomTrailing) {
+            .buttonStyle(.dockHover).help("Open \(bot.name)")
+            .accessibilityHint("Open the main chat")
             Button {
                 showsProfile = true
             } label: {
@@ -126,20 +122,31 @@ private struct AgentGridCard: View {
             .popover(isPresented: $showsProfile) {
                 let live = roster.botsByID[bot.id]
                 let recent = live?.recentSession ?? live?.chat.flatMap { $0.lastActive != nil ? $0 : nil }
-                BotWorkPortrait(
-                    name: live?.name ?? bot.name, profile: bot.id, gateway: gatewayName,
-                    description: live?.description, capabilities: counts?.label,
-                    current: live != nil && roster.inventory.availability == .ready, busy: live?.liveBusy,
-                    recent: recent?.title.map { DockModel.safeUserDiagnostic($0) }, lastActive: recent?.lastActive
-                )
-                .dockFont(.body).foregroundStyle(Color.dockPrimaryText)
+                VStack(alignment: .leading, spacing: 12) {
+                    BotWorkPortrait(
+                        name: live?.name ?? bot.name, profile: bot.id, gateway: gatewayName,
+                        description: live?.description, capabilities: counts?.label,
+                        current: live != nil && roster.inventory.availability == .ready, busy: live?.liveBusy,
+                        recent: recent?.title.map { DockModel.safeUserDiagnostic($0) }, lastActive: recent?.lastActive
+                    )
+                    .dockFont(.body).foregroundStyle(Color.dockPrimaryText)
+                    Divider()
+                    configuration(config, failed: failed)
+                }
                 .dockPadding(16).frame(width: 340).dockMenuSurface()
             }
+        }.dockListRow(isHighlighted: showsProfile)
+    }
+
+    private func configuration(_ config: BotRuntimeConfig?, failed: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            modelBlock(config, failed: failed)
+            fallbackLine(config, failed: failed)
         }
     }
 
     /// The pinned model, else the profile's configured one; "Default model" only once Hermes says neither.
-    private func modelBlock(_ config: BotRuntimeConfig?) -> some View {
+    private func modelBlock(_ config: BotRuntimeConfig?, failed: Bool) -> some View {
         let pinned = bot.model.flatMap { $0.isEmpty ? nil : $0 }
         let configured = roster.configuredModels[bot.id] ?? config?.model
         let model = pinned ?? configured?.model
@@ -148,11 +155,11 @@ private struct AgentGridCard: View {
         return HStack(spacing: 8) {
             mark(model: model, provider: provider, size: 22)
             VStack(alignment: .leading, spacing: 1) {
-                Text(model ?? (known ? "Default model" : "model-name"))
+                Text(model ?? (known ? "Default model" : failed ? "Model unavailable" : "Loading model…"))
                     .dockFont(.body, weight: .medium)
                     .foregroundStyle(model == nil ? Color.dockMetadataText : style.primaryText)
                     .truncationMode(.middle)
-                Text(provider ?? (known ? "Profile default" : "provider"))
+                Text(provider ?? (known ? "Profile default" : ""))
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockMetadataText)
             }
@@ -167,7 +174,7 @@ private struct AgentGridCard: View {
                 .help("Reasoning effort")
             }
         }
-        .redacted(reason: model == nil && !known ? .placeholder : [])
+
     }
 
     private func fallbackLine(_ config: BotRuntimeConfig?, failed: Bool) -> some View {
@@ -175,14 +182,14 @@ private struct AgentGridCard: View {
         return HStack(spacing: 6) {
             DockIcon(.arrowBendDownRight, size: 12, color: Color.dockMetadataText)
             if let first { mark(model: first.model, provider: first.provider, size: 14) }
-            Text(fallback(config) ?? (failed ? "Fallback unavailable" : "fallback-model"))
+            Text(fallback(config) ?? (failed ? "Fallback unavailable" : "Loading fallback…"))
                 .foregroundStyle(first != nil ? style.secondaryText : Color.dockMetadataText)
                 .truncationMode(.middle)
         }
         .dockFont(.metadata)
         .lineLimit(1)
         .help(config.map { $0.fallbacks.map(\.model).joined(separator: " → ") } ?? "Fallback models")
-        .redacted(reason: config == nil && !failed ? .placeholder : [])
+
     }
 
     /// The model maker's mark (as session rows show it), else the provider's; a chip icon, never a guessed letter.
@@ -200,10 +207,10 @@ private struct AgentGridCard: View {
         }
     }
 
-    private func stat(_ icon: Ph, _ count: Int?, _ noun: String) -> some View {
+    private func stat(_ icon: Ph, _ count: Int, _ noun: String) -> some View {
         HStack(spacing: 4) {
             DockIcon(icon, size: 12, color: Color.dockMetadataText)
-            Text("\(count ?? 0)").foregroundStyle(count == 0 ? Color.dockMetadataText : style.primaryText)
+            Text("\(count)").foregroundStyle(count == 0 ? Color.dockMetadataText : style.primaryText)
             Text(noun).foregroundStyle(Color.dockMetadataText)
         }
         .accessibilityElement(children: .combine)

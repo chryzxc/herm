@@ -1,3 +1,4 @@
+import Combine
 import Darwin
 @preconcurrency import Dispatch
 import Foundation
@@ -82,6 +83,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     var output: String { outputBuffer.text }
     var outputOffset: Int { outputBuffer.discarded }
     private(set) var blocks: [TerminalCommandBlock] = []
+    let blockChanges = PassthroughSubject<Void, Never>()
     private var recordingBlock = false
     var restoredLayout = false
     var environmentSummary: TerminalEnvironment?
@@ -135,6 +137,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         outputBuffer.removeAll()
         commandHistory = []
         blocks = []
+        blockChanges.send()
         recordingBlock = false
         lastVerificationRun = nil
         verificationMarker = nil
@@ -241,8 +244,9 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             return
         }
         guard verificationRun == nil else { return }
+        // Stop before the shell can echo the next input into the previous command's output.
+        recordingBlock = false
         if bytes.contains(13) || bytes.contains(10) {
-            recordingBlock = false
             state = .running
         }
         enqueueInput(Data(bytes))
@@ -276,6 +280,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         guard masterFD >= 0 else { return }
         cancelVerification()
         state = .interrupting
+        recordingBlock = false
         let droppedInput = inputOffset < pendingInput.count
         clearPendingInput()
         // Keep the normal Ctrl-C byte for raw-mode programs when the PTY accepts it.
@@ -300,29 +305,33 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         verificationMarker = marker
         verificationRun = run
         lastVerificationRun = run
-        beginBlock(recipe.command)
+        beginBlock(recipe.command, started: run.startedAt, outcome: .checking)
         verificationTail = ""
         state = .running
         let payload = "\(recipe.command); printf '\\n\(marker):%s\\n' \"$?\"\n"
         enqueueInput(Data(payload.utf8))
     }
 
-    private func beginBlock(_ command: String) {
-        blocks.append(TerminalCommandBlock(command: command, started: .now))
+    private func beginBlock(_ command: String, started: Date = .now, outcome: TerminalCommandBlock.Outcome = .unknown) {
+        blocks.append(TerminalCommandBlock(command: command, started: started, outcome: outcome))
         if blocks.count > 12 { blocks.removeFirst() }
         recordingBlock = true
+        blockChanges.send()
     }
 
     private func retain(_ text: String) {
         outputBuffer.append(text)
-        if recordingBlock, !blocks.isEmpty { blocks[blocks.count - 1].append(text) }
+        if recordingBlock, !blocks.isEmpty {
+            blocks[blocks.count - 1].append(text)
+            blockChanges.send()
+        }
     }
 
-    private func finishBlock(_ run: VerificationRun?) {
+    private func finishBlock(_ run: VerificationRun?, interrupted: Bool = false) {
         defer { recordingBlock = false }
         guard recordingBlock, let run, !blocks.isEmpty else { return }
-        let result = run.exitCode.map { "Exit \($0)" } ?? "Exit unavailable"
-        blocks[blocks.count - 1].status = result + " · " + (run.durationLabel ?? "Duration unavailable")
+        blocks[blocks.count - 1].finish(receipt: run.exitCode, interrupted: interrupted, duration: run.durationLabel)
+        blockChanges.send()
     }
 
     private func enqueueInput(_ data: Data) {
@@ -388,6 +397,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
 
     func clear() {
         blocks.removeAll()
+        blockChanges.send()
         recordingBlock = false
         emulator.view.receiveOutput(Array("\u{1b}[2J\u{1b}[3J\u{1b}[H".utf8)[...])
         outputBuffer.removeAll()
@@ -436,7 +446,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             id: pending.id, recipeID: pending.recipeID, repositoryID: pending.repositoryID,
             repositoryFingerprint: pending.repositoryFingerprint, command: pending.command,
             startedAt: pending.startedAt, finishedAt: .now, exitCode: exitCode, outputSummary: message)
-        finishBlock(lastVerificationRun)
+        finishBlock(lastVerificationRun, interrupted: exitCode == 130)
         verificationRun = nil
         verificationMarker = nil
         verificationTail = ""

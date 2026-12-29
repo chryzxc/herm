@@ -4,13 +4,22 @@ struct RoadmapDraft {
     private(set) var links: [SpecMapEdge] = []
     var dates: [String: Date] = [:]
 
+    func dependencies(in map: SpecMap) -> [SpecMapEdge] {
+        map.edges.filter { $0.kind == .dependency } + links
+    }
+
+    func reversed(_ edge: SpecMapEdge) -> Bool {
+        guard let start = dates[edge.source], let end = dates[edge.target] else { return false }
+        return Calendar.current.compare(start, to: end, toGranularity: .day) == .orderedDescending
+    }
+
     func issue(from source: String, to target: String, in map: SpecMap) -> String? {
         guard map.node(source) != nil, map.node(target) != nil else { return "Choose two existing tasks." }
         guard source != target else { return "A task cannot depend on itself." }
         guard !map.ordered.contains(where: { !$0.unresolved.isEmpty }) else {
             return "Resolve missing references in the document before proposing links."
         }
-        let edges = map.edges.filter { $0.kind == .dependency } + links
+        let edges = dependencies(in: map)
         guard !edges.contains(where: { $0.source == source && $0.target == target }) else {
             return "This dependency already exists."
         }
@@ -63,59 +72,48 @@ struct ProjectRoadmap: View {
     @Binding var selected: String?
     @Binding var draft: RoadmapDraft
     @State var layout = Layout.graph
-    @State private var predecessor = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Picker("View", selection: $layout) {
-                ForEach(Layout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden()
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                navigation.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+                navigation.pickerStyle(.menu)
+            }
             if let node = selected.flatMap({ map.node($0) }) ?? map.ordered.first {
-                Text(node.title).fontWeight(.semibold).textSelection(.enabled)
-                if layout == .graph { editor(node) }
-                if layout == .schedule { dateEditor(node) }
-                Divider()
-                ScrollView {
-                    RoadmapRows(map: map, draft: draft, layout: layout, selected: node.id) { selected = $0 }
-                        .padding(4)
+                if layout == .graph || layout == .schedule {
+                    RoadmapTrace(map: map, draft: $draft, selected: node, timeline: layout == .schedule) {
+                        selected = $0
+                    }
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            RoadmapRows(map: map, draft: draft, layout: layout, selected: node.id) { selected = $0 }
+                        }.onChange(of: layout, initial: true) { proxy.scrollTo(node.id) }
+                    }
+                    Divider()
+                    Text(node.title).fontWeight(.semibold).textSelection(.enabled).lineLimit(2)
                 }
-            }
-        }
-    }
-
-    private func editor(_ node: SpecMapNode) -> some View {
-        let issue = draft.issue(from: predecessor, to: node.id, in: map)
-        return VStack(alignment: .leading) {
-            HStack {
-                Picker("Depends on", selection: $predecessor) {
-                    Text("Choose a task").tag("")
-                    ForEach(map.ordered) { task in Text("\(task.title) [\(task.id)]").tag(task.id) }
-                }
-                Button("Propose link") {
-                    if draft.add(from: predecessor, to: node.id, in: map) { predecessor = "" }
-                }.disabled(issue != nil)
-                Button("Undo link") { draft.undoLink() }.disabled(draft.links.isEmpty)
-            }
-            if let issue, !predecessor.isEmpty { Text(issue).foregroundStyle(Color.dockSecondaryText) }
-        }
-    }
-
-    private func dateEditor(_ node: SpecMapNode) -> some View {
-        HStack {
-            if draft.dates[node.id] == nil {
-                Button("Schedule for today") { draft.dates[node.id] = .now }
             } else {
-                DatePicker(
-                    "Proposed date",
-                    selection: Binding(get: { draft.dates[node.id] ?? .now }, set: { draft.dates[node.id] = $0 }),
-                    displayedComponents: .date)
-                Button("Clear date") { draft.dates[node.id] = nil }
+                VStack(spacing: 6) {
+                    DockIcon(.treeStructure, size: 32, color: Color.dockSecondaryText)
+                    Text("No tasks in this plan").fontWeight(.semibold)
+                    Text("Return to the map and add a checklist to the source document.")
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .font(.system(size: 12)).foregroundStyle(Color.dockPrimaryText)
+        .animation(DockMotion.animation(reduceMotion: reduceMotion), value: layout)
+    }
+
+    private var navigation: some View {
+        Picker("Roadmap view", selection: $layout) {
+            ForEach(Layout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }.labelsHidden()
     }
 }
 
-struct RoadmapRows: View {
+private struct RoadmapRows: View {
     let map: SpecMap
     let draft: RoadmapDraft
     let layout: ProjectRoadmap.Layout
@@ -124,40 +122,7 @@ struct RoadmapRows: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 10) {
-            switch layout {
-            case .graph:
-                let links = Dictionary(grouping: draft.links, by: \.target)
-                ForEach(map.ordered) { node in
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading) {
-                            let sources = map.sources(of: node.id)
-                            let proposed = links[node.id, default: []].compactMap { map.node($0.source) }
-                            if sources.isEmpty && proposed.isEmpty && node.unresolved.isEmpty {
-                                Text("No prerequisite").foregroundStyle(Color.dockSecondaryText)
-                            }
-                            ForEach(sources) { task($0) }
-                            ForEach(proposed) { item in
-                                HStack {
-                                    Text("Proposed")
-                                    task(item)
-                                }
-                            }
-                            if !node.unresolved.isEmpty { Text("Missing: " + node.unresolved.joined(separator: ", ")) }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        Text("→").accessibilityLabel("required by")
-                        task(node).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    Divider()
-                }
-            case .schedule:
-                ForEach(draft.scheduled(map)) { node in
-                    HStack {
-                        Text(draft.dates[node.id]?.formatted(date: .abbreviated, time: .omitted) ?? "Unscheduled")
-                            .frame(width: 130, alignment: .leading)
-                        task(node)
-                    }
-                }
-            case .board:
+            if layout == .board {
                 let groups = Dictionary(grouping: map.ordered) { status($0.status) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 175), alignment: .topLeading)], alignment: .leading) {
                     ForEach(groups.keys.sorted(), id: \.self) { name in
@@ -168,7 +133,7 @@ struct RoadmapRows: View {
                         }
                     }
                 }
-            case .milestones:
+            } else {
                 ForEach(map.lanes) { lane in
                     Text(lane.title).fontWeight(.semibold)
                     ForEach(lane.allNodes) { task($0) }
@@ -192,8 +157,14 @@ struct RoadmapRows: View {
         Button {
             select(node.id)
         } label: {
-            Text((node.id == selected ? "✓ " : "") + node.title).multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text((node.id == selected ? "✓ " : "") + node.title).multilineTextAlignment(.leading)
+                if let date = draft.dates[node.id] {
+                    Text(date, format: .dateTime.month().day().year()).foregroundStyle(Color.dockSecondaryText)
+                }
+            }.dockListRow(isHighlighted: node.id == selected)
         }
+        .buttonStyle(.dockHover).id(node.id)
         .accessibilityAddTraits(node.id == selected ? .isSelected : [])
         .help("\(node.title) [\(node.id)]")
     }

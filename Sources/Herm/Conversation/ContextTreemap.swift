@@ -7,11 +7,14 @@ struct ContextContribution: Identifiable, Equatable {
     let source: String
 
     static func tiles(_ values: [Self], in bounds: CGRect) -> [CGRect] {
+        tiles(weights: values.map { Double(max(0, $0.tokens)) }, in: bounds)
+    }
+
+    static func tiles(weights: [Double], in bounds: CGRect) -> [CGRect] {
         var remainder = bounds
-        var total = values.reduce(0.0) { $0 + Double(max(0, $1.tokens)) }
-        return values.map { item in
-            let weight = Double(max(0, item.tokens))
-            guard total > 0 else { return .zero }
+        var total = weights.reduce(0, +)
+        return weights.map { weight in
+            guard weight > 0, total > 0 else { return .zero }
             let horizontal = remainder.width >= remainder.height
             let length = horizontal ? remainder.width : remainder.height
             let split = remainder.divided(
@@ -23,43 +26,40 @@ struct ContextContribution: Identifiable, Equatable {
     }
 }
 
-struct ContextTreemap: View {
-    let contributions: [ContextContribution]
-    let tint: (Int) -> Color
-    @State private var selection: String?
+/// The RPC provides flat estimates, not parent-child relationships. Nest by token magnitude,
+/// keeping category and file maps independent so overlapping estimates are never added together.
+struct ContextBreakdown {
+    struct Member: Identifiable {
+        let index: Int
+        let item: ContextContribution
+        var id: Int { index }
+    }
 
-    var body: some View {
-        let items = contributions.filter { $0.tokens > 0 }.sorted { $0.tokens > $1.tokens }
-        if let selected = items.first(where: { $0.id == selection }) ?? items.first {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Estimated contributors").fontWeight(.semibold)
-                GeometryReader { proxy in
-                    let tiles = ContextContribution.tiles(items, in: CGRect(origin: .zero, size: proxy.size))
-                    ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                        let rect = tiles[index].insetBy(dx: 1, dy: 1)
-                        if rect.width > 2, rect.height > 2, !rect.isNull {
-                            Button {
-                                selection = item.id
-                            } label: {
-                                Rectangle().fill(tint(index).opacity(item.id == selected.id ? 0.4 : 0.16))
-                                    .overlay {
-                                        if rect.width > 46, rect.height > 24 {
-                                            Text(item.label).lineLimit(1).padding(.horizontal, 4)
-                                        }
-                                    }
-                                    .frame(width: rect.width, height: rect.height)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("\(item.label), estimated \(item.tokens) tokens")
-                            .position(x: rect.midX, y: rect.midY)
-                        }
-                    }
-                }.frame(height: 116)
-                Picker("Source", selection: Binding(get: { selected.id }, set: { selection = $0 })) {
-                    ForEach(items) { Text("\($0.label) · \($0.tokens) tokens").tag($0.id) }
-                }
-                Text(selected.source).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
+    struct Band: Identifiable {
+        let id: Int
+        let members: [Member]
+        var tokens: Double { members.reduce(0.0) { $0 + Double($1.item.tokens) } }
+        var label: String {
+            let lower = Int("1" + String(repeating: "0", count: id - 1)) ?? 1
+            let upper = Int(String(repeating: "9", count: id)) ?? Int.max
+            return "\(lower.formatted())–\(upper.formatted())"
+        }
+    }
+
+    let groups: [Band]
+    var members: [Member] { groups.flatMap(\.members) }
+
+    init(_ values: [ContextContribution]) {
+        let positive = values.enumerated().compactMap { index, item in
+            item.tokens > 0 ? Member(index: index, item: item) : nil
+        }.sorted { $0.item.tokens > $1.item.tokens }
+        groups = Dictionary(grouping: positive) { String($0.item.tokens).count }
+            .map { Band(id: $0.key, members: $0.value) }.sorted { $0.id > $1.id }
+    }
+
+    func remaining(excluding indices: Set<Int>) -> Double {
+        members.reduce(0.0) { sum, member in
+            indices.contains(member.index) ? sum : sum + Double(member.item.tokens)
         }
     }
 }

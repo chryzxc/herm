@@ -48,5 +48,9 @@ struct SessionConstellationTests {
         ]
         #expect(SessionConstellation.groups(nodes).map { $0.nodes.map(\.id) } == [["a", "b"], ["c"], ["d"]])
         #expect(SessionConstellation.groups(nodes).last?.source == nil)
+        let groups = SessionConstellation.groups(nodes)
+        #expect(SessionConstellation.visibleIDs(groups, folded: [.worker("p")]) == ["c", "d"])
+        #expect(SessionConstellation.visibleIDs(groups, folded: [.unlinked, .call("p")]) == ["a", "b"])
+        #expect(SessionConstellation.Node(id: "a", title: "A", status: "", parent: "  ", call: "").origin == .unlinked)
     }
 }

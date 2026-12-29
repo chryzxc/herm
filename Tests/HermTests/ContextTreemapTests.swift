@@ -3,8 +3,21 @@ import XCTest
 @testable import Herm
 
 final class ContextTreemapTests: XCTestCase {
+    func testNestedSizesPreserveLegendIndicesAndOnlySubtractPresentSources() {
+        let items = [0, 42, 1200, 7000, -1, 3].enumerated().map {
+            ContextContribution(id: String($0.offset), label: "Item", tokens: $0.element, source: "File")
+        }
+        let map = ContextBreakdown(items)
+        XCTAssertEqual(map.groups.map(\.tokens), [8200, 42, 3])
+        XCTAssertEqual(map.groups.flatMap(\.members).map(\.index), [3, 2, 1, 5])
+        XCTAssertEqual(map.remaining(excluding: [3, 5, 99]), 1242)
+        XCTAssertTrue(ContextBreakdown([]).groups.isEmpty)
+    }
+
     func testCapacityUsesTheWindowNotRoundedText() {
         XCTAssertNil(ContextCapacity(used: 100, window: 0))
+        XCTAssertEqual(ContextCapacity(used: 1200, window: 1000)?.remaining, 0)
+        XCTAssertEqual(ContextCapacity(used: 800, window: 1000)?.remaining, 200)
         XCTAssertEqual(ContextCapacity(used: 799, window: 1000)?.nearLimit, false)
         XCTAssertEqual(ContextCapacity(used: 800, window: 1000)?.nearLimit, true)
         XCTAssertEqual(ContextCapacity(used: 1200, window: 1000)?.percent, 100)

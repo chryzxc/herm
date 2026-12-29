@@ -98,7 +98,7 @@ struct SessionNavConversationSessionRow: View, Equatable {
             }
             if !hidesChatPreviews, let preview = session.displayPreview {
                 Text(preview)
-                    .dockFont(.metadata)
+                    .dockFont(.body)
                     .foregroundStyle(style.secondaryText)
                     .lineLimit(1)
             }
@@ -613,13 +613,13 @@ struct SessionNavBotSessionRow: View, Equatable {
                             .fixedSize()
                     }
                 }
-                let preview = hidesChatPreviews ? nil : session.displayPreview
+                let preview = SessionRowDetail.text(
+                    title: bot.name, preview: hidesChatPreviews ? nil : session.displayPreview,
+                    status: sessionStatus, messageCount: session.messageCount)
                 HStack(spacing: 6) {
                     if let gatewayName { SessionGatewayIcon(name: gatewayName, isLocal: isLocalGateway) }
-                    if let preview {
-                        Text(preview).dockFont(.metadata).foregroundStyle(style.metadataText).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
+                    SidebarConversationDetail(text: preview, status: sessionStatus, style: style) { EmptyView() }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     SidebarSessionStatusIndicator(session: session, status: sessionStatus).fixedSize()
                 }.frame(minHeight: 18)
             }
@@ -663,6 +663,7 @@ struct SessionNavBotSessionRow: View, Equatable {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(gatewayName.map { "\(bot.name) agent chat, Gateway: \($0)" } ?? "\(bot.name) agent chat")
+        .accessibilityValue(sessionStatus == .none ? "" : sessionStatus.label)
         .dockTapAction(perform: onOpen)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -713,8 +714,6 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     @State private var titleFieldDidFocus = false
     @FocusState private var titleFieldFocused: Bool
     @FocusState private var rowFocused: Bool
-
-    private static let rowHeight = DockSidebarListMetrics.sessionRowHeight
 
     /// Split view shows several sessions at once; each one on screen reads as selected.
     nonisolated private var isSelected: Bool {
@@ -787,9 +786,10 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             title: session.displayTitle, preview: hidesChatPreviews ? nil : session.displayPreview,
             status: sessionStatus,
             messageCount: session.messageCount)
-        VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
+        SidebarConversationLines(selected: isSelected, hovered: isHovered, focused: rowFocused, style: style) {
             titleLine(time: time)
-            HStack(spacing: 5) {
+        } detail: {
+            Group {
                 if let renameError, isEditingTitle {
                     Text(renameError).dockFont(.metadata).foregroundStyle(Color.dockWarning)
                     Button("Cancel") { cancelRename() }.buttonStyle(.dockLink)
@@ -800,10 +800,8 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                     Text("Failed").dockFont(.metadata).foregroundStyle(Color.dockWarning)
                     Button("Review chat") { openMarkedSession() }.buttonStyle(.dockLink)
                 } else if !isEditingTitle {
-                    // Pills sit close together as one cluster; the detail keeps a wider gap.
                     let showsOwner = ownerBot.map { $0.id != pickerProfileID } ?? false
-                    let modelMark = session.modelName.flatMap { ProviderMark.listImage(modelName: $0) }
-                    if showsOwner || gatewayName != nil || repository != nil || source != nil || modelMark != nil {
+                    if showsOwner || gatewayName != nil {
                         HStack(spacing: 2) {
                             if let ownerBot, showsOwner {
                                 SessionOwnerBadge(bot: ownerBot, imageData: ownerAvatar)
@@ -814,45 +812,24 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                             if let gatewayName {
                                 SessionGatewayIcon(name: gatewayName, isLocal: isLocalGateway)
                             }
-                            if let repository { repositoryLabel(repository) }
-                            if let source { SessionSourcePill(title: source) }
-                            if let modelName = session.modelName, let modelMark {
-                                SessionModelIcon(name: modelName, image: modelMark)
-                            }
                         }
                     }
-                    if let detail {
-                        Text(detail)
-                            .dockFont(.metadata)
-                            .foregroundStyle(sessionStatus.requiresInput ? Color.dockWarning : style.metadataText)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            // Pills keep their width; the detail takes what is left.
-                            .layoutPriority(-1)
+                    SidebarConversationDetail(text: detail, status: sessionStatus, style: style) {
+                        if let repository { repositoryLabel(repository) }
+                        if let source { SessionSourcePill(title: source) }
+                        if let model = session.modelName, let mark = ProviderMark.listImage(modelName: model) {
+                            SessionModelIcon(name: model, image: mark)
+                        }
                     }
                 }
-                Spacer(minLength: 0)
+                if isEditingTitle || sessionStatus == .failed || visibilityError != nil { Spacer(minLength: 0) }
                 SidebarSessionStatusIndicator(
                     session: session,
                     status: marker?.unread == true && sessionStatus == .none ? .unreadComplete : sessionStatus
                 )
                 .fixedSize()
             }
-            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
         }
-        .dockPadding(.horizontal, DockSidebarListMetrics.sessionInset)
-        .dockPadding(.vertical, 4)
-        .frame(minHeight: Self.rowHeight)
-        .background {
-            if isSelected || isHovered {
-                DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius)
-                    .fill(style.selectedFill.opacity(isSelected ? 1 : 0.4))
-            }
-        }
-        .contentShape(Rectangle())
-        // The rail stacks rows flush; the gap keeps adjacent highlighted rows apart,
-        // the same spacing the Bots list uses (`DockSidebarListMetrics`).
-        .dockPadding(.vertical, DockSidebarListMetrics.rowGap)
         // The row background already tracks hover; a second hover tracker doubled the work per row while scrolling.
         .dockTapAction { if !isEditingTitle { openMarkedSession() } }
         .sessionPaneDraggable(
@@ -862,7 +839,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .focusable(!isEditingTitle)
         .focusEffectDisabled()
         .focused($rowFocused)
-        .onKeyPress(.return) {
+        .onKeyPress(keys: [.space, .return]) { _ in
             guard !isEditingTitle else { return .ignored }
             openMarkedSession()
             return .handled
@@ -870,6 +847,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityLabel(accessibilityLabel(source: source, time: time))
+        .accessibilityAction { if !isEditingTitle { openMarkedSession() } }
         // Use the row's existing hover region. Scrolling past a row never
         // needs to build its preview or a second hover tracker.
         .background { if isHovered { hoverAnchor } }
@@ -926,12 +904,14 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                         .help(renameError ?? "")
                 }
             } else {
+                let unread = session.hasUnreadUpdate || marker?.unread == true || sessionStatus == .unreadComplete
                 Text(session.displayTitle)
-                    .dockFont(.navigation, weight: .medium)
+                    .dockFont(.navigation, weight: unread || isSelected ? .semibold : .medium)
+                    .underline(rowFocused)
                     .foregroundStyle(
                         style.sessionTitleColor(
                             selected: isSelected || isHovered || rowFocused,
-                            unread: session.hasUnreadUpdate || marker?.unread == true, status: sessionStatus)
+                            unread: unread, status: sessionStatus)
                     )
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -949,7 +929,6 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                 }
             }
         }
-        .frame(minHeight: DockButtonSize.inline.height)
     }
 
     private var repository: String? {
@@ -1004,6 +983,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         if let ownerBot { parts.append("Agent: \(ownerBot.name)") }
         if let source { parts.append("Source: \(source)") }
         if sessionStatus != .none { parts.append(sessionStatus.label) }
+        if marker?.unread == true && sessionStatus == .none { parts.append("Unread") }
         if let repositoryName, !repositoryName.isEmpty { parts.append(repositoryName) }
         if let time { parts.append(time) }
         return parts.joined(separator: ", ")

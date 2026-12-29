@@ -61,8 +61,10 @@ struct AtlasSources {
 
     mutating func chat(_ session: HermesSession, gateway: String) -> UUID {
         if let existing = sessions.first(where: { $0.value.scopedID == session.scopedID }) { return existing.key }
+        let parent = AtlasBranch.recent.last { $0.gateway == gateway && $0.child == session.scopedID }?.parent
         let id = board.add(
-            .chat, title: session.displayTitle, excerpt: session.displayPreview ?? "", reference: session.id)
+            .chat, title: session.displayTitle, excerpt: session.displayPreview ?? "", reference: session.id,
+            beside: sessions.first { $0.value.scopedID == parent }?.key)
         sessions[id] = session
         for fork in AtlasBranch.recent where fork.gateway == gateway {
             guard let parent = sessions.first(where: { $0.value.scopedID == fork.parent })?.key,
@@ -91,7 +93,7 @@ struct AtlasSources {
             reference = "\(session.id) / \(record.timestamp.ISO8601Format()) / \(resource)"
             excerpt = "Live reference, not a saved copy"
         }
-        let id = board.add(.output, title: record.label, excerpt: excerpt, reference: reference)
+        let id = board.add(.output, title: record.label, excerpt: excerpt, reference: reference, beside: parent)
         outputs[id] = record
         origins[id] = parent
         board.record(.output, from: parent, to: id)
@@ -105,12 +107,13 @@ struct AtlasSources {
         }
         let id = board.add(
             .answer, title: "\(session.displayTitle) · #\(answer.id)", excerpt: answer.text,
-            reference: "\(session.id) / message #\(answer.id)")
+            reference: "\(session.id) / message #\(answer.id)", beside: parent)
         messages[id] = answer
         origins[id] = parent
         board.record(.reply, from: parent, to: id)
         for address in ArtifactAtlas.links(in: answer.text).prefix(12) {
-            let source = board.add(.source, title: URL(string: address)?.host ?? "Linked source", reference: address)
+            let source = board.add(
+                .source, title: URL(string: address)?.host ?? "Linked source", reference: address, beside: id)
             board.record(.citation, from: source, to: id, detail: "Linked in message #\(answer.id)")
         }
         return id

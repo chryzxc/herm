@@ -36,7 +36,7 @@ struct SessionRowHoverCard: View {
                 }
             }
             if gatewayName != nil || ownerBot != nil || source != nil || repository != nil || model != nil {
-                HStack(spacing: 6) {
+                DockChipFlow(spacing: 5) {
                     if let gatewayName { GatewaySessionPill(name: gatewayName, isLocal: isLocalGateway) }
                     if let ownerBot { SessionProfilePill(bot: ownerBot, imageData: ownerAvatar) }
                     if let source { SessionSourcePill(title: source, showsName: true) }

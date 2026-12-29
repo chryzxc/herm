@@ -26,6 +26,25 @@ struct StudioStep: Identifiable {
 struct StudioFlow {
     var steps: [StudioStep] = []
 
+    // Ports belong to their predecessor. The prompt owns the first port.
+    mutating func insert(_ step: StudioStep, after anchor: UUID?) {
+        guard !steps.contains(where: { $0.id == step.id }) else { return }
+        guard let anchor else {
+            steps.insert(step, at: 0)
+            return
+        }
+        guard let index = steps.firstIndex(where: { $0.id == anchor }) else { return }
+        steps.insert(step, at: index + 1)
+    }
+
+    mutating func move(_ id: UUID, after anchor: UUID?) {
+        guard id != anchor, let index = steps.firstIndex(where: { $0.id == id }),
+            anchor == nil || steps.contains(where: { $0.id == anchor })
+        else { return }
+        let step = steps.remove(at: index)
+        insert(step, after: anchor)
+    }
+
     // Cron accepts a single request. Never turn execution guarantees into prompt text.
     func request(_ prompt: String) -> String? {
         let parts = [prompt] + steps.map(\.text)
@@ -40,6 +59,9 @@ struct StudioFlow {
         for step in steps {
             lines.append("\(step.label): \(step.text)")
             if step.kind == .parallel { lines.append("In parallel: \(step.alternate)") }
+            if step.kind == .condition {
+                lines.append("Otherwise: " + (step.alternate.isEmpty ? "Stop" : step.alternate))
+            }
         }
         lines.append("Deliver to: \(destination)")
         return lines.joined(separator: "\n")
@@ -55,34 +77,11 @@ struct WorkflowStudio: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Workflow studio").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
-            Text("Trigger: \(trigger) → Prompt").foregroundStyle(Color.dockSecondaryText)
-            ForEach($flow.steps) { $step in
-                Divider()
-                HStack {
-                    Text(step.kind.rawValue).fontWeight(.medium)
-                    Spacer()
-                    Button("Remove") {
-                        let id = step.id
-                        flow.steps.removeAll { $0.id == id }
-                    }.accessibilityLabel("Remove \(step.kind.rawValue)")
-                }
-                TextField(step.label, text: $step.text, axis: .vertical).lineLimit(1...4)
-                if step.kind == .parallel {
-                    TextField("Second branch", text: $step.alternate, axis: .vertical).lineLimit(1...4)
-                }
-                if step.kind != .instruction {
-                    Text("Draft only. The scheduler cannot enforce this step. Remove it to schedule.")
-                        .foregroundStyle(Color.dockSecondaryText)
-                }
+            if flow.steps.contains(where: { $0.kind != .instruction }) {
+                Text("Draft only. Remove conditions, parallel work and approvals to schedule this prompt.")
+                    .foregroundStyle(Color.dockWarning)
             }
-            HStack {
-                Menu("Add step") {
-                    ForEach(StudioStep.Kind.allCases, id: \.self) { kind in
-                        Button(kind.rawValue) { flow.steps.append(StudioStep(kind: kind)) }
-                    }
-                }.fixedSize()
-                Text("→ \(destination)").foregroundStyle(Color.dockSecondaryText)
-            }
+            WorkflowNodes(flow: $flow, trigger: trigger, prompt: prompt, destination: destination)
             if !flow.steps.isEmpty {
                 Text("Instructions run as one prompt. The draft is discarded on close.")
                     .foregroundStyle(Color.dockSecondaryText)
@@ -91,6 +90,6 @@ struct WorkflowStudio: View {
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-        }
+        }.font(.system(size: 12)).foregroundStyle(Color.dockPrimaryText)
     }
 }

@@ -185,6 +185,8 @@ struct SessionSubagentJournal: View {
     var allowsExpand = true
     let onViewTimeline: (String, String) -> Void
     @State private var selectedID: String?
+    @State private var networkWidth: CGFloat?
+    @GestureState private var dragWidth: CGFloat = 0
     @State private var openEvent: String?
     @State private var query = ""
     private enum Page { case overview, activity, files }
@@ -273,10 +275,14 @@ struct SessionSubagentJournal: View {
                     Button("Show other workers") { select(first.id) }.buttonStyle(.dockLink)
                 }.dockPadding(DockSpacing.inspectorInset)
             } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("No subagents available").dockFont(.body, weight: .semibold)
-                    Text("Hermes has not supplied workers for this session.")
-                        .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                DockEmptyState(
+                    title: trace.connected ? "No subagents yet" : "Worker history unavailable",
+                    detail: trace.connected
+                        ? "Ask the agent to delegate a task in this chat. Its workers and handoffs will appear here."
+                        : "Reconnect the gateway to see current activity.", icon: .gitBranch
+                ) {
+                    Button("Check again") { trace.observe(model, readsJournalWorkers: true) }
+                        .buttonStyle(.dockLink).disabled(!isVisible)
                 }
                 .dockPadding(DockSpacing.inspectorInset)
             }
@@ -372,6 +378,9 @@ struct SessionSubagentJournal: View {
         let group = SessionSubagentJournalProjection.Group(worker)
         return GeometryReader { geometry in
             let wide = geometry.size.width >= 720
+            let maximum = geometry.size.width - 360
+            let base = min(maximum, networkWidth ?? min(420, geometry.size.width * 0.44))
+            let width = max(280, min(maximum, base + dragWidth))
             let listHeight: CGFloat? = wide ? nil : max(64, geometry.size.height * 0.47 - 68)
             let layout =
                 wide
@@ -388,10 +397,32 @@ struct SessionSubagentJournal: View {
                         workerMap(worker, listHeight: listHeight)
                     }
                 }
-                .frame(width: wide ? min(390, geometry.size.width * 0.44) : nil)
+                .frame(width: wide ? width : nil)
+                .overlay(alignment: .trailing) {
+                    if wide { resizeHandle(base: base, maximum: maximum) }
+                }
                 details(worker, prepared: prepared, group: group)
             }
         }
+    }
+
+    private func resizeHandle(base: CGFloat, maximum: CGFloat) -> some View {
+        Rectangle().fill(dragWidth == 0 ? Color.dockBorder : Color.dockAccent)
+            .frame(width: dragWidth == 0 ? 3 : 5, height: 36)
+            .frame(width: 10).frame(maxHeight: .infinity).contentShape(Rectangle())
+            .modifier(ColumnResizeCursor())
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($dragWidth) { value, state, _ in state = value.translation.width }
+                    .onEnded { value in networkWidth = min(maximum, max(280, base + value.translation.width)) }
+            )
+            .onTapGesture(count: 2) { networkWidth = nil }
+            .help("Drag to resize the worker network. Double-click to reset.")
+            .accessibilityElement().accessibilityLabel("Worker network width")
+            .accessibilityValue("\(Int(base)) points")
+            .accessibilityAdjustableAction { direction in
+                networkWidth = min(maximum, max(280, base + (direction == .increment ? 20 : -20)))
+            }
     }
 
     private func controls(workerID: String? = nil, timeline row: SessionTraceRow? = nil) -> some View {

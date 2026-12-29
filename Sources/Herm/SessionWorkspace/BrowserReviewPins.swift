@@ -109,7 +109,7 @@ final class BrowserReviewPins: ObservableObject {
 
     func share(_ id: Int, screenshot: Bool, details: Bool) {
         guard let index = pins.firstIndex(where: { $0.id == id }) else { return }
-        pins[index].screenshot = screenshot && pins[index].image != nil
+        pins[index].screenshot = screenshot && !pins[index].detached && pins[index].image != nil
         pins[index].details = details && !pins[index].detached && pins[index].annotation.capture
     }
 

@@ -209,6 +209,15 @@ final class HermInterruptionCoordinator: ObservableObject {
     func review(_ id: String) {
         if latestUpdate?.id == id { latestUpdate = nil }
         entries.removeAll { $0.id == id }
+        if entries.isEmpty && overflow == 0 { pendingDigest = false }
+        persist()
+    }
+
+    /// Removing a saved reference is not a read of its source or a dismissal of a live notice.
+    func removeFromDigest(_ entry: HermNotice) {
+        guard let index = entries.firstIndex(of: entry) else { return }
+        entries.remove(at: index)
+        if entries.isEmpty && overflow == 0 { pendingDigest = false }
         persist()
     }
     func markUnavailable(_ id: String) {

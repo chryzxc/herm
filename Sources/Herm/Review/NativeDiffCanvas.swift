@@ -494,6 +494,11 @@ final class DiffCanvasContainer: NSView {
             pendingReveal = reveal
         } else if let reveal {
             revealMatch(reveal)
+        } else if revealedID != nil {
+            revealedID = nil
+            for case let scroll as NSScrollView in stack.arrangedSubviews {
+                (scroll.documentView as? DiffSelectableTextView)?.highlightedHunk = nil
+            }
         }
         if findRevision != findRequest {
             findRevision = findRequest
@@ -510,9 +515,10 @@ final class DiffCanvasContainer: NSView {
     private func revealMatch(_ reveal: DiffSearchMatch) {
         guard revealedID != reveal.id else { return }
         for case let scroll as NSScrollView in stack.arrangedSubviews {
-            guard let text = scroll.documentView as? DiffSelectableTextView,
-                let index = text.lines.firstIndex(where: { $0?.index == reveal.lineIndex })
-            else { continue }
+            guard let text = scroll.documentView as? DiffSelectableTextView else { continue }
+            let row = text.lines.firstIndex(where: { $0?.index == reveal.lineIndex })
+            text.highlightedHunk = row.flatMap { text.lines[$0]?.kind == .hunk ? $0 : nil }
+            guard let index = row else { continue }
             let offset = text.lineOffsets.starts[index]
             let range = NSRange(location: offset + reveal.range.location, length: reveal.range.length)
             guard NSMaxRange(range) <= (text.string as NSString).length else { continue }
@@ -590,6 +596,7 @@ private final class DiffSelectableTextView: NSTextView {
     var noteEditor: ((@escaping () -> Void) -> DiffNoteEditor)?
     var onEditNote: ((UUID) -> Bool)?
     var noteMarks: [DiffNoteMark] = [] { didSet { if noteMarks != oldValue { applyNoteMarks() } } }
+    var highlightedHunk: Int? { didSet { if highlightedHunk != oldValue { applyNoteMarks() } } }
     private var notePopover: NSPopover?
     private var noteDismissed: (() -> Void)?
 
@@ -611,6 +618,10 @@ private final class DiffSelectableTextView: NSTextView {
         layoutManager.removeTemporaryAttribute(
             .backgroundColor, forCharacterRange: NSRange(location: 0, length: (string as NSString).length))
         let tint = NSColor(Color.dockAccent).withAlphaComponent(0.18)
+        if let row = highlightedHunk, lines.indices.contains(row) {
+            layoutManager.addTemporaryAttribute(
+                .backgroundColor, value: tint, forCharacterRange: characterRange(ofRow: row))
+        }
         for row in lines.indices where noteMark(atRow: row) != nil {
             layoutManager.addTemporaryAttribute(
                 .backgroundColor, value: tint, forCharacterRange: characterRange(ofRow: row))

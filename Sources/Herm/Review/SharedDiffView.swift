@@ -57,7 +57,11 @@ struct SharedDiffView: View {
     }
     /// Narrowest pane where two wrapped code columns stay readable.
     static let minimumSplitWidth: CGFloat = 520
-    private var canSplit: Bool { document.supportsSplitView && availableWidth >= Self.minimumSplitWidth }
+    private var rulerWidth: CGFloat { availableWidth >= 640 && workingHTML == nil ? 76 : 24 }
+    private var canSplit: Bool {
+        let width = availableWidth - (hunks.isEmpty ? 0 : rulerWidth)
+        return document.supportsSplitView && (workingHTML == nil ? width : width / 2) >= Self.minimumSplitWidth
+    }
 
     private var document: DiffDocument { state.document(path: path, patch: state.contextPatch ?? patch) }
 
@@ -123,6 +127,8 @@ struct SharedDiffView: View {
             WorkspacePresentationStore.shared.saveReferences(state.viewport.metadata, identity: viewportIdentity)
         }
         .onChange(of: preferredSplit) { _, _ in state.splitOverride = nil }
+        .onChange(of: reveal) { _, _ in hunkTarget = nil }
+        .onChange(of: document.identity) { _, _ in hunkTarget = nil }
         .onChange(of: state.revisionNotes.revisit, initial: true) { _, id in
             guard let id, let note = state.notes.first(where: { $0.id == id && $0.path == path }) else { return }
             state.revisionNotes.revisit = nil
@@ -153,7 +159,10 @@ struct SharedDiffView: View {
             HStack(spacing: 0) {
                 canvas
                 if !hunks.isEmpty {
-                    DiffOverviewRuler(lines: document.lines, notes: Set(noteMarks.flatMap(\.lineIndexes)), jump: jump)
+                    DiffOverviewRuler(
+                        lines: document.lines, notes: Set(noteMarks.flatMap(\.lineIndexes)),
+                        target: activeReveal?.lineIndex, jump: jump
+                    ).frame(width: rulerWidth).id(document.identity)
                 }
                 if let workingHTML {
                     VStack {
@@ -263,8 +272,7 @@ struct SharedDiffView: View {
                     }
                 }
             }
-            .onChange(of: reveal) { _, _ in hunkTarget = nil }
-            .onChange(of: document.identity) { _, _ in hunkTarget = nil }
+
         }
         DockIconButton(icon: .magnifyingGlass, label: "Find in diff", style: toolbarStyle) {
             state.findRequest += 1
@@ -305,8 +313,14 @@ struct SharedDiffView: View {
 
     private var hunks: [Int] { document.lines.filter { $0.kind == .hunk }.map(\.index) }
 
+    private var activeReveal: DiffSearchMatch? {
+        if let hunkTarget, hunkTarget.path == path { return hunkTarget }
+        return reveal
+    }
+
     private func step(_ forward: Bool) {
-        if let line = reviewStep(hunks, current: hunkTarget?.lineIndex, forward: forward) { jump(line) }
+        let current = DiffHunkMap(lines: document.lines).containing(activeReveal?.lineIndex)?.id
+        if let line = reviewStep(hunks, current: current, forward: forward) { jump(line) }
     }
 
     private func jump(_ line: Int) {
@@ -324,7 +338,7 @@ struct SharedDiffView: View {
                 document: document,
                 split: (state.splitOverride ?? preferredSplit) && geometry.size.width >= Self.minimumSplitWidth,
                 wraps: state.wrapsOverride ?? wraps, wordDiffs: wordDiffs, findRequest: state.findRequest,
-                reveal: hunkTarget ?? reveal, viewport: state.viewport,
+                reveal: activeReveal, viewport: state.viewport,
                 blame: state.showsBlame ? state.blame : DiffBlame(),
                 onNote: { selection in
                     state.beginNote(

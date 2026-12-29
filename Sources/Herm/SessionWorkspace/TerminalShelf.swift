@@ -1,3 +1,4 @@
+import Combine
 import SwiftTerm
 import SwiftUI
 
@@ -77,86 +78,50 @@ struct TerminalShelf: View {
     @State private var command = ""
     @State private var snapshot: String?
     @State private var failed = false
+    @State private var blocks: [TerminalCommandBlock] = []
+    @FocusState private var namingPin: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Commands").dockFont(.body, weight: .semibold)
+            HStack {
+                Text("Commands").dockFont(.body, weight: .semibold)
+                Spacer(minLength: 4)
+                DockIconButton(icon: .x, label: "Return to terminal", action: returnToTerminal)
+            }
             Text(verbatim: environment.title).dockFont(.metadata).textSelection(.enabled)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(session.blocks.reversed()) { block in
-                        Divider()
-                        TerminalReviewSummary(block: block)
-                        HStack {
-                            Button("Copy block") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(block.copyText, forType: .string)
-                            }.buttonStyle(.dockSecondary)
-                            if TerminalPin.allowed(block.command) {
-                                Button("Use for pin") { command = block.command }.buttonStyle(.dockSecondary)
+                .lineLimit(1).truncationMode(.middle).help(environment.title)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if blocks.isEmpty {
+                            DockEmptyState(
+                                title: "No captured commands",
+                                detail:
+                                    "Run a repository check to see its exit code and duration. Typing stays in the shell.",
+                                icon: .terminal
+                            ) {
+                                Button("Return to terminal", action: returnToTerminal).buttonStyle(.dockLink)
                             }
                         }
-                    }
-                    Divider()
-                    Text("Local pins").dockFont(.body, weight: .semibold)
-                    ForEach(pins) { pin in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(verbatim: pin.label).dockFont(.body)
-                                Text(verbatim: pin.command).dockFont(.machineMetadata)
-                            }
-                            Spacer()
-                            Button("Insert") { insert(pin) }.buttonStyle(.dockSecondary)
-                            DockIconButton(icon: .trash, label: "Remove \(pin.label)") {
-                                pins.removeAll { $0.id == pin.id }
-                                save()
+                        ForEach(blocks.reversed()) { block in
+                            Divider()
+                            TerminalReviewSummary(block: block) { value in
+                                command = value
+                                proxy.scrollTo("pin-editor", anchor: .center)
+                                namingPin = true
                             }
                         }
-                    }
-                    HStack {
-                        TextField("Label", text: $label).textFieldStyle(DockGlassTextFieldStyle(compact: true))
-                        DockMenu(outlined: true) {
-                            ForEach(TerminalPin.commands, id: \.self) { value in
-                                DockMenuCheckRow(title: value, isSelected: command == value) { command = value }
-                            }
-                        } label: {
-                            Text(command.isEmpty ? "Command" : command)
-                        }
-                        Button("Pin") {
-                            pins.append(TerminalPin(id: UUID(), label: label, command: command))
-                            save()
-                            label = ""
-                        }.buttonStyle(.dockSecondary)
-                            .disabled(
-                                !TerminalPin.allowed(command) || label.isEmpty || label.count > 40 || pins.count >= 16)
-                    }
-                    Text(
-                        failed
-                            ? "Wait for an available shell."
-                            : "Insert adds text without Return. Only listed commands can be pinned."
-                    )
-                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    Divider()
-                    Button("Save redacted snapshot") {
-                        let value = TerminalReviewIndex.snapshot(session.output)
-                        UserDefaults.standard.set(value, forKey: scope + ".snapshot")
-                        snapshot = value
-                    }.buttonStyle(.dockSecondary).disabled(session.output.isEmpty)
-                    if let snapshot {
-                        HStack {
-                            Text("Read-only · last 80 lines, content hidden").dockFont(.metadata)
-                            DockIconButton(icon: .trash, label: "Remove snapshot") {
-                                UserDefaults.standard.removeObject(forKey: scope + ".snapshot")
-                                self.snapshot = nil
-                            }
-                        }
-                        Text(verbatim: snapshot).dockFont(.machineMetadata)
+                        localTools
                     }
                 }
             }.frame(height: 360)
         }
         .frame(width: 380).dockPadding(12).dockMenuSurface()
+        .onReceive(session.blockChanges.throttle(for: .milliseconds(250), scheduler: RunLoop.main, latest: true)) {
+            blocks = session.blocks
+        }
         .onAppear {
+            blocks = session.blocks
             let selection = session.emulator.view.selection.getSelectedText()
             if TerminalPin.allowed(selection) { command = selection }
             snapshot = UserDefaults.standard.string(forKey: scope + ".snapshot")
@@ -165,6 +130,65 @@ struct TerminalShelf: View {
             {
                 pins = saved.filter { TerminalPin.allowed($0.command) }
             }
+        }
+    }
+
+    @ViewBuilder private var localTools: some View {
+        Divider()
+        Text("Local pins").dockFont(.body, weight: .semibold)
+        ForEach(pins) { pin in
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(verbatim: pin.label).dockFont(.body)
+                    Text(verbatim: pin.command).dockFont(.machineMetadata)
+                }
+                Spacer()
+                Button("Insert") { insert(pin) }.buttonStyle(.dockSecondary)
+                DockIconButton(icon: .trash, label: "Remove \(pin.label)") {
+                    pins.removeAll { $0.id == pin.id }
+                    save()
+                }
+            }
+        }
+        HStack {
+            TextField("Label", text: $label).textFieldStyle(DockGlassTextFieldStyle(compact: true))
+                .focused($namingPin).accessibilityLabel("Pin label")
+            DockMenu(outlined: true) {
+                ForEach(TerminalPin.commands, id: \.self) { value in
+                    DockMenuCheckRow(title: value, isSelected: command == value) { command = value }
+                }
+            } label: {
+                Text(command.isEmpty ? "Command" : command)
+            }
+            Button("Pin") {
+                pins.append(TerminalPin(id: UUID(), label: label, command: command))
+                save()
+                label = ""
+            }.buttonStyle(.dockSecondary)
+                .disabled(
+                    !TerminalPin.allowed(command) || label.isEmpty || label.count > 40 || pins.count >= 16)
+        }.id("pin-editor")
+        Text(
+            failed
+                ? "Wait for an available shell."
+                : "Insert adds text without Return. Only listed commands can be pinned."
+        )
+        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+        Divider()
+        Button("Save redacted snapshot") {
+            let value = TerminalReviewIndex.snapshot(session.output)
+            UserDefaults.standard.set(value, forKey: scope + ".snapshot")
+            snapshot = value
+        }.buttonStyle(.dockSecondary).disabled(session.output.isEmpty)
+        if let snapshot {
+            HStack {
+                Text("Read-only · last 80 lines, content hidden").dockFont(.metadata)
+                DockIconButton(icon: .trash, label: "Remove snapshot") {
+                    UserDefaults.standard.removeObject(forKey: scope + ".snapshot")
+                    self.snapshot = nil
+                }
+            }
+            Text(verbatim: snapshot).dockFont(.machineMetadata)
         }
     }
 
@@ -180,6 +204,10 @@ struct TerminalShelf: View {
             return
         }
         session.sendInput(Array(pin.command.utf8)[...])
+        returnToTerminal()
+    }
+
+    private func returnToTerminal() {
         close()
         let view = session.emulator.view
         view.window?.makeFirstResponder(view)

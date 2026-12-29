@@ -112,7 +112,9 @@ struct EdgeDigestView: View {
     let openActivity: () -> Void
     var sessions: (String?) -> [HermesSession] = { _ in [] }
     @State private var confirmsClear = false
+    @State private var removal: HermNotice?
     @State private var expanded = Set<EdgeDigestStack.ID>()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -126,30 +128,33 @@ struct EdgeDigestView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if coordinator.entries.isEmpty && coordinator.overflow == 0 {
                         DockEmptyState(
-                            title: "No activity waiting", detail: "Completions and quota changes will appear here.",
-                            icon: .tray)
+                            title: "No activity waiting",
+                            detail: coordinator.digestCompletions || coordinator.quiet
+                                ? "New completions will appear here."
+                                : "Collect completions here instead of getting individual alerts.",
+                            icon: .tray
+                        ) {
+                            if !coordinator.digestCompletions && !coordinator.quiet {
+                                Button("Collect completions", action: coordinator.toggleCompletionDigest)
+                                    .buttonStyle(.dockLink)
+                            }
+                        }
+                        .dockPadding(.vertical, 12)
                     }
                     ForEach(EdgeDigestStack.grouped(coordinator.entries)) { stack in
                         if stack.latest.id != coordinator.entries.last?.id {
                             Divider().overlay(Color.dockBorderLight).dockPadding(.leading, 28)
                         }
-                        if stack.entries.count == 1 {
-                            row(stack.latest)
-                        } else {
-                            let item = EdgeDigestItem(stack.latest, sessions: sessions)
-                            DisclosureGroup(
-                                isExpanded: Binding(
-                                    get: { expanded.contains(stack.id) },
-                                    set: { if $0 { expanded.insert(stack.id) } else { expanded.remove(stack.id) } }
-                                )
-                            ) {
-                                ForEach(stack.entries) { entry in row(entry) }
-                            } label: {
-                                EdgeDigestStackLabel(
-                                    title: item.title, profile: item.detail, count: stack.entries.count
-                                )
-                                .dockFont(.metadata).dockPadding(.vertical, 8)
-                                .help(item.summary)
+                        let isOpen = expanded.contains(stack.id)
+                        row(stack.latest, count: stack.entries.count, expanded: isOpen) {
+                            withAnimation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.18)) {
+                                if isOpen { expanded.remove(stack.id) } else { expanded.insert(stack.id) }
+                            }
+                        }
+                        if isOpen {
+                            ForEach(stack.entries.dropFirst()) { entry in
+                                row(entry, earlier: true)
+                                    .transition(.opacity)
                             }
                         }
                     }
@@ -161,14 +166,25 @@ struct EdgeDigestView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider().overlay(Color.dockBorderLight)
             HStack {
-                Button("Clear…") { confirmsClear = true }.buttonStyle(.dockSecondary)
-                    .disabled(coordinator.entries.isEmpty && coordinator.overflow == 0)
-                Button("Later", action: back).buttonStyle(.dockSecondary)
+                if !coordinator.entries.isEmpty || coordinator.overflow > 0 {
+                    Button("Clear…") { confirmsClear = true }.buttonStyle(.dockSecondary)
+                    Button("Later", action: back).buttonStyle(.dockSecondary)
+                }
                 Spacer()
                 Button("Open Herm", action: openActivity).buttonStyle(.dockPrimary)
             }.dockFont(.body, weight: .medium).dockPadding(10)
         }
         .foregroundStyle(Color.dockPrimaryText)
+        .confirmationDialog(
+            "Remove this update from the digest?",
+            isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+            presenting: removal
+        ) { entry in
+            Button("Remove update", role: .destructive) { coordinator.removeFromDigest(entry) }
+            Button("Cancel", role: .cancel) {}
+        } message: { entry in
+            Text("\(entry.kind.title) · \(entry.createdAt.formatted()). The source stays unchanged.")
+        }
         .confirmationDialog("Clear this digest?", isPresented: $confirmsClear) {
             Button("Clear digest", role: .destructive) { coordinator.clearDigest() }
             Button("Cancel", role: .cancel) {}
@@ -179,42 +195,17 @@ struct EdgeDigestView: View {
         }
     }
 
-    private func row(_ entry: HermNotice) -> some View {
+    private func row(
+        _ entry: HermNotice, count: Int = 1, expanded: Bool = false, earlier: Bool = false,
+        toggle: @escaping () -> Void = {}
+    ) -> some View {
         let item = EdgeDigestItem(entry, sessions: sessions)
         let gateway =
             entry.gatewayID.map { GatewayWorkspaces.shared.workspace($0)?.settings.name ?? $0 }
             ?? "Primary gateway"
-        return Button {
-            open(entry)
-        } label: {
-            HStack(spacing: 8) {
-                if !item.enabled {
-                    DockStatusIcon(state: .blocked)
-                } else if entry.kind == .completion {
-                    DockStatusIcon(state: .complete)
-                } else {
-                    DockIcon(entry.kind == .quota ? .gauge : .info, size: 14, color: .dockSecondaryText)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).dockFont(.body, weight: .semibold)
-                    Text(item.detail).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    Text("\(gateway) · \(entry.source.rawValue) · \(entry.kind.title)").dockFont(.metadata)
-                    Text(entry.createdAt.formatted()).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if item.enabled {
-                    Text("Open source").dockFont(.metadata).underline()
-                    DockIcon(.caretRight, size: 12, color: .dockSecondaryText)
-                }
-            }
-            .dockPadding(.horizontal, 6).dockPadding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.dockHover)
-        .disabled(!item.enabled)
-        .help(item.summary)
-        .accessibilityLabel("\(gateway). \(item.summary)")
+        return EdgeDigestStackLabel(
+            entry: entry, item: item, gateway: gateway, count: count, expanded: expanded, earlier: earlier,
+            toggle: toggle, open: { open(entry) }, remove: { removal = entry })
     }
 }
 
@@ -240,7 +231,7 @@ struct EdgeDigestItem {
         let chat = source.count > 8 ? "Chat …\(source.suffix(8))" : "Chat \(source)"
         title = entry.source == .session ? (name ?? chat) : entry.kind.title
         if !enabled {
-            detail = "Source unavailable. Reconnect or open Herm."
+            detail = "Source unavailable. Open Herm."
         } else if entry.unavailable {
             detail = "\(profile) · Check saved reply"
         } else if entry.source == .session {

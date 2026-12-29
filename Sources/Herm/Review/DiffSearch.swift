@@ -12,11 +12,13 @@ enum DiffSearch {
     struct Patch: Sendable {
         let diff: RepositoryDiff
         let document: DiffDocument
+        let volume: ChangeVolume
         let noteID: String
 
         init(_ diff: RepositoryDiff, at comparison: DiffComparisonIdentity) {
             self.diff = diff
             document = DiffDocument(path: diff.path, patch: diff.text)
+            volume = ChangeVolume.loaded(path: diff.path, lines: document.lines, binary: document.isBinary)
             noteID = comparison.documentID(document)
         }
     }

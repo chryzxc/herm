@@ -250,6 +250,15 @@ enum HermCommandRegistry {
 
     static var paletteCommands: [HermCommand] { HermCommand.all }
 
+    /// Advertise only menu equivalents that invoke the same operation.
+    static func equivalent(for action: DockAction) -> HermCommand? {
+        switch action {
+        case .newChat: command(.newChat)
+        case .stop: command(.stopGeneration)
+        default: nil
+        }
+    }
+
     static func command(_ id: HermCommand.ID) -> HermCommand {
         guard let command = HermCommand.all.first(where: { $0.id == id }) else {
             preconditionFailure("Missing Herm command: \(id.rawValue)")

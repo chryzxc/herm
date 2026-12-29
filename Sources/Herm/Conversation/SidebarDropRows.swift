@@ -22,6 +22,7 @@ final class SidebarDropRows<ID: Hashable> {
 
     /// A row that moved between folders is mounted twice while it animates. Keep the newer one.
     func remove(_ row: Row, id: ID) {
+        if marked === row { mark(nil) }
         if rows[id] === row { rows[id] = nil }
     }
 
@@ -29,10 +30,15 @@ final class SidebarDropRows<ID: Hashable> {
     func hit(_ y: CGFloat) -> (id: ID, fraction: CGFloat)? {
         let y = y - origin
         func distance(_ row: Row) -> CGFloat { max(row.frame.minY - y, y - row.frame.maxY, 0) }
-        guard
-            let (id, row) = rows.filter({ $0.value.frame.height > 0 })
-                .min(by: { distance($0.value) < distance($1.value) })
-        else { return nil }
+        // At a shared edge prefer the following row, independently of dictionary order.
+        // Avoid allocating a filtered dictionary on every pointer update.
+        let candidates = rows.lazy.filter { $0.value.frame.height > 0 }
+        let nearest = candidates.min { lhs, rhs in
+            let left = distance(lhs.value)
+            let right = distance(rhs.value)
+            return left == right ? lhs.value.frame.minY > rhs.value.frame.minY : left < right
+        }
+        guard let (id, row) = nearest else { return nil }
         return (id, min(max((y - row.frame.minY) / row.frame.height, 0), 1))
     }
 

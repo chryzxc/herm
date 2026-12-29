@@ -13,33 +13,50 @@ struct RepositoryUniverse: View {
     @State private var importing = false
     @State private var importError: String?
     @State private var refresh = 0
+    @State private var browsing = false
 
     var body: some View {
         DockExpandedPage(
             title: "Repository universe", subtitle: "Local worktrees and linked repositories · read only",
             close: { dismiss() }
         ) {
-            HSplitView {
-                VStack(alignment: .leading) {
-                    HStack {
-                        Button("Compare folder") { importing = true }.buttonStyle(.dockSecondary)
-                        DockIconButton(icon: .arrowsClockwise, label: "Refresh repositories") { refresh += 1 }
+            GeometryReader { proxy in
+                let compact = proxy.size.width < 920
+                let layout = compact ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                layout {
+                    VStack(alignment: .leading) {
+                        HStack {
+                            if compact {
+                                Button(snapshots[selected ?? root]?.branch ?? "Repositories") { browsing = true }
+                                    .buttonStyle(.dockSecondary).lineLimit(1)
+                                    .dockPopover(isPresented: $browsing) {
+                                        repositories.frame(width: 290, height: 350).dockMenuSurface()
+                                    }
+                            }
+                            Button("Compare folder") { importing = true }.buttonStyle(.dockSecondary)
+                            DockIconButton(icon: .arrowsClockwise, label: "Refresh repositories") { refresh += 1 }
+                        }
+                        if let importError { Text(importError).foregroundStyle(Color.dockWarning) }
+                        if !compact { repositories }
+                    }.dockPadding(12).frame(width: compact ? nil : 236)
+                    Divider()
+                    if let selected, let snapshot = snapshots[selected], snapshot.isGitRepository {
+                        RepositoryCluster(model: model, root: selected, showsActivity: selected == root)
+                            .id("\(refresh):\(selected)")
+                    } else if let selected, !unavailable.contains(selected) {
+                        DockLoadingIndicator("Reading repository").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        DockEmptyState(
+                            title: "Choose a repository", detail: "Select an available Git worktree.", icon: .folder
+                        ) {
+                            Button("Open folder…") { importing = true }.buttonStyle(.dockSecondary)
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    if let importError { Text(importError).foregroundStyle(Color.dockWarning) }
-                    List(roots, id: \.self, selection: $selected) { path in
-                        repository(path).tag(path)
-                    }.scrollContentBackground(.hidden)
-                }.dockPadding(12).frame(minWidth: 240, idealWidth: 292, maxWidth: 360)
-                if let selected, let snapshot = snapshots[selected], snapshot.isGitRepository {
-                    RepositoryCluster(model: model, root: selected, showsActivity: selected == root)
-                        .id("\(refresh):\(selected)")
-                } else {
-                    Text("Choose an available repository.").frame(maxWidth: .infinity)
                 }
             }
         }
         .dockFont(.body).background(Color.dockCanvas).frame(
-            minWidth: 780, idealWidth: 1050, minHeight: 530, idealHeight: 720
+            minWidth: 480, idealWidth: 1160, minHeight: 590, idealHeight: 760
         )
         .fileImporter(isPresented: $importing, allowedContentTypes: [.folder]) { result in
             guard case .success(let url) = result else {
@@ -47,19 +64,20 @@ struct RepositoryUniverse: View {
                 return
             }
             add(url.standardizedFileURL.path)
+            selected = url.standardizedFileURL.path
         }
         .task(id: refresh) {
             snapshots = [:]
             unavailable = []
             importError = nil
             add(root)
+            selected = selected ?? root
             if let worktrees = await RepositoryService.worktrees(path: root, fresh: true) {
                 guard !Task.isCancelled else { return }
                 for tree in worktrees { add(tree.path) }
             } else {
                 importError = "Worktree listing unavailable."
             }
-            selected = selected ?? root
         }
         .task(id: roots + [String(refresh)]) {
             for path in roots where snapshots[path] == nil {
@@ -73,6 +91,12 @@ struct RepositoryUniverse: View {
                 }
             }
         }
+    }
+
+    private var repositories: some View {
+        List(roots, id: \.self, selection: $selected) { path in
+            repository(path).tag(path)
+        }.scrollContentBackground(.hidden).onChange(of: selected) { browsing = false }
     }
 
     private func add(_ path: String) {

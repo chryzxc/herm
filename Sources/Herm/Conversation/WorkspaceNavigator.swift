@@ -19,6 +19,8 @@ struct WorkspaceNavigator: View {
         let session: HermesSession
         let project: String?
         let branch: String?
+        let column: Int?
+        let mounted: DockModel?
         var state: String { session.isWorking ? "Working" : session.hasUnreadUpdate ? "Unread" : "Other" }
         var metadata: String {
             [branch, session.modelName, "\(session.messageCount) messages"].compactMap { $0 }.joined(separator: " · ")
@@ -34,6 +36,8 @@ struct WorkspaceNavigator: View {
     @State private var selected: [NavigatorLayout.Key] = []
     @State private var target: NavigatorLayout.Key?
     @State private var notice = ""
+    @FocusState private var searching: Bool
+    @State private var cursor: NavigatorLayout.Key?
 
     @State private var presentationRevision = 0
 
@@ -60,6 +64,8 @@ struct WorkspaceNavigator: View {
     private var rows: [Row] {
         var seen = Set<NavigatorLayout.Key>()
         let live = liveConversations
+        let columns =
+            panes.panels.isEmpty ? [panes.currentChat?.navigatorKey] : panes.panels.map { $0.selected?.navigatorKey }
         func collect(_ sessions: [HermesSession], gateway: SecondaryGatewayWorkspace?) -> [Row] {
             let name = gateway?.settings.name ?? primary.gatewaySettings.name
             return sessions.compactMap { session in
@@ -67,16 +73,18 @@ struct WorkspaceNavigator: View {
                 guard !session.isHidden, let key = drag.destination.navigatorKey, seen.insert(key).inserted else {
                     return nil
                 }
-                let workspace = live.first {
+                let mounted = live.first {
                     $0.secondaryGatewaySettings?.id == key.gateway && $0.navigationSessionID == key.session
                         && ($0.sessionProfileID ?? "default") == key.profile
-                }?.sessionWorkspace
+                }
+                let workspace = mounted?.sessionWorkspace
                 let path =
                     workspace?.repositoryPath ?? (gateway == nil ? projects.projectPathsBySessionID[session.id] : nil)
                 let project =
                     gateway?.project(for: session)?.name ?? path.map { URL(fileURLWithPath: $0).lastPathComponent }
                 return Row(
-                    id: key, drag: drag, host: name, session: session, project: project, branch: workspace?.branch)
+                    id: key, drag: drag, host: name, session: session, project: project, branch: workspace?.branch,
+                    column: columns.firstIndex(of: key).map { $0 + 1 }, mounted: mounted)
             }
         }
         var result = collect(primary.sessions + primary.pinnedSessions, gateway: nil)
@@ -98,49 +106,86 @@ struct WorkspaceNavigator: View {
     var body: some View {
         let _ = presentationRevision
         let all = rows
-        let visible = all.filter { matches($0) }
-        VStack(alignment: .leading, spacing: 10) {
+        let visible = all.filter { matches($0) }.sorted { lhs, rhs in
+            if lhs.column != rhs.column { return (lhs.column ?? .max) < (rhs.column ?? .max) }
+            return hostID(lhs) < hostID(rhs)
+        }
+        let bounds = NSScreen.main?.visibleFrame.size ?? CGSize(width: 920, height: 760)
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Workspace overview").dockFont(.pageTitle, weight: .semibold)
                 Spacer()
-                Text(coverage(all)).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+
                 if panes.panels.isEmpty, let saved = panes.lastLayout {
                     Button("Restore last layout") { install(saved, from: all) }
                         .buttonStyle(.dockSecondary).disabled(!canSplit)
                 }
             }
-            breadcrumbs(all)
-            HStack(spacing: 6) {
-                DockSearchField(placeholder: "Search chats, projects or hosts", text: $query, onEscape: close)
-                filter("State", values: all.map(\.state), selection: $state)
-                hostFilter(all)
-                branchFilter(all)
-                filter("Model", values: all.compactMap { $0.session.modelName }, selection: $model)
+            Text(coverage(all)).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            ScrollView(.horizontal) { breadcrumbs(all) }.fixedSize(horizontal: false, vertical: true)
+            DockSearchField(
+                placeholder: "Search chats, projects or hosts", text: $query, focus: $searching, onEscape: close
+            )
+            .onAppear { searching = true }
+            .onChange(of: query) { cursor = nil }
+            .onSubmit {
+                if let row = visible.first(where: { $0.id == cursor }) ?? (visible.count == 1 ? visible.first : nil) {
+                    open(row)
+                }
             }
-            let recent = panes.recentChats.compactMap { key in all.first { $0.id == key } }
-            if !recent.isEmpty {
-                HStack {
-                    Text("Recent").dockFont(.metadata)
-                    ForEach(recent.prefix(3)) { row in
-                        Button("\(row.host) · \(row.drag.title)") { open(row) }.buttonStyle(.dockLink).lineLimit(1)
+            .onMoveCommand { direction in
+                guard !visible.isEmpty, direction == .up || direction == .down else { return }
+                let index = visible.firstIndex { $0.id == cursor } ?? (direction == .down ? -1 : 0)
+                cursor = visible[(index + (direction == .down ? 1 : -1) + visible.count) % visible.count].id
+            }
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    filter("State", values: all.map(\.state), selection: $state)
+                    hostFilter(all)
+                    branchFilter(all)
+                    filter("Model", values: all.compactMap { $0.session.modelName }, selection: $model)
+                    let recent = panes.recentChats.compactMap { key in visible.first { $0.id == key } }
+                    if !recent.isEmpty {
+                        DockMenu {
+                            ForEach(recent) { row in Button("\(row.host) · \(row.drag.title)") { open(row) } }
+                        } label: {
+                            Text("Recent").dockFont(.body)
+                        }
                     }
                 }
-            }
+            }.fixedSize(horizontal: false, vertical: true)
             Divider()
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 205), spacing: 8)], spacing: 8) {
-                    ForEach(visible) { row in card(row, all: all) }
+            if visible.isEmpty {
+                NavigatorEmpty(
+                    title: all.isEmpty ? "No chats loaded" : "No chats match these filters",
+                    actionTitle: all.isEmpty ? "Back to workspace" : "Clear search and filters",
+                    action: all.isEmpty ? close : resetFilters)
+            } else {
+                NavigatorStage(
+                    rows: visible, column: \.column, hostID: hostID, host: \.host,
+                    shares: panes.columnShares, cursor: cursor
+                ) { row in
+                    card(row, all: all)
                 }
-                if visible.isEmpty { Text("No loaded chats match these filters.").dockFont(.body) }
             }
             Divider()
             if !notice.isEmpty { Text(notice).dockFont(.metadata).accessibilityLabel(notice) }
-            layoutPicker(all)
+            ScrollView(.horizontal) { layoutPicker(all) }.fixedSize(horizontal: false, vertical: true)
         }
         .dockPadding(14)
-        .frame(width: min(730, max(360, (NSScreen.main?.visibleFrame.width ?? 780) - 120)), height: 510)
+        .frame(width: min(860, max(340, bounds.width - 120)), height: min(650, max(410, bounds.height - 110)))
         .onExitCommand(perform: close)
         .onReceive(navigatorChanges) { presentationRevision &+= 1 }
+    }
+
+    private func resetFilters() {
+        query = ""
+        state = nil
+        host = nil
+        branch = nil
+        project = nil
+        model = nil
+        searching = true
     }
 
     private func coverage(_ rows: [Row]) -> String {
@@ -252,18 +297,43 @@ struct WorkspaceNavigator: View {
     }
 
     private func card(_ row: Row, all: [Row]) -> some View {
-        Button {
+        let active = row.id == (cursor ?? panes.currentChat?.navigatorKey)
+        let chosen = selected.contains(row.id)
+        let selectable = panes.panels.isEmpty && fits(2)
+        return Button {
             open(row)
         } label: {
             NavigatorTile(
                 title: row.drag.title, host: row.host, project: row.project,
-                status: target == row.id ? "Split beside" : row.state,
-                metadata: row.metadata, preview: row.session.displayPreview
-            ).dockCard(
-                padding: 0,
-                isActive: target == row.id || selected.contains(row.id) || row.id == panes.currentChat?.navigatorKey)
+                status: row.state, metadata: row.metadata, column: row.column,
+                active: active || chosen, targeted: target == row.id, selectable: selectable
+            ) {
+                if let live = NavigatorLivePreview(row.mounted, for: row.id) {
+                    live
+                } else {
+                    DockIconLabel("Preview hidden", icon: .eyeSlash).dockFont(.metadata)
+                }
+            }
         }
         .buttonStyle(.dockHover)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityHint("Open chat on \(row.host)")
+        .overlay(alignment: .topTrailing) {
+            if selectable {
+                Button {
+                    toggle(row)
+                } label: {
+                    DockIcon(chosen ? .checkCircle : .plusCircle, size: 16, weight: chosen ? .fill : .regular)
+                        .foregroundStyle(chosen ? Color.dockAccent : Color.dockSecondaryText)
+                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.dockHover).disabled(!chosen && !fits(selected.count + 1))
+                .accessibilityLabel(
+                    chosen ? "Remove \(row.drag.title) from split" : "Select \(row.drag.title) for split"
+                )
+                .help(chosen ? "Remove from split" : "Select for split")
+            }
+        }
         .draggable(row.drag)
         .dropDestination(for: SessionPaneDrag.self) { items, _ in
             guard let drag = items.first, let source = all.first(where: { $0.drag == drag }),
@@ -276,13 +346,8 @@ struct WorkspaceNavigator: View {
         }
         .contextMenu {
             if panes.panels.isEmpty, fits(2) {
-                Button(selected.contains(row.id) ? "Remove from split" : "Select for split") {
-                    if selected.contains(row.id) {
-                        selected.removeAll { $0 == row.id }
-                    } else if selected.count < 3 {
-                        selected.append(row.id)
-                    }
-                }
+                Button(chosen ? "Remove from split" : "Select for split") { toggle(row) }
+                    .disabled(!chosen && !fits(selected.count + 1))
             }
             if !panes.projectedSessionIDs.contains(row.drag.destination.paneID ?? "") {
                 ForEach(0..<max(1, panes.panels.count), id: \.self) { index in
@@ -291,6 +356,14 @@ struct WorkspaceNavigator: View {
                 let next = max(1, panes.panels.count)
                 if fits(next + 1) { Button("New column \(next + 1)") { dock(row, .newPanel(next)) } }
             }
+        }
+    }
+
+    private func toggle(_ row: Row) {
+        if selected.contains(row.id) {
+            selected.removeAll { $0 == row.id }
+        } else if fits(selected.count + 1) {
+            selected.append(row.id)
         }
     }
 
@@ -307,7 +380,7 @@ struct WorkspaceNavigator: View {
             } else if !fits(2) {
                 Text("Widen the chat area to split conversations.")
             } else if selected.count < 2 {
-                Text("Drag a chat onto another to split, or select chats from their menus.")
+                Text(selected.isEmpty ? "Drag chats together or select with +." : "Select another chat to split.")
             } else {
                 Text("\(selected.count) selected")
                 let equal = Array(repeating: CGFloat(1) / CGFloat(selected.count), count: selected.count)
@@ -394,7 +467,12 @@ extension SessionPreviewContent {
         switch self {
         case .file(let url): url.isFileURL ? url.lastPathComponent : nil
         case .pullRequest(let reference): reference.title
-        case .output(let record): record.label
+        case .output(let record):
+            switch record.kind {
+            case .link: "Link preview"
+            case .image: "Image preview"
+            case .file, .interactive: record.label
+            }
         case .message: "Message preview"
         case .activity: "Activity preview"
         default: nil

@@ -2,12 +2,14 @@ import SwiftUI
 
 struct ContextCapacity: Equatable {
     let fraction: Double
+    let remaining: Int
     var percent: Int { Int((fraction * 100).rounded()) }
     var nearLimit: Bool { fraction >= 0.8 }
 
     init?(used: Int, window: Int) {
         guard used >= 0, window > 0 else { return nil }
         fraction = min(1, Double(used) / Double(window))
+        remaining = max(0, window - used)
     }
 }
 
@@ -30,8 +32,14 @@ struct ContextCapacityLabel<Symbol: View>: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: capacity.fraction)
                 symbol()
             }.frame(width: diameter - 2, height: diameter - 2)
-            Text(capacity.nearLimit ? "Near limit · \(capacity.percent)%" : "\(capacity.percent)%")
-                .monospacedDigit().foregroundStyle(tint)
+            ViewThatFits(in: .horizontal) {
+                if capacity.nearLimit {
+                    Text(capacity.remaining == 0 ? "Full · 100%" : "Near limit · \(capacity.percent)%").fixedSize()
+                }
+                Text("\(capacity.percent)%").fixedSize()
+            }.monospacedDigit().foregroundStyle(tint)
         }
+        .help("\(capacity.remaining.formatted()) tokens left in the model window. Show context details.")
+        .accessibilityHint("Inspect contributors and compaction settings")
     }
 }

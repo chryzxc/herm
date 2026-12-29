@@ -4,6 +4,13 @@ import Testing
 @testable import Herm
 
 struct NavigatorLayoutTests {
+    @Test func stagePreservesSharesUntilItMustStack() {
+        #expect(NavigatorLayout.thumbnailWidths([0.4, 0.6], width: 808) == [320, 480])
+        #expect(NavigatorLayout.thumbnailWidths([0.4, 0.6], width: 398) == [195, 195])
+        #expect(NavigatorLayout.thumbnailWidths([0.4, 0.6], width: 350) == [350])
+        #expect(NavigatorLayout.thumbnailWidths([0.6], width: 400) == [400])
+    }
+
     @Test func restoreDropsMissingColumnsWithoutConfusingHosts() {
         let first = NavigatorLayout.Key(gateway: "west", profile: nil, session: "a")
         let second = NavigatorLayout.Key(gateway: "east", profile: nil, session: "a")

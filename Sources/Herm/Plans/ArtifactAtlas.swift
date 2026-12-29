@@ -23,6 +23,9 @@ struct ArtifactAtlas {
         var center: CGPoint
         var group = ""
         var pinned = false
+        var annotation = ""
+        var note: String { kind == .region ? title : annotation }
+        var frame: CGRect { CGRect(x: center.x - 108, y: center.y - 56, width: 216, height: 112) }
     }
 
     enum Relation: String {
@@ -53,10 +56,37 @@ struct ArtifactAtlas {
     var selected: [Card] { selection.compactMap(card) }
     func card(_ id: UUID) -> Card? { cards.first { $0.id == id } }
 
+    var bounds: CGRect {
+        cards.reduce(CGRect.null) { $0.union($1.frame) }.insetBy(dx: -12, dy: -12)
+    }
+
+    mutating func move(_ id: UUID, by translation: CGSize, scale: CGFloat) {
+        guard scale.isFinite, scale > 0, let index = cards.firstIndex(where: { $0.id == id }) else { return }
+        cards[index].center.x += translation.width / scale
+        cards[index].center.y += translation.height / scale
+    }
+
+    mutating func updateAnnotation(_ text: String, for id: UUID) {
+        guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
+        if cards[index].kind == .region {
+            cards[index].title = text
+        } else {
+            cards[index].annotation = text
+        }
+    }
+
     @discardableResult
-    mutating func add(_ kind: Kind, title: String, excerpt: String = "", reference: String = "") -> UUID {
+    mutating func add(
+        _ kind: Kind, title: String, excerpt: String = "", reference: String = "", beside parent: UUID? = nil
+    ) -> UUID {
         let index = cards.count
-        let point = CGPoint(x: 140 + CGFloat(index % 3) * 328, y: 92 + CGFloat(index / 3) * 166)
+        var point = CGPoint(x: 140 + CGFloat(index % 3) * 328, y: 92 + CGFloat(index / 3) * 166)
+        if let parent, let origin = card(parent)?.center {
+            point = CGPoint(x: origin.x + 328, y: origin.y - 83)
+        }
+        while cards.contains(where: { abs($0.center.x - point.x) < 238 && abs($0.center.y - point.y) < 132 }) {
+            point.y += 166
+        }
         let item = Card(kind: kind, title: title, excerpt: excerpt, reference: reference, center: point)
         cards.append(item)
         return item.id
@@ -155,7 +185,8 @@ struct ArtifactAtlas {
                 return marker
             }
             let suffix = markers.isEmpty && item.kind == .finding ? "No source" : markers.joined(separator: " ")
-            return "\(item.kind.rawValue): \(item.title) \(suffix)\n\(item.excerpt) \(item.reference)"
+            let annotation = item.annotation.isEmpty ? "" : "\nAnnotation: \(item.annotation)"
+            return "\(item.kind.rawValue): \(item.title) \(suffix)\n\(item.excerpt) \(item.reference)\(annotation)"
         }
         return (lines + notes).joined(separator: "\n\n")
     }
@@ -172,5 +203,43 @@ struct ArtifactAtlas {
             return "Region: \(region.title)"
         }
         return ([summary] + links + notes).joined(separator: "\n")
+    }
+}
+
+/// The center is in board coordinates, independent of window and inspector size.
+struct AtlasCamera: Equatable {
+    var center: CGPoint
+    var scale: CGFloat = 1
+
+    static func fit(_ bounds: CGRect, in area: CGRect, limit: CGFloat = 1.25) -> Self {
+        guard !bounds.isEmpty, !area.isEmpty else { return Self(center: .zero) }
+        return Self(
+            center: CGPoint(x: bounds.midX, y: bounds.midY),
+            scale: min(limit, area.width / bounds.width, area.height / bounds.height))
+    }
+
+    func world(_ point: CGPoint, in area: CGRect) -> CGPoint {
+        CGPoint(x: center.x + (point.x - area.midX) / scale, y: center.y + (point.y - area.midY) / scale)
+    }
+
+    func screen(_ point: CGPoint, in area: CGRect) -> CGPoint {
+        CGPoint(x: area.midX + (point.x - center.x) * scale, y: area.midY + (point.y - center.y) * scale)
+    }
+
+    func screen(_ rect: CGRect, in area: CGRect) -> CGRect {
+        CGRect(
+            origin: screen(rect.origin, in: area),
+            size: CGSize(width: rect.width * scale, height: rect.height * scale))
+    }
+
+    func panned(_ delta: CGSize) -> Self {
+        Self(center: CGPoint(x: center.x - delta.width / scale, y: center.y - delta.height / scale), scale: scale)
+    }
+
+    func zoomed(by factor: CGFloat, at point: CGPoint, in area: CGRect) -> Self {
+        guard factor.isFinite, factor > 0 else { return self }
+        let anchor = world(point, in: area)
+        let next = Self(center: anchor, scale: min(4, max(min(scale, 0.05), scale * factor)))
+        return next.panned(CGSize(width: point.x - area.midX, height: point.y - area.midY))
     }
 }

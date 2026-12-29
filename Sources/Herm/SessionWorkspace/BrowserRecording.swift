@@ -91,6 +91,8 @@ final class BrowserRecording: ObservableObject {
 struct BrowserRecordingTray: View {
     @ObservedObject var recording: BrowserRecording
     let model: DockModel
+    @State private var selection: UUID?
+    @State private var expanded = false
 
     var body: some View {
         if recording.hasContent {
@@ -111,61 +113,68 @@ struct BrowserRecordingTray: View {
     }
 
     private var editor: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let frames = recording.sequence.frames
+        let current = frames.first { $0.id == selection } ?? frames.first
+        return VStack(alignment: .leading, spacing: 8) {
             Text("Local recording · 0.75 s per frame").dockFont(.body, weight: .semibold)
             if let issue = recording.issue { Text(issue).dockFont(.metadata).foregroundStyle(Color.dockWarning) }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(recording.sequence.frames) { frame in
-                        if let index = recording.sequence.frames.firstIndex(where: { $0.id == frame.id }) {
-                            DisclosureGroup {
-                                Image(decorative: frame.image, scale: 1).resizable().scaledToFit()
-                                    .accessibilityLabel("Frame \(index + 1)")
-                            } label: {
-                                BrowserStepSummary(
-                                    number: index + 1, note: String(format: "Captured at %.1f s", frame.time),
-                                    viewport: frame.viewport, image: frame.image, detached: false)
-                            }
-                            TextField(
-                                "Describe this step",
-                                text: Binding(
-                                    get: { frame.note },
-                                    set: { text in
-                                        update(frame.id) { $0.note = String(text.prefix(500)) }
+            if let frame = current, let index = frames.firstIndex(where: { $0.id == frame.id }) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        BrowserStoryboard(steps: steps, selection: $selection, expanded: $expanded) { id, text in
+                            update(id) { $0.note = String(text.prefix(500)) }
+                        }
+                        HStack {
+                            Toggle(
+                                "Include",
+                                isOn: Binding(
+                                    get: { frame.included },
+                                    set: { include in
+                                        update(frame.id) { $0.included = include }
                                     })
-                            )
-                            .textFieldStyle(DockGlassTextFieldStyle(compact: true))
-                            HStack {
-                                Toggle(
-                                    "Include",
-                                    isOn: Binding(
-                                        get: { frame.included },
-                                        set: { include in
-                                            update(frame.id) { $0.included = include }
-                                        })
-                                ).toggleStyle(.dockSwitch)
-                                Spacer()
-                                DockToolGroup {
-                                    DockIconButton(icon: .arrowUp, label: "Move step earlier") {
-                                        recording.sequence.move(frame.id, by: -1)
-                                    }.disabled(index == 0)
-                                    DockIconButton(icon: .arrowDown, label: "Move step later") {
-                                        recording.sequence.move(frame.id, by: 1)
-                                    }.disabled(index == recording.sequence.frames.count - 1)
-                                    DockIconButton(icon: .trash, label: "Delete frame") {
-                                        recording.sequence.frames.removeAll { $0.id == frame.id }
-                                        if recording.sequence.frames.isEmpty { recording.remove() }
-                                    }
+                            ).toggleStyle(.dockSwitch)
+                            Spacer()
+                            DockToolGroup {
+                                DockIconButton(icon: .arrowLeft, label: "Move step earlier") {
+                                    selection = frame.id
+                                    recording.sequence.move(frame.id, by: -1)
+                                }.disabled(index == 0)
+                                DockIconButton(icon: .arrowRight, label: "Move step later") {
+                                    selection = frame.id
+                                    recording.sequence.move(frame.id, by: 1)
+                                }.disabled(index == recording.sequence.frames.count - 1)
+                                DockIconButton(icon: .trash, label: "Delete frame") {
+                                    recording.sequence.frames.removeAll { $0.id == frame.id }
+                                    selection =
+                                        recording.sequence.frames.dropFirst(index).first?.id
+                                        ?? recording.sequence.frames.last?.id
+                                    if recording.sequence.frames.isEmpty { recording.remove() }
                                 }
                             }
-                            Divider()
                         }
                     }
+                }.frame(height: expanded ? 530 : 396)
+                Button("Add selected frames to draft") { Task { await recording.attach(to: model) } }
+                    .buttonStyle(.dockPrimary).disabled(recording.sequence.selected.isEmpty)
+            } else {
+                DockEmptyState(
+                    title: "No frames captured", detail: "Dismiss this recording and start again on a visible page.",
+                    icon: .filmStrip
+                ) {
+                    Button("Dismiss recording") { recording.remove() }.buttonStyle(.dockSecondary)
                 }
-            }.frame(height: 310)
-            Button("Add selected frames to draft") { Task { await recording.attach(to: model) } }
-                .buttonStyle(.dockPrimary).disabled(recording.sequence.selected.isEmpty)
-        }.disabled(recording.encoding).frame(width: 360).dockPadding(12).dockMenuSurface()
+            }
+        }.disabled(recording.encoding)
+            .frame(minWidth: 300, idealWidth: expanded ? 620 : 464, maxWidth: expanded ? 620 : 464)
+            .dockPadding(12).dockMenuSurface()
+    }
+
+    private var steps: [BrowserStoryStep<UUID>] {
+        recording.sequence.frames.map { frame in
+            BrowserStoryStep(
+                id: frame.id, title: String(format: "Captured at %.1f s", frame.time), note: frame.note,
+                viewport: frame.viewport, image: frame.image, included: frame.included)
+        }
     }
 
     private func update(_ id: UUID, change: (inout BrowserFrameSequence.Frame) -> Void) {

@@ -5,6 +5,15 @@ import Testing
 
 @MainActor
 struct ConversationTimeMachineTests {
+    @Test func playheadClampsToTheVisiblePageAndReachesTheLastMessage() {
+        let page = ConversationPlayhead.page(position: 11, count: 12, columns: 5)
+        #expect(page == 10..<12)
+        #expect(ConversationPlayhead.index(x: -10, width: 300, range: page) == 10)
+        #expect(ConversationPlayhead.index(x: 150, width: 300, range: page) == 11)
+        #expect(ConversationPlayhead.index(x: 400, width: 300, range: page) == 11)
+        #expect(ConversationPlayhead.index(x: 0, width: 0, range: 0..<1) == 0)
+    }
+
     @Test func momentsAreScopedToLoadedFinishedRows() {
         let ask = ChatMessage(role: .user, text: "Check the layout")
         let live = ChatMessage(role: .hermes, text: "Working")
@@ -14,6 +23,17 @@ struct ConversationTimeMachineTests {
         let moment = history.frames[0].read()
         #expect(moment.chat == "Check the layout")
         #expect(moment.outputs.isEmpty && moment.steps.isEmpty && moment.files.isEmpty)
+    }
+
+    @Test func clipPrioritizesFailureAndLeavesFullEvidenceInTheInspector() {
+        let moment = ConversationMoment(
+            chat: "Review", files: ["Sources/Export.swift"],
+            steps: [.init(name: "test", outcome: "Failed", failed: true), .init(name: "read", outcome: nil)])
+        #expect(moment.clip(for: .tools) == "test")
+        #expect(moment.text(for: .tools) == "test · Failed\nread")
+        #expect(moment.clip(for: .files) == "Export.swift")
+        #expect(moment.text(for: .files) == "Sources/Export.swift")
+        #expect(moment.clip(for: .outputs).isEmpty)
     }
 
     @Test func failureUsesOnlyPriorReportedEdgesAndNeverIncludesRiskyOutput() {

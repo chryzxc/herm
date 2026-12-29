@@ -42,7 +42,7 @@ struct AtlasShelf: View {
                                                 if expanded?.id == record.id {
                                                     Color.clear.frame(width: 176, height: 92)
                                                 } else {
-                                                    thumbnail(record)
+                                                    AtlasThumbnail(record: record, model: model)
                                                         .frame(width: 176, height: 92).clipped()
                                                         .matchedGeometryEffect(id: record.id, in: zoom)
                                                 }
@@ -140,7 +140,13 @@ struct AtlasShelf: View {
         }
     }
 
-    @ViewBuilder private func thumbnail(_ record: ArtifactRecord) -> some View {
+}
+
+struct AtlasThumbnail: View {
+    let record: ArtifactRecord
+    let model: DockModel
+
+    var body: some View {
         if record.kind == .image, let url = ArtifactOpener.url(record.value),
             url.scheme == "data" || (url.isFileURL && model.sharesMacWorkspace)
         {

@@ -34,11 +34,25 @@ struct ConversationMoment {
         return matches.count == 1 ? matches.first : nil
     }
 
-    var tracks: [String] {
-        [
-            chat, agents.joined(separator: ", "), steps.map(\.label).joined(separator: "\n"),
-            files.joined(separator: "\n"), outputs.joined(separator: "\n"),
-        ]
+    func text(for track: ConversationLane) -> String {
+        switch track {
+        case .chat: chat
+        case .agents: agents.joined(separator: ", ")
+        case .tools: steps.map(\.label).joined(separator: "\n")
+        case .files: files.joined(separator: "\n")
+        case .outputs: outputs.joined(separator: "\n")
+        }
+    }
+
+    /// Keep a clip to one identifiable event; the inspector retains every recorded value.
+    func clip(for track: ConversationLane) -> String {
+        switch track {
+        case .chat: chat
+        case .agents: agents.first ?? ""
+        case .tools: (steps.first(where: \.failed) ?? steps.last)?.name ?? ""
+        case .files: files.first.map { ($0 as NSString).lastPathComponent } ?? ""
+        case .outputs: outputs.first ?? ""
+        }
     }
 
     var hasFailure: Bool { error || steps.contains(where: \.failed) }
@@ -51,6 +65,8 @@ struct ConversationTimeMachine<TileStyle: ButtonStyle>: View {
     @State private var position: Int
     @State private var baseline: Int?
     @State private var unavailable = false
+    @State private var solo: ConversationLane?
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
@@ -66,99 +82,87 @@ struct ConversationTimeMachine<TileStyle: ButtonStyle>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Time Machine", systemImage: "clock.arrow.circlepath").font(.headline)
             if frames.isEmpty {
-                Text("No finished messages loaded.")
+                VStack(spacing: 8) {
+                    Image(systemName: "clock.arrow.circlepath").font(.largeTitle).foregroundStyle(Color.dockAccent)
+                    Text("No finished messages").fontWeight(.semibold)
+                    Text("Return to the conversation and open Time Machine after a reply finishes.")
+                        .foregroundStyle(Color.dockSecondaryText).multilineTextAlignment(.center)
+                    Button("Back to chat") { dismiss() }.buttonStyle(.dockSecondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 let current = frames[position].read()
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        transport
+                        Spacer()
+                        actions
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        transport
+                        actions
+                    }
+                }
+                ConversationTimeline(
+                    frames: frames, position: $position, baseline: baseline, solo: $solo, tileStyle: tileStyle)
                 HStack {
-                    Text("Message \(position + 1) of \(frames.count)").monospacedDigit()
-                    Spacer()
-                    if frames.count > 1 {
-                        Button(baseline == nil ? "Compare from here" : "End comparison") {
-                            baseline = baseline == nil ? position : nil
+                    if unavailable {
+                        Text("This turn is no longer loaded.").foregroundStyle(Color.dockWarning)
+                    } else {
+                        Text("\(frames[position].label) \(position + 1)").fontWeight(.semibold)
+                        if let baseline {
+                            Button("From \(baseline + 1)") { position = baseline }.buttonStyle(.dockLink)
                         }
                     }
-                    Button("Go to turn") { unavailable = !open(frames[position].id) }
+                    Spacer()
+                    if solo != nil {
+                        Button("All tracks") { solo = nil }.buttonStyle(.dockLink)
+                    } else if frames.count > 1 {
+                        Text("Drag or use ← →").foregroundStyle(Color.dockSecondaryText)
+                    }
                 }
-                if unavailable { Text("This turn is no longer loaded.") }
-                filmstrip
-                if frames.count > 1 {
-                    Slider(
-                        value: Binding(
-                            get: { Double(position) }, set: { position = Int($0.rounded()) }
-                        ), in: 0...Double(frames.count - 1), step: 1
-                    )
-                    .accessibilityLabel("Recorded message").accessibilityValue("\(position + 1) of \(frames.count)")
-                }
-                Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
+                        if current.hasFailure && baseline == nil && (solo == nil || solo == .tools) {
+                            ConversationFailureTrace(moment: current)
+                        }
                         ConversationTracks(
                             current: current, position: position, baseline: baseline,
-                            previous: baseline.map { frames[$0].read() })
-                        if current.hasFailure { ConversationFailureTrace(moment: current) }
+                            previous: baseline.map { frames[$0].read() }, solo: solo)
+                        if current.hasFailure && baseline != nil && (solo == nil || solo == .tools) {
+                            ConversationFailureTrace(moment: current)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                }.id(position)
+                }.id(position).id(solo)
             }
         }
         .onChange(of: position) { _, _ in unavailable = false }
         .transaction { if reduceMotion { $0.animation = nil } }
     }
 
-    private var filmstrip: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 10) {
-                    ForEach(frames.indices, id: \.self) { index in
-                        let frame = frames[index]
-                        let moment = frame.read()
-                        Button {
-                            position = index
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 5) {
-                                    Image(
-                                        systemName: moment.hasFailure
-                                            ? "exclamationmark.triangle.fill"
-                                            : (index == baseline ? "flag.fill" : "bubble.left")
-                                    )
-                                    .foregroundStyle(moment.hasFailure ? Color.dockWarning : Color.dockSecondaryText)
-                                    Text("\(index + 1)  \(frame.label)")
-                                        .fontWeight(position == index ? .semibold : .regular).lineLimit(1)
-                                }
-                                if let image = frame.image {
-                                    Image(nsImage: image).resizable().scaledToFit().frame(height: 36)
-                                } else {
-                                    Text(verbatim: moment.outputs.first ?? moment.steps.last?.label ?? moment.chat)
-                                        .lineLimit(2).multilineTextAlignment(.leading)
-                                }
-                            }.frame(width: 122, height: 54, alignment: .topLeading).padding(8)
-                                .background(
-                                    (position == index ? Color.dockAccent : Color.dockSecondaryText).opacity(
-                                        position == index ? 0.14 : 0.07), in: RoundedRectangle(cornerRadius: 8)
-                                )
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 8).strokeBorder(
-                                        position == index
-                                            ? Color.dockAccent
-                                            : Color.dockSecondaryText.opacity(index == baseline ? 0.7 : 0.2),
-                                        style: StrokeStyle(
-                                            lineWidth: 1.5, dash: index == baseline && index != position ? [4, 3] : []))
-                                }
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(tileStyle)
-                        .accessibilityLabel("Message \(index + 1), \(frame.label), \(moment.chat)")
-                        .accessibilityAddTraits(position == index ? .isSelected : [])
-                        .id(index)
-                    }
-                }
+    private var transport: some View {
+        HStack(spacing: 8) {
+            Label("Time Machine", systemImage: "clock.arrow.circlepath").fontWeight(.semibold)
+            DockToolGroup {
+                DockIconButton(icon: .caretLeft, label: "Previous message") { position -= 1 }
+                    .disabled(position == 0)
+                Text("\(position + 1) / \(frames.count)").monospacedDigit()
+                DockIconButton(icon: .caretRight, label: "Next message") { position += 1 }
+                    .disabled(position == frames.count - 1)
             }
-            .frame(height: 84)
-            .onChange(of: position, initial: true) { _, index in proxy.scrollTo(index, anchor: .center) }
-        }
+        }.fixedSize()
+    }
+
+    private var actions: some View {
+        HStack {
+            if frames.count > 1 {
+                Button(baseline == nil ? "Compare from here" : "End comparison") {
+                    baseline = baseline == nil ? position : nil
+                }.buttonStyle(.dockSecondary)
+            }
+            Button("Go to turn") { unavailable = !open(frames[position].id) }.buttonStyle(.dockPrimary)
+        }.fixedSize()
     }
 }
 
@@ -167,11 +171,9 @@ struct ConversationTracks: View {
     let position: Int
     let baseline: Int?
     let previous: ConversationMoment?
-    private let labels = ["Chat", "Agents", "Tools", "Files", "Outputs"]
+    var solo: ConversationLane?
 
     var body: some View {
-        let values = current.tracks
-        let earlier = previous?.tracks
         Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 8) {
             if let baseline {
                 GridRow {
@@ -180,14 +182,12 @@ struct ConversationTracks: View {
                     Text("At \(position + 1)")
                 }.fontWeight(.semibold)
             }
-            ForEach(labels.indices, id: \.self) { index in
+            ForEach(solo.map { [$0] } ?? ConversationLane.allCases, id: \.self) { lane in
+                Divider().gridCellUnsizedAxes(.horizontal)
                 GridRow {
-                    Label(
-                        labels[index],
-                        systemImage: ["bubble.left", "person.2", "wrench", "folder", "doc.richtext"][index]
-                    ).foregroundStyle(Color.dockSecondaryText)
-                    if let earlier { value(earlier[index]) }
-                    value(values[index])
+                    Text(lane.rawValue).foregroundStyle(Color.dockSecondaryText)
+                    if let previous { value(previous.text(for: lane)) }
+                    value(current.text(for: lane))
                 }
             }
         }

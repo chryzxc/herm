@@ -35,20 +35,17 @@ struct AtlasLibrary {
 }
 
 struct AtlasWorkspace: View {
-    enum Page: String, CaseIterable {
-        case map = "Map"
-        case shelf = "Shelf"
-        case research = "Sources"
-        case compare = "Compare"
-    }
 
     let model: DockModel
     let library: AtlasLibrary
     let open: ((HermesSession) -> Void)?
     @Environment(\.chatContextRouter) private var router
     @State var sources = AtlasSources()
-    @State var page = Page.map
-    @State var pan = CGSize.zero
+    @State var page = AtlasPage.map
+    @State private var camera: AtlasCamera?
+    @State private var preview: ArtifactAtlas.Card?
+    @State private var showInspector = true
+    @State private var compactInspector = false
     @State var project = ""
     @State var criteria = ""
     @State var request = ""
@@ -68,30 +65,13 @@ struct AtlasWorkspace: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView(.horizontal) {
-                HStack {
-                    DockTabBar(options: Page.allCases, selection: $page, title: { $0.rawValue })
-                    Picker("Library", selection: $project) {
-                        Text("All projects").tag("")
-                        ForEach(Set(library.projects.values).sorted(), id: \.self) { Text($0).tag($0) }
-                    }.frame(width: 210)
-                    Button("Clear selection (\(selected.count))") { sources.board.selection = [] }
-                        .buttonStyle(.dockSecondary).disabled(selected.isEmpty)
-                    Button("New draft") { prepareDraft() }.buttonStyle(.dockPrimary).disabled(selected.isEmpty)
-                }.padding(.horizontal, 16).padding(.bottom, 8)
-            }
+            AtlasHeader(
+                page: $page, project: $project, projects: Set(library.projects.values).sorted(), count: selected.count,
+                clear: { sources.board.selection = [] }, draft: { prepareDraft() })
             Divider()
             switch page {
             case .map, .research:
-                HStack(spacing: 0) {
-                    ScrollView { inspector.padding(12) }.frame(width: 272)
-                    Divider()
-                    if page == .map {
-                        AtlasCanvas(board: $sources.board, pan: $pan)
-                    } else {
-                        explorer
-                    }
-                }
+                workspace
             case .shelf:
                 AtlasShelf(model: model, library: library, project: project, sources: $sources)
             case .compare:
@@ -104,10 +84,48 @@ struct AtlasWorkspace: View {
                     Spacer()
                     Text("Solid: recorded   Dashed: manual")
                 }
-                Text("Temporary board · Solid: recorded · Dashed: manual")
+                Text("Closing discards notes and pins")
             }.dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).padding(8)
         }
         .onChange(of: board.selection) { review = AtlasReviewState() }
+        .onChange(of: board.cards.isEmpty) { _, empty in
+            if empty { camera = nil }
+        }
+        .onChange(of: page) { old, new in
+            compactInspector = false
+            if old == .shelf && new == .map { camera = nil }
+        }
+        .dockSheet(item: $preview) { card in
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(card.title).font(.headline).lineLimit(2)
+                    Spacer()
+                    Button("Done") { preview = nil }.buttonStyle(.dockSecondary).keyboardShortcut(.cancelAction)
+                }
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let output = sources.outputs[card.id] {
+                            AtlasPreview(record: output, model: model).id(card.id).frame(minHeight: 260)
+                        } else if !card.excerpt.isEmpty {
+                            Text(card.excerpt).textSelection(.enabled)
+                        }
+                        if !card.reference.isEmpty {
+                            Text(card.reference).textSelection(.enabled).foregroundStyle(Color.dockSecondaryText)
+                        }
+                        if let session = sources.sessions[sources.origins[card.id] ?? card.id]
+                            ?? sources.sourceChats[card.id], let open
+                        {
+                            Button("Open source chat") {
+                                preview = nil
+                                open(session)
+                            }.buttonStyle(.dockLink)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                AtlasAnnotation(board: $sources.board, card: card)
+            }.padding(18).frame(width: 560, height: 500)
+        }
         .dockSheet(item: $draft) { context in
             let _ = scopeRevision
             VStack(alignment: .leading, spacing: 12) {
@@ -143,16 +161,66 @@ struct AtlasWorkspace: View {
             id: "artifact-map:\(UUID())", title: revision ? "Revision request" : "Map selection", body: body)
     }
 
+    private var workspace: some View {
+        GeometryReader { geometry in
+            let compact = geometry.size.width < 720
+            HStack(spacing: 0) {
+                if page == .map {
+                    AtlasCanvas(
+                        board: $sources.board, camera: $camera, hasChats: !chats.isEmpty,
+                        add: addRecent, shelf: { page = .shelf }, preview: { preview = board.card($0) },
+                        thumbnail: { id in
+                            if let record = sources.outputs[id] {
+                                AtlasThumbnail(record: record, model: model)
+                            }
+                        })
+                } else {
+                    explorer
+                }
+                if !compact && showInspector {
+                    Divider()
+                    ScrollView { inspector.padding(12) }.frame(width: 284)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if compact || !showInspector {
+                    DockFloatingToolbar {
+                        DockIconButton(icon: .sidebarSimple, label: "Show inspector") {
+                            if compact { compactInspector = true } else { showInspector = true }
+                        }
+                        .popover(isPresented: $compactInspector) {
+                            ScrollView { inspector.padding(12) }.frame(width: 284, height: 460).dockMenuSurface()
+                        }
+                    }.padding(8)
+                }
+            }
+        }
+    }
+
+    private func addRecent() {
+        for session in chats.prefix(24).reversed() { _ = sources.chat(session, gateway: library.gateway) }
+        camera = nil
+    }
+
     private var inspector: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if page == .map {
-                HStack {
-                    Button("Reset pan") { pan = .zero }.buttonStyle(.dockSecondary)
-                    Button("Add recent") {
-                        for session in chats.prefix(24) { _ = sources.chat(session, gateway: library.gateway) }
-                        pan = .zero
-                    }.buttonStyle(.dockSecondary).disabled(chats.isEmpty).help("Place the 24 most recent chats")
+            HStack {
+                Text("Inspector").font(.system(size: 12, weight: .semibold))
+                Spacer()
+                DockIconButton(icon: .sidebarSimple, label: "Hide inspector") {
+                    if compactInspector { compactInspector = false } else { showInspector = false }
                 }
+            }
+            if let card = selected.last {
+                AtlasSelection(board: $sources.board, card: card) {
+                    compactInspector = false
+                    preview = card
+                }
+                Divider()
+            }
+            if page == .map {
+                Button("Add recent chats", action: addRecent).buttonStyle(.dockSecondary)
+                    .disabled(chats.isEmpty).help("Place the 24 most recent chats")
                 DockSearchField(placeholder: "Find a chat", text: $query, accessibilityDescription: "Search chats")
                 ScrollView {
                     LazyVStack(alignment: .leading) {
@@ -176,13 +244,14 @@ struct AtlasWorkspace: View {
                         Button(kind.rawValue) { create(kind) }
                             .disabled(
                                 kind == .region
-                                    ? selected.isEmpty
+                                    ? !selected.contains(where: { $0.kind != .region })
                                     : (kind == .source || kind == .quote) && address.isEmpty
                                         && (selected.first?.reference.isEmpty ?? true))
                     }
                 }.disabled(note.isEmpty)
                 Button("Cluster") {
                     sources.board.cluster(note)
+                    camera = nil
                     note = ""
                 }.buttonStyle(.dockSecondary)
                     .disabled(note.isEmpty || selected.count < 2)
@@ -252,7 +321,7 @@ struct AtlasWorkspace: View {
 
     private func create(_ kind: ArtifactAtlas.Kind) {
         if kind == .region {
-            sources.board.annotate(note)
+            if let id = sources.board.annotate(note) { focus(id) }
             note = ""
             return
         }
@@ -276,7 +345,7 @@ struct AtlasWorkspace: View {
 
     func focus(_ id: UUID) {
         if !board.selection.contains(id) { sources.board.selection.append(id) }
-        if let card = board.card(id) { pan = CGSize(width: 150 - card.center.x, height: 100 - card.center.y) }
+        if let card = board.card(id) { camera = AtlasCamera(center: card.center) }
     }
 
     private var explorer: some View {

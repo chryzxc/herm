@@ -75,16 +75,20 @@ struct ComposerRecallPreview: View {
 }
 
 struct ComposerImagePreparation: View {
-    let image: ImageAttachment
+    let images: [ImageAttachment]
     @State private var preparing = true
     var body: some View {
         Group {
-            if preparing && image.staging != nil {
+            if preparing && images.contains(where: { $0.staging != nil }) {
                 Text("Preparing…").dockFont(.metadata)
             }
         }
-        .task(id: image.id) {
-            try? await image.waitForStaging()
+        .task(id: images.map(\.id)) {
+            preparing = true
+            for image in images where image.staging != nil {
+                try? await image.waitForStaging()
+                if Task.isCancelled { return }
+            }
             if !Task.isCancelled { preparing = false }
         }
     }

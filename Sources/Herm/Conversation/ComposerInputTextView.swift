@@ -119,7 +119,8 @@ final class ComposerInputTextView: NSTextView {
         let outline = CAShapeLayer()
         outline.frame = host.bounds
         outline.path = CGPath(roundedRect: rect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-        outline.fillColor = nil
+        outline.fillColor = insertionPointColor.withAlphaComponent(0.08).cgColor
+        outline.lineDashPattern = [6, 4]
         outline.strokeColor = insertionPointColor.cgColor
         outline.lineWidth = 2
         outline.lineCap = .round

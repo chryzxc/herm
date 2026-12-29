@@ -34,7 +34,6 @@ struct ChatComposerView: View {
     @AppStorage(ComposerTypingSettings.followUpSuggestionsKey) private var followUpSuggestionsEnabled = true
     @State private var contextCaret = 0
     @State private var convertedPaste: ComposerPasteRecovery?
-    @State private var galleryOpen = false
     @State private var inspectingContext: ChatContext?
     @State private var contextPreviewOwner: String?
     @State private var showingSavedPrompts = false
@@ -76,7 +75,6 @@ struct ChatComposerView: View {
                 lostTurnConfirmation = nil
                 queueEdit = nil
                 convertedPaste = nil
-                galleryOpen = false
                 promptLink = nil
             }
             .onReceive(model.composerPresentationChanges) { _ in presentationRevision &+= 1 }
@@ -511,29 +509,16 @@ struct ChatComposerView: View {
                         }
                         .dockFont(.metadata).buttonStyle(.dockSecondary)
                     }
-                    if model.pendingImages.count > 1 {
-                        HStack {
-                            Button(galleryOpen ? "Collapse images" : "Gallery (\(model.pendingImages.count))") {
-                                withAnimation(DockMotion.disclosure(reduceMotion: reduceMotion)) {
-                                    galleryOpen.toggle()
-                                }
-                            }.buttonStyle(.dockSecondary)
-                            if !galleryOpen {
-                                HStack(spacing: -12) {
-                                    ForEach(model.pendingImages.prefix(4)) { image in
-                                        image.composerThumbnail(maximumPixelSize: 96).frame(width: 36, height: 36)
-                                    }
-                                }
-                                ForEach(model.pendingImages) { ComposerImagePreparation(image: $0) }
-                            }
-                        }
-                    }
                     if !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty || !model.attachedContexts.isEmpty
                     {
-                        Text(
-                            "Herm → \(model.gatewaySettings.name) · \(model.sessionProfileID ?? model.profileScopeID ?? "Launch profile")"
-                        )
-                        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                        attachmentShelf.id(model.composerDraftKey)
+                    } else if model.messages.isEmpty, model.sessionTranscriptPreview == nil, model.replyQuote == nil,
+                        requiredContext == nil, !model.isRestoringSession, !isResponding, !dictation.isRecording,
+                        queuedPrompts.isEmpty, model.status == .idle
+                    {
+                        ComposerStartActions(
+                            attach: { handleAttachmentAction(.files) },
+                            prompts: { handleAttachmentAction(.savedPrompts) })
                     }
                     if !model.pendingImages.isEmpty {
                         if composer.text.isEmpty, model.pendingPDFURLs.isEmpty, model.attachedContexts.isEmpty,
@@ -544,87 +529,6 @@ struct ChatComposerView: View {
                                 composer.text = prompt
                                 isComposerFocused = true
                             }.buttonStyle(.dockSecondary)
-                        }
-                    }
-                    if !model.pendingImages.isEmpty && (galleryOpen || model.pendingImages.count == 1) {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(model.pendingImages) { image in
-                                    HStack(spacing: 6) {
-                                        image.composerThumbnail(maximumPixelSize: 96)
-                                            .frame(width: galleryOpen ? 84 : 32, height: galleryOpen ? 84 : 32)
-                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                            .overlay {
-                                                if model.extractingImageTextIDs.contains(image.id) {
-                                                    DockLoadingIndicator().controlSize(.mini).accessibilityLabel(
-                                                        "Reading image text")
-                                                }
-                                            }
-                                        ComposerImagePreparation(image: image)
-                                        ComposerAttachmentRemoveButton(label: "Remove \(image.fileName)") {
-                                            model.removePendingImage(image)
-                                        }
-                                    }
-                                    .composerAttachment()
-                                    .transition(DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion))
-                                    .contextMenu {
-                                        Button("Add Text from Image to Message", icon: .textT) {
-                                            Task { await model.stageText(from: image) }
-                                        }
-                                        .disabled(model.extractingImageTextIDs.contains(image.id))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if !model.attachedContexts.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(model.attachedContexts) { context in
-                                    HStack(spacing: 7) {
-                                        Button {
-                                            contextPreviewOwner = WorkspaceIdentity.session(model)
-                                            inspectingContext = context
-                                        } label: {
-                                            HStack(spacing: 7) {
-                                                DockIcon(.chatCircleText).foregroundStyle(Color.dockAccent)
-                                                Text("\(context.kind.rawValue.capitalized): \(context.title)").dockFont(
-                                                    .body
-                                                )
-                                                .lineLimit(1).frame(maxWidth: 240, alignment: .leading)
-                                            }
-                                        }
-                                        .buttonStyle(.dockCompact)
-                                        .accessibilityLabel("Inspect context: " + context.title)
-                                        ComposerAttachmentRemoveButton(label: "Remove context: " + context.title) {
-                                            model.removeAttachedContext(context)
-                                        }
-                                    }
-                                    .composerAttachment()
-                                    .help("Inspect context")
-                                }
-                            }
-                        }
-                    }
-                    if !model.pendingPDFURLs.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(model.pendingPDFURLs, id: \.self) { pdfURL in
-                                    HStack(spacing: 7) {
-                                        DockIcon(.fileText)
-                                            .foregroundStyle(Color.dockAccent)
-                                        Text(pdfURL.lastPathComponent)
-                                            .dockFont(.metadata, weight: .medium)
-                                            .foregroundStyle(Color.dockPrimaryText)
-                                            .lineLimit(1).frame(maxWidth: 240, alignment: .leading)
-                                        ComposerAttachmentRemoveButton(label: "Remove PDF: " + pdfURL.lastPathComponent)
-                                        {
-                                            model.removePendingPDF(pdfURL)
-                                        }
-                                    }
-                                    .composerAttachment()
-                                }
-                            }
                         }
                     }
                     peerBotDeliveryLine
@@ -1119,6 +1023,20 @@ struct ChatComposerView: View {
 
     private var pasteImageAvailable: Bool {
         DockModel.pasteboardHoldsImageOnly(.general)
+    }
+
+    private var attachmentShelf: some View {
+        let profile = model.sessionProfileID ?? model.profileScopeID ?? "Launch profile"
+        return ComposerAttachmentShelf(
+            images: model.pendingImages, contexts: model.attachedContexts, pdfs: model.pendingPDFURLs,
+            destination: "Herm → \(model.gatewaySettings.name) · \(profile)", extracting: model.extractingImageTextIDs,
+            inspect: { context in
+                contextPreviewOwner = WorkspaceIdentity.session(model)
+                inspectingContext = context
+            },
+            extract: { image in Task { await model.stageText(from: image) } },
+            removeImage: model.removePendingImage, removeContext: model.removeAttachedContext,
+            removePDF: model.removePendingPDF)
     }
 
     private func handleAttachmentAction(_ action: AttachmentPopoverAction) {
@@ -2025,11 +1943,12 @@ private struct ComposerSubmitMark: Shape {
 }
 
 extension ImageAttachment {
-    @MainActor @ViewBuilder fileprivate func composerThumbnail(maximumPixelSize: Int) -> some View {
+    @MainActor @ViewBuilder func composerThumbnail(maximumPixelSize: Int) -> some View {
         if staging != nil {
             Image(nsImage: image).resizable().scaledToFill()
         } else {
-            AttachmentThumbnailView(url: fileURL, maximumPixelSize: maximumPixelSize, contentMode: .fill)
+            AttachmentThumbnailView(
+                url: fileURL, maximumPixelSize: maximumPixelSize, contentMode: .fill, placeholderIcon: .image)
         }
     }
 }

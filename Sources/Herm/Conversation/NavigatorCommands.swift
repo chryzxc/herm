@@ -9,6 +9,8 @@ struct NavigatorCommand: Identifiable {
     let icon: Ph
     var category = "Open"
     var enabled = true
+    var shortcut: HermCommand?
+    var live: NavigatorLivePreview?
     let run: @MainActor () -> Void
 
     static func matches(_ query: String, in rows: [Self]) -> [Self] {
@@ -33,9 +35,11 @@ extension DockPopover {
             for tab in panel.tabs {
                 guard let id = tab.paneID, let owner = panes.owner(of: tab) else { continue }
                 let detail = "Column \(index + 1) · \(owner.gatewaySettings.name)"
+                let mounted = panes.workspaceConversation(for: panel) ?? panel.chat.conversation
                 rows.append(
                     NavigatorCommand(
-                        id: "column:\(panel.id):\(id)", title: tab.title, detail: detail, icon: .chatCircle
+                        id: "column:\(panel.id):\(id)", title: tab.title, detail: detail, icon: .chatCircle,
+                        live: NavigatorLivePreview(mounted, for: tab.navigatorKey)
                     ) {
                         guard panes === commandPanes, panes.owner(of: tab) != nil else { return }
                         if fullscreenSurface == .conversation { selectSessionMode(.chat) }
@@ -50,7 +54,8 @@ extension DockPopover {
         if panes.panels.isEmpty, let chat = panes.currentChat {
             rows.append(
                 NavigatorCommand(
-                    id: "chat:" + key, title: chat.title, detail: "Conversation · " + host, icon: .chatCircle
+                    id: "chat:" + key, title: chat.title, detail: "Conversation · " + host, icon: .chatCircle,
+                    live: NavigatorLivePreview(conversation, for: chat.navigatorKey)
                 ) {
                     if fullscreenSurface == .conversation { selectSessionMode(.chat) }
                     if isNarrowLayout && inspectorPanelIsVisible { toggleInspectorPanel() }

@@ -31,6 +31,14 @@ struct NavigatorLayout: Codable, Equatable {
         return result
     }
 
+    /// Match the live split, stacking rather than compressing unreadable thumbnails.
+    static func thumbnailWidths(_ weights: [CGFloat], width: CGFloat) -> [CGFloat] {
+        guard !weights.isEmpty, width > 0 else { return [] }
+        let available = width - CGFloat(weights.count - 1) * 8
+        guard weights.count > 1, available >= CGFloat(weights.count) * 195 else { return [width] }
+        return fit(weights, width: available, minimum: 195, lock: nil).map { $0 * available }
+    }
+
     /// Preserve the locked point width, then distribute the remainder among readable neighbors.
     static func fit(_ shares: [CGFloat], width: CGFloat, minimum: CGFloat, lock: (Int, CGFloat)?) -> [CGFloat] {
         guard shares.count > 1, width > 0 else { return shares }

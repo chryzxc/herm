@@ -31,6 +31,22 @@ import Foundation
 #endif
 
 private func checkTerminalReview() {
+    var block = TerminalCommandBlock(command: "make test", started: .now)
+    block.append("Exit 0 · 1s\nerror: failed\n")
+    precondition(block.outcome == .unknown && block.duration == nil)
+    block.outcome = .checking
+    block.finish(receipt: nil, interrupted: true, duration: "2.1s")
+    precondition(block.outcome == .interrupted && !block.status.contains("130"))
+    precondition(block.copyText.hasSuffix("Interrupted · 2.1s"))
+    for code in [0, 1, 130] {
+        var check = TerminalCommandBlock(command: "make build", started: .now, outcome: .checking)
+        check.finish(receipt: code, interrupted: false, duration: "<1s")
+        precondition(check.outcome == .exit(code) && check.status == "Exit \(code) · <1s")
+        check.append("🦊 error: missing file\nbuild ended\n")
+        precondition(check.preview == (code == 0 ? "build ended" : "🦊 error: missing file"))
+    }
+    block.append(String(repeating: "🦊", count: 20000))
+    precondition(block.output.utf8.count <= 16384 && block.output.hasPrefix("…"))
     var index = TerminalReviewIndex()
     index.update("🦊 a.* a.*\nerror: failed\n", query: "a.*", errors: false)
     precondition(index.matches.count == 2)

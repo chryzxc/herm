@@ -14,8 +14,13 @@ struct ConversationHistoryReview: Identifiable {
                 message.hasBodyText || message.hasImages || !message.activity.isEmpty || !message.attachmentURLs.isEmpty
             else { return nil }
             let label = message.role == .user ? "Request" : message.isError ? "Error" : "Reply"
+            // Scrubbing redraws adjacent clips repeatedly. Project each frozen row only on first use.
+            var projected: ConversationMoment?
             return ConversationFrame(id: message.id, label: label, image: message.images.first) {
-                Self.project(message)
+                if let projected { return projected }
+                let moment = Self.project(message)
+                projected = moment
+                return moment
             }
         }
     }

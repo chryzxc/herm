@@ -1,32 +1,78 @@
 import SwiftUI
 
-/// Content of both the overview button and its drag preview. The host supplies card and ink roles.
-struct NavigatorTile: View {
+/// Mounted conversations show their actual speaker pattern; history never loads a transcript.
+struct NavigatorTile<Thumbnail: View>: View {
     let title: String
     let host: String
     let project: String?
     let status: String
     let metadata: String
-    let preview: String?
+    let column: Int?
+    let active: Bool
+    let targeted: Bool
+    let selectable: Bool
+    @ViewBuilder let thumbnail: Thumbnail
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(host).truncationMode(.middle)
-                Spacer(minLength: 2)
-                Text(status).fontWeight(.medium)
-            }.font(.caption).lineLimit(1)
-            Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-            if let project { Text(project).font(.caption).lineLimit(1).truncationMode(.middle) }
-            if let preview {
-                Text(preview).font(.system(size: 12)).lineLimit(2).foregroundStyle(Color.dockSecondaryText)
+                if let column {
+                    DockIcon(.columns)
+                    Text("\(column)").monospacedDigit().accessibilityLabel("Column \(column)")
+                    Text(host).truncationMode(.middle)
+                } else {
+                    DockIcon(.chatCircle)
+                }
+                if let project { Text(project).truncationMode(.middle) }
+                Spacer(minLength: 0)
+                if targeted {
+                    DockIconLabel("Split beside", icon: .squareSplitHorizontal).layoutPriority(1)
+                } else if status != "Other" {
+                    Text(status).fontWeight(.medium).foregroundStyle(Color.dockAccent)
+                }
             }
-            Spacer(minLength: 0)
-            Text(metadata).font(.caption).lineLimit(1).foregroundStyle(Color.dockSecondaryText)
+            .font(.system(size: 11)).foregroundStyle(Color.dockSecondaryText)
+            .padding(.trailing, selectable ? 24 : 0)
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.dockPrimaryText)
+            if column != nil {
+                HStack(spacing: 12) {
+                    thumbnail.frame(maxWidth: .infinity)
+                    if targeted {
+                        Divider()
+                        DockIcon(.plus).frame(maxWidth: .infinity)
+                    }
+                }
+                .frame(height: 70).padding(10)
+                .dockWell(.sunken, stroke: active || targeted ? .dockAccent : nil)
+            }
+            Text(metadata).font(.system(size: 11)).foregroundStyle(Color.dockSecondaryText)
         }
-        .frame(maxWidth: .infinity, minHeight: 116, maxHeight: 116, alignment: .topLeading)
-        .padding(10)
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dockListRow(isHighlighted: active || targeted)
+        .scaleEffect(targeted && !reduceMotion ? 0.97 : 1)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: targeted)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct NavigatorEmpty: View {
+    let title: String
+    let actionTitle: String
+    let action: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ZStack(alignment: .bottomTrailing) {
+                DockIcon(.browsers, size: 44, color: .dockSecondaryText).padding(8)
+                DockIcon(.magnifyingGlass, size: 26, color: .dockAccent)
+            }.accessibilityHidden(true)
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.dockPrimaryText)
+            Button(actionTitle, action: action).buttonStyle(.dockSecondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

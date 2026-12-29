@@ -1,11 +1,21 @@
 import SwiftUI
 
-struct ChangeVolume: Identifiable {
+struct ChangeVolume: Identifiable, Sendable {
     let id: String
     let added: Int
     let removed: Int
     let binary: Bool
     var weight: Double { Double(max(0, added)) + Double(max(0, removed)) }
+
+    static func loaded(path: String, lines: [DiffLine], binary: Bool) -> Self {
+        var added = 0
+        var removed = 0
+        for line in lines where !binary {
+            if line.kind == .addition { added += 1 }
+            if line.kind == .deletion { removed += 1 }
+        }
+        return Self(id: path, added: added, removed: removed, binary: binary)
+    }
 
     static func layout(_ input: [Self], in bounds: CGRect) -> [(file: Self, rect: CGRect)] {
         let files = input.filter { !$0.binary && $0.weight > 0 }.sorted { $0.weight > $1.weight }
@@ -39,11 +49,17 @@ struct ChangeTreemap: View {
     let files: [ChangeVolume]
     let addition: Color
     let deletion: Color
+    var selection: String? = nil
     let open: (String) -> Void
+    @State private var hover: String?
+    @GestureState private var tracking: String?
+    @FocusState private var focused: Bool
+    @State private var cursor: String?
 
     var body: some View {
         GeometryReader { proxy in
             let tiles = ChangeVolume.layout(files, in: CGRect(origin: .zero, size: proxy.size))
+            let active = tracking ?? (focused ? cursor : nil) ?? hover ?? selection
             Canvas { context, size in
                 for tile in tiles {
                     let gap = min(2, min(tile.rect.width, tile.rect.height) / 5)
@@ -52,8 +68,11 @@ struct ChangeTreemap: View {
                     let file = tile.file
                     let ink = file.added >= file.removed ? addition : deletion
                     let outline = Path(roundedRect: box, cornerRadius: 7)
-                    context.fill(outline, with: .color(ink.opacity(0.10)))
-                    context.stroke(outline, with: .color(ink.opacity(0.38)), lineWidth: 1)
+                    let highlighted = active == file.id
+                    context.fill(outline, with: .color(ink.opacity(highlighted ? 0.22 : 0.09)))
+                    context.stroke(
+                        outline, with: .color(highlighted ? .dockAccent : ink.opacity(0.32)),
+                        lineWidth: highlighted ? 2 : 1)
                     var local = context
                     local.clip(to: outline)
                     let bar = box.divided(atDistance: min(4, box.height), from: .maxYEdge).slice
@@ -81,13 +100,58 @@ struct ChangeTreemap: View {
                     }
                 }
             }
-            .contentShape(Rectangle()).onTapGesture { point in
-                if let tile = tiles.first(where: { $0.rect.contains(point) }) { open(tile.file.id) }
+            .foregroundStyle(Color.dockPrimaryText)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active(let point) = phase {
+                    cursor = nil
+                    hover = tiles.first { $0.rect.contains(point) }?.file.id
+                } else {
+                    hover = nil
+                }
             }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($tracking) { drag, value, _ in
+                        value = tiles.first { $0.rect.contains(drag.location) }?.file.id
+                    }
+                    .onEnded { drag in
+                        if let hit = tiles.first(where: { $0.rect.contains(drag.location) }) {
+                            cursor = nil
+                            open(hit.file.id)
+                        }
+                    }
+            )
+            .focusable().focused($focused).focusEffectDisabled()
+            .onChange(of: focused) { _, value in cursor = value ? selection ?? tiles.first?.file.id : nil }
+            .onChange(of: selection) { _, _ in cursor = nil }
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return, .space]) { key in
+                guard !tiles.isEmpty else { return .ignored }
+                let index = tiles.firstIndex { $0.file.id == active } ?? 0
+                if key.key == .return || key.key == .space {
+                    open(tiles[index].file.id)
+                } else {
+                    let delta = key.key == .leftArrow || key.key == .upArrow ? -1 : 1
+                    cursor = tiles[(index + delta + tiles.count) % tiles.count].file.id
+                }
+                return .handled
+            }
+            .overlay(alignment: .bottom) {
+                if let path = tracking ?? (focused ? cursor : nil), let file = files.first(where: { $0.id == path }) {
+                    HStack {
+                        Text(verbatim: path).lineLimit(1).truncationMode(.middle)
+                        Text("+\(file.added)  −\(file.removed)").monospacedDigit().fixedSize()
+                    }.font(.caption).foregroundStyle(Color.dockPrimaryText).padding(6)
+                        .background(Color.dockCanvas).dockWell(radius: 6, stroke: .dockBorder)
+                        .allowsHitTesting(false)
+                }
+            }
+            .help(active ?? "Select a file to open its diff")
             .accessibilityLabel("Files by change volume")
+            .accessibilityValue(active ?? "No file selected")
             .accessibilityActions {
                 ForEach(tiles.map(\.file)) { file in
-                    Button(file.id) { open(file.id) }
+                    Button("\(file.id), \(file.added) additions, \(file.removed) deletions") { open(file.id) }
                 }
             }
             .accessibilityAction(named: "Open largest change") {

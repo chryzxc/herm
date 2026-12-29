@@ -48,7 +48,7 @@ struct BrowserReviewTray: View {
 }
 
 struct BrowserReviewEditor: View {
-    @Environment(\.dockWorkspaceScale) private var scale
+    @State private var expanded = false
     @ObservedObject var pins: BrowserReviewPins
     let host: any BrowserReviewHost
     let model: DockModel
@@ -63,46 +63,35 @@ struct BrowserReviewEditor: View {
                 Spacer()
                 Text("\(count) selected").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
             }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 2) {
-                        ForEach(pins.pins) { pin in row(pin) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    BrowserStoryboard(steps: steps, selection: $pins.selected, expanded: $expanded) {
+                        pins.edit($0, comment: $1)
                     }
+                    inspector
                 }
-                .frame(height: min(208, DockWorkspaceScale.points(CGFloat(pins.pins.count) * 50, scale: scale)))
-                .onChange(of: pins.selected, initial: true) { _, id in
-                    if let id { proxy.scrollTo(id) }
-                }
-            }
-            if let pin = pins.pins.first(where: { $0.id == pins.selected }) {
-                HStack {
-                    Text(pin.detached ? "Detached note \(pin.id)" : "Note for pin \(pin.id)").dockFont(
-                        .body, weight: .medium)
-                    Spacer()
-                    DockToolGroup {
-                        DockIconButton(icon: .arrowUp, label: "Move earlier") { pins.move(pin.id, by: -1) }
-                            .disabled(pins.pins.first?.id == pin.id)
-                        DockIconButton(icon: .arrowDown, label: "Move later") { pins.move(pin.id, by: 1) }
-                            .disabled(pins.pins.last?.id == pin.id)
-                    }
-                }
-                TextField(
-                    "Describe the change…",
-                    text: Binding(
-                        get: { pins.pins.first { $0.id == pin.id }?.annotation.comment ?? "" },
-                        set: { pins.edit(pin.id, comment: $0) }),
-                    axis: .vertical
-                )
-                .id(pin.id)
-                .lineLimit(2...4)
-                .textFieldStyle(DockGlassTextFieldStyle(compact: true))
-                .accessibilityLabel("Note for pin \(pin.id)")
-                HStack {
-                    Button("Note only") { pins.share(pin.id, screenshot: false, details: false) }
-                        .buttonStyle(.dockSecondary)
-                    Spacer()
-                    if let viewport = pin.viewport { Text(verbatim: viewport).dockFont(.metadata) }
-                }
+            }.frame(height: expanded ? 530 : 446)
+            footer(count: count)
+        }
+        .frame(minWidth: 300, idealWidth: expanded ? 620 : 464, maxWidth: expanded ? 620 : 464)
+        .dockPadding(12)
+        .dockMenuSurface()
+    }
+
+    private var steps: [BrowserStoryStep<Int>] {
+        pins.pins.map { pin in
+            BrowserStoryStep(
+                id: pin.id, title: pin.detached ? "Detached pin \(pin.id)" : "Pin \(pin.id)",
+                note: pin.annotation.comment, viewport: pin.detached ? nil : pin.viewport,
+                image: pin.detached ? nil : pin.image, included: pin.included,
+                subject: pin.detached ? "" : (pin.annotation.text.isEmpty ? pin.annotation.tag : pin.annotation.text))
+        }
+    }
+
+    @ViewBuilder private var inspector: some View {
+        if let pin = pins.pins.first(where: { $0.id == pins.selected }) {
+            controls(pin)
+            DockChipFlow(spacing: 8) {
                 Toggle(
                     "Include screenshot",
                     isOn: Binding(
@@ -110,7 +99,7 @@ struct BrowserReviewEditor: View {
                         set: {
                             pins.share(pin.id, screenshot: $0, details: pin.details)
                         })
-                ).toggleStyle(.dockSwitch).disabled(pin.image == nil)
+                ).toggleStyle(.dockSwitch).disabled(pin.detached || pin.image == nil)
                 Toggle(
                     "Include element details",
                     isOn: Binding(
@@ -119,78 +108,60 @@ struct BrowserReviewEditor: View {
                             pins.share(pin.id, screenshot: pin.screenshot, details: $0)
                         })
                 ).toggleStyle(.dockSwitch).disabled(pin.detached || !pin.annotation.capture)
-            }
-            if stagingFailed {
-                Text("Couldn’t add these pins. Check the chat and try again.")
-                    .dockFont(.body).foregroundStyle(Color.dockWarning)
-            } else {
-                Text("Page changes detach notes. Detached selectors are never shared.")
-                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Button("Close") { pins.reviewing = false }.buttonStyle(.dockSecondary)
-                Button("Preview") { preview = true }.buttonStyle(.dockSecondary).disabled(count == 0)
-                    .dockPopover(isPresented: $preview, arrowEdge: .bottom) {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(verbatim: pins.previewText).dockFont(.body).textSelection(.enabled)
-                                ForEach(pins.pins.filter { $0.included && $0.screenshot }) { item in
-                                    if let image = item.image {
-                                        Text("Pin \(item.id) screenshot").dockFont(.metadata)
-                                        Image(decorative: image, scale: 1).resizable().scaledToFit()
-                                    }
-                                }
-                            }
-                        }.frame(width: 320, height: 340).dockPadding(12).dockMenuSurface()
-                    }
-                Spacer()
-                Button("Add \(count) pin\(count == 1 ? "" : "s") to draft") {
-                    stagingFailed = !host.stageReview(in: model)
-                }
-                .buttonStyle(.dockPrimary)
-                .disabled(count == 0 || pins.capturing)
+                Button("Note only") { pins.share(pin.id, screenshot: false, details: false) }
+                    .buttonStyle(.dockSecondary)
             }
         }
-        .frame(width: 340)
-        .dockPadding(12)
-        .dockMenuSurface()
     }
 
-    private func row(_ pin: BrowserReviewPins.Pin) -> some View {
-        let selected = pins.selected == pin.id
-        return HStack(spacing: 6) {
-            Button {
-                pins.selected = pin.id
-            } label: {
-                HStack(spacing: 8) {
-                    Text("\(pin.id)").monospacedDigit().dockPill()
-                    if pin.screenshot, let image = pin.image {
-                        Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 30, height: 26)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: pin.annotation.text.isEmpty ? pin.annotation.tag : pin.annotation.text)
-                            .dockFont(.body, weight: .medium)
-                        if !pin.annotation.comment.isEmpty {
-                            Text(verbatim: pin.annotation.comment).dockFont(.metadata)
-                                .foregroundStyle(Color.dockSecondaryText)
+    @ViewBuilder private func footer(count: Int) -> some View {
+        if stagingFailed {
+            Text("Couldn’t add these pins. Check the chat and try again.")
+                .dockFont(.body).foregroundStyle(Color.dockWarning)
+        } else {
+            Text("Page changes detach notes. Detached selectors are never shared.")
+                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        HStack {
+            Button("Close") { pins.reviewing = false }.buttonStyle(.dockSecondary)
+            Button("Preview") { preview = true }.buttonStyle(.dockSecondary).disabled(count == 0)
+                .dockPopover(isPresented: $preview, arrowEdge: .bottom) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(verbatim: pins.previewText).dockFont(.body).textSelection(.enabled)
+                            ForEach(pins.pins.filter { $0.included && $0.screenshot }) { item in
+                                if let image = item.image {
+                                    Text("Pin \(item.id) screenshot").dockFont(.metadata)
+                                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                                }
+                            }
                         }
-                    }
-                    .lineLimit(1)
-                    Spacer(minLength: 0)
+                    }.frame(width: 320, height: 340).dockPadding(12).dockMenuSurface()
                 }
-                .dockListRow(isHighlighted: selected)
+            Spacer()
+            Button("Add to draft") {
+                stagingFailed = !host.stageReview(in: model)
             }
-            .buttonStyle(.dockHover)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .help("Edit pin \(pin.id) · \(pin.annotation.selector)")
-            Toggle(isOn: Binding(get: { pin.included }, set: { pins.include(pin.id, $0) })) {
-                EmptyView()
+            .buttonStyle(.dockPrimary)
+            .disabled(count == 0 || pins.capturing)
+        }
+    }
+
+    private func controls(_ pin: BrowserReviewPins.Pin) -> some View {
+        HStack(spacing: 6) {
+            Toggle("Include pin", isOn: Binding(get: { pin.included }, set: { pins.include(pin.id, $0) }))
+                .toggleStyle(.dockSwitch)
+                .fixedSize()
+                .accessibilityLabel("Include pin \(pin.id)")
+                .help("Include pin \(pin.id) in the draft")
+            Spacer()
+            DockToolGroup {
+                DockIconButton(icon: .arrowLeft, label: "Move earlier") { pins.move(pin.id, by: -1) }
+                    .disabled(pins.pins.first?.id == pin.id)
+                DockIconButton(icon: .arrowRight, label: "Move later") { pins.move(pin.id, by: 1) }
+                    .disabled(pins.pins.last?.id == pin.id)
             }
-            .toggleStyle(.dockSwitch)
-            .fixedSize()
-            .accessibilityLabel("Include pin \(pin.id)")
-            .help("Include pin \(pin.id) in the draft")
             DockIconButton(
                 icon: .trash, label: "Remove pin \(pin.id)", size: 24,
                 style: DockThemePalette(theme: DockThemeRuntime.current)
