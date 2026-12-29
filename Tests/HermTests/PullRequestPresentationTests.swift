@@ -184,6 +184,34 @@ struct PullRequestPresentationTests {
         #expect(PullRequestRecord.CheckStatus.unknown.progressIcon == nil)
     }
 
+    @Test func activityTracksUseProviderKindsAndPreserveSelectionAcrossRefresh() {
+        var pr = record()
+        pr.createdAt = Date(timeIntervalSince1970: 1)
+        pr.reviews = [
+            .init(
+                id: "1", author: "ada", state: "CHANGES_REQUESTED", submittedAt: .init(timeIntervalSince1970: 3),
+                webURL: nil)
+        ]
+        let request = PullRequestEvent(
+            id: "1", kind: "review_requested", actor: "lee", detail: "ada", createdAt: .init(timeIntervalSince1970: 2))
+        let commit = PullRequestCommit(
+            id: "1", message: "Approved", author: "lee", authorAvatarURL: nil, committedAt: nil, webURL: nil)
+        let items = PullRequestActivityInput(record: pr, comments: [], commits: [commit], events: [request]).items()
+        #expect(items.map(\.activity) == [.commit, .lifecycle, .reviewRequest, .review("CHANGES_REQUESTED")])
+        #expect(items.first?.date == nil)
+        #expect(items.last?.summary == "Changes Requested")
+        #expect(PullRequestActivityTimeline.position(in: items, selection: "review:1") == 3)
+        #expect(PullRequestActivityTimeline.position(in: Array(items.dropFirst()), selection: "review:1") == 2)
+        #expect(PullRequestActivityTimeline.position(in: items, selection: "review:missing") == nil)
+        #expect(PullRequestActivityTimeline.position(in: [], selection: nil) == nil)
+        #expect(PullRequestActivityTimeline.position(in: Array(items.suffix(1)), selection: "review:1") == nil)
+        #expect(PullRequestActivityTimeline.destination(from: nil, delta: 1, count: 4) == 0)
+        #expect(PullRequestActivityTimeline.destination(from: nil, delta: -1, count: 4) == 3)
+        #expect(PullRequestActivityTimeline.destination(from: 2, delta: 1, count: 4) == 3)
+        #expect(PullRequestActivityTimeline.destination(from: 3, delta: 1, count: 4) == nil)
+        #expect(PullRequestActivityTimeline.destination(from: 0, delta: -1, count: 4) == nil)
+    }
+
     @Test func activityCountIncludesReviewsWithoutPhantomItemsOrRepeatedActor() {
         var pr = record()
         #expect(PullRequestActivityInput(record: pr, comments: [], commits: [], events: []).items().isEmpty)

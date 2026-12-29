@@ -1,5 +1,13 @@
 import SwiftUI
 
+struct GatewayRouteSelection {
+    private(set) var id: String?
+
+    mutating func toggle(_ gatewayID: String) {
+        id = id == gatewayID ? nil : gatewayID
+    }
+}
+
 struct GatewayHealthSummary: View {
     enum Health: String {
         case failed = "Connection failed"
@@ -7,6 +15,8 @@ struct GatewayHealthSummary: View {
         case connecting = "Connecting"
         case reconciling = "Reconciling"
         case online = "Online"
+
+        var canOpenSession: Bool { self == .online }
 
         init(failed: Bool, connected: Bool, offline: Bool, reconciling: Bool) {
             if failed {
@@ -19,19 +29,21 @@ struct GatewayHealthSummary: View {
         }
     }
 
-    let machine: String
-    let gateway: String
     let health: Health
-    let agents: [String]
+    let agents: [String]?
     let processOwner: String?
     let processStates: [String]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("\(machine) → \(gateway)").fontWeight(.semibold)
-            Text("Hermes Agent · \(health.rawValue)").foregroundStyle(Color.dockSecondaryText)
-            if health != .online { Text("Last known activity. Delivery not verified.") }
-            if !agents.isEmpty { Text("Bots: " + agents.joined(separator: ", ")) }
+            if !health.canOpenSession {
+                Text("Last known activity. Delivery not verified.")
+            }
+            if let agents {
+                Text(agents.isEmpty ? "No bots reported." : "Bots: " + agents.joined(separator: ", "))
+            } else {
+                Text("Bot inventory unavailable.").foregroundStyle(Color.dockSecondaryText)
+            }
             if let processOwner {
                 Text("Last reported processes · \(processOwner)")
                 if processStates.isEmpty { Text("No processes reported.") }

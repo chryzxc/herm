@@ -27,4 +27,44 @@ struct UsageDailyRollupTests {
         #expect(zero.average == 0)
         #expect(zero.points.count == 1)
     }
+
+    @Test func intervalSelectsOnlyReportedBucketsAndRetainsSeparateTokenKinds() {
+        let first = day(1, cost: 0)
+        let last = TokenUsageReport.Day(
+            day: day(4, cost: 0).day, inputTokens: 40, outputTokens: 10, cacheReadTokens: 8,
+            reasoningTokens: 6, estimatedCost: 2.25, sessions: 3, apiCalls: 7)
+        let rows = [day(5, cost: 99), day(4, cost: 44), first, last]
+        let interval = UsageInterval(rows, selection: first.day...last.day)
+        #expect(interval.records == [first, last])
+        #expect(interval.cost == 2.25)
+        #expect(interval.input == 140 && interval.output == 30)
+        #expect(interval.cache == 8 && interval.reasoning == 6)
+        #expect(interval.calls == 8 && interval.sessions == 4)
+        #expect(UsageInterval(rows, selection: first.day...first.day).records == [first])
+        let refreshed = UsageInterval([first], selection: interval.selection)
+        #expect(refreshed.selection == nil && refreshed.records == [first])
+        #expect(UsageInterval([], selection: interval.selection).records.isEmpty)
+    }
+
+    @Test func dragCanRunBackwardsButCannotSelectAnUnreportedEndpoint() {
+        let first = day(1, cost: 0)
+        let last = day(3, cost: 1)
+        let days = [first, last]
+        #expect(UsageInterval.range(from: last.day, to: first.day, in: days) == first.day...last.day)
+        #expect(UsageInterval.range(from: first.day, to: first.day, in: days) == first.day...first.day)
+        #expect(UsageInterval.range(from: first.day, to: day(2, cost: 0).day, in: days) == nil)
+    }
+
+    @Test func comparisonFollowsGatewayAndProviderRatherThanRank() {
+        let one = QuotaGatewayReading.ID(gateway: "one", provider: "example")
+        let two = QuotaGatewayReading.ID(gateway: "two", provider: "example")
+        let other = QuotaGatewayReading.ID(gateway: "two", provider: "other")
+        let pair = ProviderPair(first: one, second: two)
+        #expect(pair.resolved(in: [two, other, one]) == pair)
+        #expect(pair.resolved(in: [two, other]) == ProviderPair(first: other, second: two))
+        #expect(pair.resolved(in: [one]) == nil)
+        #expect(pair.selecting(two, leading: true) == ProviderPair(first: two, second: one))
+        #expect(pair.selecting(other, leading: false) == ProviderPair(first: one, second: other))
+        #expect(ProviderPair<String>().resolved(in: ["", "named"]) == ProviderPair(first: "", second: "named"))
+    }
 }

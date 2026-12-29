@@ -262,13 +262,17 @@ struct AutomationSelectionView: View {
 
     @ViewBuilder
     private func runPanel(for job: CronSummary) -> some View {
-        if let run = selectedRun(for: job) {
-            AutomationRunDetailPanel(
-                run: run, job: job, control: control, onClose: { isRunPanelOpen = false }
-            )
-            .id(
-                "\(control.clientBindingGeneration)/\(control.profileForRoutine(job) ?? "")/\(job.id)"
-            )
+        let trace = AutomationRunTrace(runs: runs(for: job), selectedID: selectedRunID)
+        if let run = trace.selected {
+            let state = control.refreshState(for: control.cronRunsProjectionKey(jobID: job.id))
+            VStack(spacing: 0) {
+                AutomationRunTimeline(trace: trace, stale: state?.error != nil, open: inspect)
+                AutomationRunDetailPanel(
+                    run: run, job: job, control: control, onClose: { isRunPanelOpen = false }
+                )
+                .id(run)
+            }
+            .id("\(control.clientBindingGeneration)/\(control.profileForRoutine(job) ?? "")/\(job.id)")
         } else {
             emptyRunPanel
         }
@@ -297,8 +301,8 @@ struct AutomationSelectionView: View {
             .dockPaneTint(Color.dockSurface2)
             .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
             placeholder(
-                "No run selected",
-                detail: "Runs for this automation appear in History. Pick one to read its output.")
+                "Run no longer in history",
+                detail: "Close this view to choose another recorded run.")
         }
     }
 
@@ -441,7 +445,7 @@ struct AutomationSelectionView: View {
     private func history(_ job: CronSummary) -> some View {
         let jobRuns = runs(for: job)
         let state = control.refreshState(for: control.cronRunsProjectionKey(jobID: job.id))
-        let selected = isRunPanelOpen ? selectedRun(for: job)?.id : nil
+        let trace = AutomationRunTrace(runs: jobRuns, selectedID: selectedRunID)
         return LazyVStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Run history")
@@ -478,15 +482,9 @@ struct AutomationSelectionView: View {
                         detail: "Runs appear here after the schedule fires or you run it manually.")
                 }
             } else {
-                AutomationRunTimeline(runs: jobRuns) { run in
-                    selectedRunID = run.id
-                    isRunPanelOpen = true
-                }
+                AutomationRunTimeline(trace: trace, open: inspect)
                 ForEach(jobRuns) { run in
-                    runRow(run, selected: run.id == selected) {
-                        selectedRunID = run.id
-                        isRunPanelOpen = true
-                    }
+                    runRow(run, selected: run.id == trace.selected?.id) { inspect(run) }
                 }
             }
         }
@@ -517,7 +515,7 @@ struct AutomationSelectionView: View {
                     }
                 }
                 Spacer(minLength: 8)
-                statePill(run.status.capitalized, tint: statusColor(result))
+                statePill(result == .failed ? result.title : run.status.capitalized, tint: statusColor(result))
                 DockIcon(.caretRight, size: 12, color: .dockMetadataText)
             }
             .dockPadding(.horizontal, 20)
@@ -530,6 +528,7 @@ struct AutomationSelectionView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
     }
 
@@ -595,9 +594,9 @@ struct AutomationSelectionView: View {
 
     // MARK: Shared pieces
 
-    private func selectedRun(for job: CronSummary) -> CronRunSummary? {
-        let jobRuns = runs(for: job)
-        return jobRuns.first { $0.id == selectedRunID } ?? jobRuns.first
+    private func inspect(_ run: CronRunSummary) {
+        selectedRunID = run.id
+        isRunPanelOpen = true
     }
 
     private func nextRunPrimary(_ job: CronSummary, overdue: Bool) -> String {
@@ -764,20 +763,16 @@ private struct AutomationRunDetailPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(run.claimedAt.map(HumanDateFormatting.dateAndTime) ?? "Unknown time")
+                    Text(job.name)
                         .dockFont(.body, weight: .semibold)
                         .foregroundStyle(Color.dockPrimaryText)
                         .lineLimit(1)
-                    let tint: Color =
-                        result == .failed
-                        ? Color.dockDestructive
-                        : (result == .running
-                            ? Color.dockAccent
-                            : (result == .succeeded ? Color.dockSuccess : Color.dockMetadataText))
+                    let tint = automationRunInk(result)
                     HStack(spacing: 5) {
                         Circle().fill(tint).frame(width: 6, height: 6)
-                        Text(run.status.capitalized).foregroundStyle(tint)
-                        Text("· Run output").foregroundStyle(Color.dockMetadataText)
+                        Text(result.title).foregroundStyle(tint)
+                        Text(run.claimedAt.map(HumanDateFormatting.dateAndTime) ?? "Unknown time")
+                            .foregroundStyle(Color.dockMetadataText)
                     }
                     .dockFont(.metadata, weight: .medium)
                 }
@@ -794,18 +789,13 @@ private struct AutomationRunDetailPanel: View {
                 }
             }
             .dockPadding(.horizontal, 16)
-            .frame(height: 64)
+            .frame(minHeight: 64)
             .dockPaneTint(Color.dockSurface2)
             .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let error = run.error {
-                        Color.dockBorderLight.frame(height: 0.5)
-                        AutomationCallout(
-                            title: "Error", message: error, tint: Color.dockDestructive
-                        )
-                        .dockPadding(18)
-                    }
+                    AutomationRunEvidenceView(run: run).dockPadding(18)
+                    Divider().overlay(Color.dockBorderLight)
                     VStack(alignment: .leading, spacing: 12) {
                         Text(run.source == "cron_output" ? "Output preview" : "Output")
                             .dockFont(.body, weight: .semibold)

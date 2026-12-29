@@ -137,12 +137,9 @@ struct AutomationWorkflowView: View {
 
     @ViewBuilder private var recordedRun: some View {
         if let run {
-            node("Started", run.claimedAt.map(HumanDateFormatting.dateAndTime) ?? "Time not reported", .clock)
-            connector
-            node("Reported status", run.status.capitalized, .pulse)
-            if let error = run.error, !error.isEmpty {
-                connector
-                node("Run error", error, .warning)
+            ForEach(AutomationRunEvidence.fields(for: run)) { field in
+                if field != .started { connector }
+                node(field.rawValue, field.value(for: run), field.icon)
             }
             if let output = run.outputPreview, !output.isEmpty {
                 connector

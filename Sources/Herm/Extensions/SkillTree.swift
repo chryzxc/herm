@@ -3,77 +3,47 @@ import SwiftUI
 struct SkillTree: View {
     @ObservedObject var model: WorkflowIntegrationModel
     let root: String
-    @State private var path: [String] = []
-    @State private var preview: String?
-    @State private var inventory: [WorkflowToolset]?
-    @State private var loading = false
+    @State private var trace = SkillTrace()
+    @State private var inspectedTools: [WorkflowToolset]?
+    @State private var toolsFailed = false
 
-    private var requirements: [SkillRequirement] {
-        SkillRequirement.parse((path.isEmpty ? model.preview : preview) ?? "")
+    private var inventory: SkillInventory {
+        let skillsCurrent = model.loadedSections.contains(.skills) && !model.staleSections.contains(.skills)
+        let toolsLoaded = model.loadedSections.contains(.tools)
+        let stale = model.staleSections.contains(.tools)
+        return SkillInventory(
+            skills: skillsCurrent ? model.skills : nil,
+            toolsets: stale ? nil : (toolsLoaded ? model.toolsets : inspectedTools),
+            checkingTools: !toolsLoaded && !stale && !toolsFailed)
     }
 
     var body: some View {
+        let step = trace.steps.last
+        let preview = step == nil ? model.preview : step?.preview
+        let requirements = SkillRequirement.parse(preview ?? "")
+        let needsTools = requirements.contains { $0.kind == .tool || $0.kind == .toolset }
         VStack(alignment: .leading, spacing: 8) {
-            Text("Prerequisites").dockFont(.body, weight: .semibold)
-            if !path.isEmpty {
-                Button("Back to \(path.dropLast().last ?? root)") { path.removeLast() }.buttonStyle(.dockLink)
-                Text(([root] + path).joined(separator: " → "))
-            }
-            if loading || model.inspecting {
-                DockLoadingIndicator("Inspecting requirements…")
-            } else if requirements.isEmpty {
-                Text("No structured requirements in the available preview. Other dependencies may apply.")
-                    .foregroundStyle(Color.dockSecondaryText)
-            } else {
-                ForEach(requirements) { item in
-                    SkillBranch(requirement: item, status: status(item), inspect: action(item)).buttonStyle(.dockLink)
-                }
-            }
-            if let preview, !path.isEmpty {
-                DisclosureGroup("Inspect instructions") { Text(preview).textSelection(.enabled) }
+            SkillBranches(root: root, requirements: requirements, inventory: inventory, trace: $trace)
+            if let step, let preview {
+                DisclosureGroup("Inspect \(step.item.name) instructions") { Text(preview).textSelection(.enabled) }
+                    .id(step.item.name)
             }
         }
-        .task(id: path) {
-            preview = nil
-            guard let id = path.last else {
-                loading = false
-                return
-            }
-            loading = true
-            let result = try? await model.service.inspectSkill(id)
-            guard !Task.isCancelled else { return }
-            preview = result
-            loading = false
+        .task(id: step?.item.name) {
+            guard let step, step.preview == nil, !step.failed else { return }
+            let scope = model.service
+            let result = try? await scope.inspectSkill(step.item.name)
+            guard !Task.isCancelled, scope === model.service, trace.steps.last?.item == step.item else { return }
+            trace.steps[trace.steps.count - 1] = SkillTrace.Step(
+                item: step.item, preview: result, failed: result == nil)
         }
-        .task(id: requirements) {
-            guard inventory == nil, requirements.contains(where: { $0.kind == .tool || $0.kind == .toolset }) else {
-                return
-            }
-            let result = try? await model.service.toolsets()
-            if !Task.isCancelled { inventory = result }
-        }
-    }
-
-    private func action(_ item: SkillRequirement) -> (() -> Void)? {
-        guard item.kind == .skill, item.name != root, !path.contains(item.name) else { return nil }
-        return { path.append(item.name) }
-    }
-
-    private func status(_ item: SkillRequirement) -> String {
-        switch item.kind {
-        case .skill:
-            guard model.loadedSections.contains(.skills), !model.staleSections.contains(.skills) else {
-                return "Inventory unavailable"
-            }
-            guard let skill = model.skills.first(where: { $0.id == item.name }) else { return "Not installed" }
-            return skill.enabled ? "Installed" : "Installed, disabled"
-        case .tool, .toolset:
-            guard let inventory else { return "Inventory unavailable" }
-            let matches = inventory.filter { item.kind == .tool ? $0.tools.contains(item.name) : $0.id == item.name }
-            guard !matches.isEmpty else { return "Not listed" }
-            if matches.contains(where: { $0.enabled && $0.configured }) { return "Enabled" }
-            return matches.contains(where: \.enabled) ? "Needs setup" : "Disabled"
-        case .binary: return "Installation unknown"
+        .task(id: needsTools) {
+            guard needsTools, inventory.checkingTools, inspectedTools == nil else { return }
+            let scope = model.service
+            let result = try? await scope.toolsets()
+            guard !Task.isCancelled, scope === model.service else { return }
+            inspectedTools = result
+            toolsFailed = result == nil
         }
     }
 }

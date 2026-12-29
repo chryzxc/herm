@@ -2,7 +2,7 @@ import SwiftUI
 
 private typealias Outcome = AutomationWorkspaceRowPresentation
 
-private func ink(_ value: Outcome.Result) -> Color {
+func automationRunInk(_ value: AutomationWorkspaceRowPresentation.Result) -> Color {
     switch value {
     case .failed: Color.dockDestructive
     case .succeeded: Color.dockSuccess
@@ -71,7 +71,7 @@ struct AutomationScheduleRow: View {
     }
     var body: some View {
         let result = Outcome.make(job: item.job, latestRun: item.runs.first).result
-        let last = Text(result == .unknown ? "Unconfirmed" : result.title).foregroundStyle(ink(result))
+        let last = Text(result == .unknown ? "Unconfirmed" : result.title).foregroundStyle(automationRunInk(result))
         return Group {
             if width >= 860 {
                 HStack(spacing: 12) {
@@ -120,7 +120,7 @@ struct AutomationScheduleRow: View {
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(runs) { run in
                     let result = Outcome.result(for: run)
-                    RoundedRectangle(cornerRadius: 1.5).fill(ink(result)).frame(
+                    RoundedRectangle(cornerRadius: 1.5).fill(automationRunInk(result)).frame(
                         width: 4, height: result == .failed ? 19 : result == .succeeded ? 13 : 6)
                 }
             }.accessibilityElement(children: .ignore).accessibilityLabel(
@@ -131,53 +131,99 @@ struct AutomationScheduleRow: View {
 }
 
 struct AutomationRunTimeline: View {
-    let runs: [CronRunSummary]
+    let trace: AutomationRunTrace
+    var stale = false
     let open: (CronRunSummary) -> Void
+    @FocusState private var focusedID: String?
+
     var body: some View {
-        let recent = Array(runs.prefix(20).reversed())
-        let outcomes = recent.map { Outcome.result(for: $0) }
-        let ok = outcomes.count { $0 == .succeeded }
-        let failed = outcomes.count { $0 == .failed }
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("\(ok) succeeded · \(failed) failed · \(recent.count-ok-failed) other").dockFont(.metadata)
-                .foregroundStyle(Color.dockSecondaryText)
-            GeometryReader { geo in
-                HStack(spacing: 0) {
-                    ForEach([ok, failed, recent.count - ok - failed].indices, id: \.self) { i in
-                        let count = [ok, failed, recent.count - ok - failed][i]
-                        Rectangle().fill([Color.dockSuccess, Color.dockDestructive, Color.dockMetadataText][i]).frame(
-                            width: geo.size.width * CGFloat(count) / CGFloat(max(1, recent.count)))
-                    }
-                }
-            }.frame(height: 5).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack { summary }
+                VStack(alignment: .leading, spacing: 4) { summary }
+            }.frame(minHeight: 28)
             GeometryReader { bounds in
-                ScrollView(.horizontal, showsIndicators: true) {
-                    HStack(spacing: 4) {
-                        ForEach(recent) { run in
-                            let result = Outcome.result(for: run)
-                            let time = run.claimedAt.map(HumanDateFormatting.dateAndTime) ?? "Time unavailable"
-                            Button {
-                                open(run)
-                            } label: {
-                                Text(result == .failed ? "!" : result == .succeeded ? "✓" : "·").dockFont(
-                                    .body, weight: .semibold
-                                ).foregroundStyle(ink(result)).frame(
-                                    width: max(24, (bounds.size.width + 4) / CGFloat(max(1, recent.count)) - 4),
-                                    height: 26
-                                ).background(
-                                    ink(result).opacity(0.12)
-                                ).contentShape(Rectangle())
-                            }.buttonStyle(.dockHover).help("\(time) · \(result.title)").accessibilityLabel(
-                                "Open \(time), \(result.title)")
-                        }
-                    }.dockPadding(.bottom, 4)
-                }.defaultScrollAnchor(.trailing)
-            }.frame(height: 34)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 0) {
+                            ForEach(trace.runs.reversed()) { run in
+                                mark(run, width: max(28, bounds.size.width / CGFloat(max(1, trace.runs.count))))
+                            }
+                        }.frame(height: 64)
+                    }
+                    .defaultScrollAnchor(.trailing)
+                    .onChange(of: trace.selected?.id, initial: true) { _, id in
+                        if let id { proxy.scrollTo(id, anchor: .center) }
+                    }
+                    .onAppear { if let selected = trace.selected { focusedID = selected.id } }
+                }
+            }.frame(height: 78)
             HStack {
-                Text("Oldest of \(recent.count)")
+                Text("Oldest first")
                 Spacer()
-                Text("Latest")
+                if stale {
+                    Text("History not current").foregroundStyle(Color.dockWarning)
+                } else if let index = trace.runs.firstIndex(where: { $0.id == trace.selected?.id }) {
+                    Text("Run \(trace.runs.count - index) of \(trace.runs.count)")
+                } else {
+                    Text("Latest")
+                }
             }.dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
-        }.dockPadding(.horizontal, 24).dockPadding(.vertical, 8)
+        }.dockPadding(.horizontal, 20).dockPadding(.vertical, 10)
+    }
+
+    @ViewBuilder private var summary: some View {
+        Text("\(trace.succeeded) succeeded · \(trace.failures.count) failed · \(trace.other) other")
+            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+        if let failure = trace.nextFailure {
+            let cycling = trace.selected.map { Outcome.result(for: $0) == .failed } == true
+            Button(cycling ? "Next failure" : "Latest failure") {
+                open(failure)
+            }.buttonStyle(.dockLink)
+        }
+    }
+
+    private func mark(_ run: CronRunSummary, width: CGFloat) -> some View {
+        let result = Outcome.result(for: run)
+        let tint = automationRunInk(result)
+        let active = trace.selected?.id == run.id
+        let time = run.claimedAt.map(HumanDateFormatting.dateAndTime) ?? "Time unavailable"
+        let offset: CGFloat = result == .failed ? 20 : result == .succeeded ? -20 : 0
+        return Button {
+            open(run)
+        } label: {
+            ZStack {
+                Color.dockBorder.frame(height: 1)
+                if offset != 0 {
+                    Rectangle().fill(tint).frame(width: 4, height: 12).offset(y: offset * 0.3)
+                    DockIcon(result == .failed ? .warningCircle : .check, size: 14, color: tint).offset(y: offset)
+                } else if result == .running {
+                    DockIcon(.pulse, size: 16, color: tint)
+                } else {
+                    Circle().strokeBorder(tint, lineWidth: 2).frame(width: 10, height: 10)
+                }
+            }
+            .frame(width: width, height: 64)
+            .background(Rectangle().dockSelectionFill(active, fallback: active ? Color.dockAccentMuted : .clear))
+            .overlay(alignment: .bottom) { if active { Color.dockAccent.frame(height: 2) } }
+            .overlay(alignment: .top) { if focusedID == run.id { Color.dockPrimaryText.frame(height: 2) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.dockHover).focused($focusedID, equals: run.id)
+        .onKeyPress(.leftArrow) { move(from: run, by: 1) }
+        .onKeyPress(.rightArrow) { move(from: run, by: -1) }
+        .help("\(time) · \(result.title)")
+        .accessibilityLabel("Inspect \(time), \(result.title), run \(run.id)")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func move(from run: CronRunSummary, by offset: Int) -> KeyPress.Result {
+        guard let index = trace.runs.firstIndex(where: { $0.id == run.id }),
+            trace.runs.indices.contains(index + offset)
+        else { return .ignored }
+        let target = trace.runs[index + offset]
+        focusedID = target.id
+        open(target)
+        return .handled
     }
 }

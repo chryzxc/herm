@@ -1,6 +1,72 @@
 import CoreGraphics
 import Foundation
 
+/// Visit-local only. Returning restores the query, page and selection, never a memory body.
+struct KnowledgeRoute {
+    enum Scope: Equatable {
+        case topics
+        case source(String)
+        case neighbors(String)
+    }
+
+    struct Location {
+        var scope: Scope = .topics
+        var query = ""
+        var selection: String?
+        var page = 0
+    }
+
+    var current = Location()
+    private var trail: [Location] = []
+    var canGoBack: Bool { !trail.isEmpty }
+
+    static func source(_ node: HermesJourneyNode) -> String? {
+        guard let name = node.createdBy?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !name.isEmpty, name.count <= 120,
+            name.allSatisfy({ $0.isLetter || $0.isNumber || " ._-".contains($0) })
+        else { return nil }
+        return name
+    }
+
+    func matches(_ nodes: [HermesJourneyNode]) -> [HermesJourneyNode] {
+        switch current.scope {
+        case .source(let name):
+            return nodes.filter { Self.source($0) == name }.sorted {
+                ($0.date ?? .distantPast) > ($1.date ?? .distantPast)
+            }
+        case .neighbors:
+            return nodes
+        case .topics:
+            guard !current.query.isEmpty else { return nodes }
+            return nodes.filter { node in
+                [node.label, node.category, node.kind, Self.source(node)].compactMap { $0 }
+                    .contains { $0.localizedCaseInsensitiveContains(current.query) }
+            }
+        }
+    }
+
+    mutating func search(_ query: String) {
+        trail.removeAll()
+        current = Location(query: query)
+    }
+
+    mutating func visit(_ scope: Scope, selecting id: String) {
+        if trail.count == 64 { trail.removeFirst() }
+        trail.append(current)
+        current = Location(scope: scope, selection: id)
+    }
+
+    mutating func showSource(_ name: String, for id: String, in nodes: [HermesJourneyNode]) {
+        visit(.source(name), selecting: id)
+        let index = matches(nodes).firstIndex { $0.id == id } ?? 0
+        current.page = index / KnowledgeGraph.limit
+    }
+
+    mutating func back() {
+        if let previous = trail.popLast() { current = previous }
+    }
+}
+
 /// Category (or kind when uncategorized) attracts nodes, but only RPC edges create links.
 struct KnowledgeGraph {
     static let limit = 32
@@ -15,16 +81,18 @@ struct KnowledgeGraph {
         return category.isEmpty ? node.kind : category
     }
 
-    init(_ source: [HermesJourneyNode], focus: String?) {
+    init(_ source: [HermesJourneyNode], focus: String?, page: Int = 0) {
         let center = focus.flatMap { id in source.first { $0.id == id } }
         let candidates: [HermesJourneyNode]
         if let center {
-            candidates = [center] + source.filter { center.neighbors.contains($0.id) }
+            let related = source.filter { center.neighbors.contains($0.id) }
+            total = related.count + 1
+            candidates = [center] + related.dropFirst(page * (Self.limit - 1)).prefix(Self.limit - 1)
         } else {
-            candidates = source
+            total = source.count
+            candidates = Array(source.dropFirst(page * Self.limit).prefix(Self.limit))
         }
-        total = candidates.count
-        let visible = Array(candidates.prefix(Self.limit))
+        let visible = candidates
         nodes = visible
         var edges: [(Int, Int)] = []
         for i in visible.indices {

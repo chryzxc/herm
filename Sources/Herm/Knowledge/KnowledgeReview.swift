@@ -28,15 +28,26 @@ struct KnowledgeReview {
 struct KnowledgeProvenance: View {
     let node: HermesJourneyNode
     let candidates: [HermesJourneyNode]
+    var showSource: ((String) -> Void)?
     let visit: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(node.label).textSelection(.enabled)
+            Text(node.label).dockFont(.body, weight: .semibold).textSelection(.enabled)
             Text(
-                [node.kind, node.category, node.createdBy ?? "Unknown source", node.date?.formatted()]
+                [node.kind, node.category, node.date?.formatted()]
                     .compactMap { $0 }.joined(separator: " · ")
             ).foregroundStyle(Color.dockSecondaryText)
+            if let name = KnowledgeRoute.source(node) {
+                if let showSource {
+                    Button("Source: \(name)") { showSource(name) }
+                        .buttonStyle(.dockLink).accessibilityHint("Show history from this source")
+                } else {
+                    Text("Source: \(name)").foregroundStyle(Color.dockSecondaryText)
+                }
+            } else {
+                Text("Unknown source").foregroundStyle(Color.dockSecondaryText)
+            }
             if !candidates.isEmpty {
                 Label("Possible conflict · same key, different values", systemImage: "exclamationmark.triangle")
                 ForEach(candidates.filter { $0.id != node.id }) { other in

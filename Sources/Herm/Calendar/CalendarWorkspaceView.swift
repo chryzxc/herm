@@ -28,6 +28,7 @@ struct CalendarWorkspaceView: View, Equatable {
     }
     @State private var selected = Calendar.current.startOfDay(for: Date())
     @State private var selectedItemID: String?
+    @State private var windowStart: Date?
     @State private var showTimeline = false
     @State private var prepItem: CalendarItem?
     @State private var actionStatus: String?
@@ -87,7 +88,7 @@ struct CalendarWorkspaceView: View, Equatable {
                             agendaList(agenda, loading: displayed == nil)
                         } else {
                             ScrollView {
-                                calendarPane(agenda).frame(height: max(560, proxy.size.height))
+                                calendarPane(displayed).frame(height: max(560, proxy.size.height))
                             }
                         }
                         detail(displayed).frame(width: 340)
@@ -98,9 +99,9 @@ struct CalendarWorkspaceView: View, Equatable {
                             if scope == .agenda {
                                 agendaList(agenda, loading: displayed == nil).frame(height: 360)
                             } else {
-                                calendarPane(agenda).frame(
+                                calendarPane(displayed).frame(
                                     height: proxy.size.width < 560
-                                        ? (scope == .month ? 440 : 240) : (scope == .month ? 600 : 420))
+                                        ? (scope == .month ? 440 : 490) : (scope == .month ? 600 : 540))
                             }
                             detail(displayed, stacked: true).frame(height: 380)
                         }
@@ -123,7 +124,9 @@ struct CalendarWorkspaceView: View, Equatable {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if control.usesMacSources { system.refresh() }
         }
-        .onChange(of: selected) { _, _ in
+        .onChange(of: scope) { _, _ in windowStart = nil }
+        .onChange(of: selected) { _, day in
+            if let windowStart, !calendar.isDate(windowStart, inSameDayAs: day) { self.windowStart = nil }
             if !(agenda[selected] ?? []).contains(where: { $0.id == selectedItemID }) {
                 selectedItemID = nil
             }
@@ -423,11 +426,42 @@ struct CalendarWorkspaceView: View, Equatable {
 
     // MARK: Grid
 
-    private func calendarPane(_ agenda: [Date: [CalendarItem]]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            grid(agenda)
-            legend
-                .dockPadding(.horizontal, 4)
+    private func eventNotice(_ displayed: CalendarAgenda.Projection) -> String? {
+        guard control.usesMacSources else { return "Mac calendar events are unavailable on this gateway." }
+        guard useSystem, system.eventAccess == .granted else {
+            return "Event time unavailable. Enable Mac calendars and allow Calendar access to compare events."
+        }
+        guard system.loadedRange == range, displayed.request.inputs.events == system.items else {
+            return "Loading calendar events…"
+        }
+        guard eventSources.contains(where: { !hidden.contains($0.id) }) else {
+            return "No calendars enabled. Choose a source in Calendars to compare events."
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func calendarPane(_ displayed: CalendarAgenda.Projection?) -> some View {
+        if scope == .week {
+            if let displayed {
+                CalendarWeekTracks(
+                    projection: displayed, selected: selected, windowStart: windowStart,
+                    eventNotice: eventNotice(displayed)
+                ) { day, start in
+                    selected = day
+                    windowStart = start
+                    selectedItemID = nil
+                    showTimeline = false
+                }
+            } else {
+                DockLoadingIndicator(size: 16).accessibilityLabel("Loading calendar")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                grid(displayed?.visible ?? [:])
+                legend.dockPadding(.horizontal, 4)
+            }
         }
     }
 
@@ -441,7 +475,7 @@ struct CalendarWorkspaceView: View, Equatable {
         let shape = DockThemeShape(cornerRadius: DockLayout.paneRadius)
         return GeometryReader { proxy in
             let rowHeight = (proxy.size.height - 34) / CGFloat(max(1, weeks.count))
-            let cap = min(10, max(0, Int((rowHeight - 62) / (scope == .month ? 40 : 54))))
+            let cap = min(10, max(0, Int((rowHeight - 62) / 40)))
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     ForEach(Array(ordered.enumerated()), id: \.offset) { _, symbol in
@@ -544,7 +578,7 @@ struct CalendarWorkspaceView: View, Equatable {
                 Text(item.title)
                     .dockFont(.body, weight: .medium)
                     .foregroundStyle(Color.dockPrimaryText)
-                    .lineLimit(scope == .week ? 2 : 1)
+                    .lineLimit(1)
             }
         }
         .dockPadding(.vertical, 4)
@@ -557,7 +591,10 @@ struct CalendarWorkspaceView: View, Equatable {
     // MARK: Detail
 
     private func detail(_ displayed: CalendarAgenda.Projection?, stacked: Bool = false) -> some View {
-        let dayItems = displayed?.visible[selected] ?? []
+        let visible = displayed?.visible[selected] ?? []
+        let window =
+            scope == .week ? displayed?.workload[selected]?.windows.first { $0.interval.start == windowStart } : nil
+        let dayItems = window.map { visible.filter($0.includes) } ?? visible
         let overlaps = displayed?.conflicts[selected] ?? []
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
@@ -584,9 +621,24 @@ struct CalendarWorkspaceView: View, Equatable {
                     .help("Start a new chat with this day's agenda attached")
                 }
             }
+            if let window, let displayed {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(CalendarWeekTracks.times(window.interval)).dockFont(.body, weight: .semibold)
+                        if eventNotice(displayed) == nil {
+                            let gap = window.longestGap.map(CalendarWeekTracks.times)
+                            Text(gap.map { "Longest event gap: \($0)" } ?? "Events span this entire period")
+                                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer()
+                    Button("Whole day") { windowStart = nil }.buttonStyle(.dockLink)
+                }
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if displayed != nil {
+                    if displayed != nil, window == nil {
                         DisclosureGroup("Timeline and briefing", isExpanded: $showTimeline) {
                             if showTimeline {
                                 CalendarBriefing(
@@ -603,13 +655,16 @@ struct CalendarWorkspaceView: View, Equatable {
                         DockLoadingIndicator(size: 16).accessibilityLabel("Loading calendar")
                     } else if dayItems.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(isFiltering ? "No matching items" : "Nothing scheduled")
+                            let emptyTitle = window == nil ? "Nothing scheduled" : "No timed items"
+                            Text(isFiltering ? "No matching items" : emptyTitle)
                                 .dockFont(.body, weight: .semibold)
                                 .foregroundStyle(Color.dockPrimaryText)
                             Text(
-                                isFiltering
-                                    ? "Clear filters to see the full day."
-                                    : "Events, reminders, and Hermes runs for this day appear here."
+                                window != nil
+                                    ? "Choose Whole day to include all-day items and other times."
+                                    : isFiltering
+                                        ? "Clear filters to see the full day."
+                                        : "Events, reminders, and Hermes runs for this day appear here."
                             )
                             .dockFont(.body)
                             .foregroundStyle(Color.dockMetadataText)

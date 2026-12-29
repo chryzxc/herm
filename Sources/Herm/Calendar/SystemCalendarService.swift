@@ -22,6 +22,7 @@ final class SystemCalendarService: ObservableObject {
     @Published private(set) var eventAccess = Access.notDetermined
     @Published private(set) var reminderAccess = Access.notDetermined
     @Published private(set) var items: [CalendarItem] = []
+    @Published private(set) var loadedRange: DateInterval?
     @Published private(set) var sources: [Source] = []
     /// Why the last access request failed, if macOS returned an error.
     @Published private(set) var isRequestingAccess = false
@@ -141,6 +142,7 @@ final class SystemCalendarService: ObservableObject {
             self.remindersRequest = nil
         }
         guard isEnabled else {
+            loadedRange = nil
             sources = []
             items = []
             return
@@ -192,6 +194,7 @@ final class SystemCalendarService: ObservableObject {
         guard includesReminders, reminderAccess == .granted else {
             self.sources = sources
             items = events
+            loadedRange = range
             return
         }
         let lists = store.calendars(for: .reminder)
@@ -208,6 +211,7 @@ final class SystemCalendarService: ObservableObject {
                 guard let self, self.revision == revision else { return }
                 self.remindersRequest = nil
                 self.items = events + fetched
+                self.loadedRange = range
             }
         }
     }

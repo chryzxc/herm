@@ -408,6 +408,7 @@ struct PullRequestCenterFailure: Error { let repository: String }
 
 struct PullRequestActivityInput: Equatable, Sendable {
     let id: String
+    let opening: GitHubConversationItem?
     let reviews: [GitHubReviewSummary]
     let comments: [PullRequestComment]
     let commits: [PullRequestCommit]
@@ -418,6 +419,11 @@ struct PullRequestActivityInput: Equatable, Sendable {
         events: [PullRequestEvent]
     ) {
         id = record.id
+        opening = record.createdAt.map {
+            GitHubConversationItem(
+                id: "opened:" + record.id, author: record.author, summary: "opened this pull request", body: "",
+                date: $0, url: nil, avatarURL: record.authorAvatarURL, status: .open, activity: .lifecycle)
+        }
         reviews = record.reviews
         self.comments = comments
         self.commits = commits
@@ -430,23 +436,26 @@ struct PullRequestActivityInput: Equatable, Sendable {
                 id: "comment:" + $0.id, author: $0.author, summary: "commented", body: $0.body, date: $0.createdAt,
                 url: $0.webURL, avatarURL: $0.authorAvatarURL)
         }
+        if let opening { items.append(opening) }
         items += commits.map {
             GitHubConversationItem(
                 id: "commit:" + $0.id, author: $0.author, summary: $0.message, body: "", date: $0.committedAt,
-                url: $0.webURL, avatarURL: $0.authorAvatarURL, commitSHA: $0.id)
+                url: $0.webURL, avatarURL: $0.authorAvatarURL, commitSHA: $0.id, activity: .commit)
         }
         items += reviews.map {
             GitHubConversationItem(
                 id: "review:" + $0.id, author: $0.author,
                 summary: $0.state.replacingOccurrences(of: "_", with: " ").capitalized, body: $0.body,
-                date: $0.submittedAt, url: $0.webURL, avatarURL: $0.authorAvatarURL)
+                date: $0.submittedAt, url: $0.webURL, avatarURL: $0.authorAvatarURL, activity: .review($0.state))
         }
         items += events.compactMap { event in
             event.presentation.map {
                 GitHubConversationItem(
                     id: "event:" + event.id, author: event.actor,
                     summary: String($0.text.dropFirst((event.actor + " ").count)), body: "", date: event.createdAt,
-                    url: nil, avatarURL: event.actorAvatarURL, status: .githubEvent(event.kind))
+                    url: nil, avatarURL: event.actorAvatarURL, status: .githubEvent(event.kind),
+                    activity: event.kind == "review_requested" || event.kind == "review_request_removed"
+                        ? .reviewRequest : .lifecycle)
             }
         }
         return items.sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }

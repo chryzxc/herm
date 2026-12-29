@@ -199,6 +199,7 @@ struct UsageReportContent: View, Equatable {
     @State private var modelQuery = ""
     @State private var expandedModels: Set<String> = []
     @State private var grouping: UsageCostGrouping = .models
+    @State private var interval: ClosedRange<Date>?
     @State private var expandedShares: Set<String> = []
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -208,15 +209,24 @@ struct UsageReportContent: View, Equatable {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 16) {
-            HStack {
-                DockSectionLabel(title: "Past 30 days")
-                Spacer(minLength: 8)
-                DockTabBar(options: Detail.allCases, selection: $detail, title: \.rawValue)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    DockSectionLabel(title: "Past 30 days")
+                    Spacer(minLength: 8)
+                    DockTabBar(options: Detail.allCases, selection: $detail, title: \.rawValue)
+                }
+                DockOptionPicker(selection: $detail, options: Detail.allCases.map { ($0, $0.rawValue) })
+                    .accessibilityLabel("30-day report")
+                    .accessibilityValue(detail.rawValue)
             }
             switch detail {
             case .trends:
-                spendOverview(report)
-                UsageDailyInsights(daily: report.daily)
+                let usage = UsageInterval(report.daily, selection: interval)
+                spendOverview(report, usage: usage)
+                UsageDailyInsights(usage: usage, selection: $interval)
+                if grouping == .providers, let providers = report.costRankedProviders, providers.count > 1 {
+                    UsageProviderComparison(providers: providers, days: report.days, stacked: !isWide)
+                }
                 UsageSpendTotals(report: report, isWide: isWide)
             case .models:
                 modelsSection(report)
@@ -244,7 +254,7 @@ struct UsageReportContent: View, Equatable {
 
     // MARK: Spend overview
 
-    private func spendOverview(_ report: TokenUsageReport) -> some View {
+    private func spendOverview(_ report: TokenUsageReport, usage: UsageInterval) -> some View {
         let layout =
             isWide
             ? AnyLayout(HStackLayout(alignment: .top, spacing: 28))
@@ -252,7 +262,7 @@ struct UsageReportContent: View, Equatable {
         return layout {
             UsageSpendSummary(report: report, grouping: $grouping, providersRefreshing: providersRefreshing)
                 .frame(width: isWide ? 280 : nil)
-            DailyUsageChart(daily: report.daily).equatable()
+            DailyUsageChart(daily: usage.days, interval: usage.selection, select: { interval = $0 }).equatable()
         }
         .dockPadding(18)
         .dockCard(padding: 0)
@@ -445,12 +455,14 @@ struct UsageReportContent: View, Equatable {
 private struct DailyUsageChart: View, Equatable {
     private let themeRevision = DockThemeRuntime.revision
     let daily: [TokenUsageReport.Day]
+    let interval: ClosedRange<Date>?
+    let select: (ClosedRange<Date>) -> Void
     @State private var metric: DailyMetric = .cost
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedDay: Date?
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.themeRevision == rhs.themeRevision && lhs.daily == rhs.daily
+        lhs.themeRevision == rhs.themeRevision && lhs.daily == rhs.daily && lhs.interval == rhs.interval
     }
 
     enum DailyMetric: String, CaseIterable, Identifiable {
@@ -464,51 +476,65 @@ private struct DailyUsageChart: View, Equatable {
     var body: some View {
         let selected = selectedDay.flatMap { day in daily.first { Calendar.current.isDate($0.day, inSameDayAs: day) } }
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                DockSectionLabel(title: "Daily \(metric.rawValue.lowercased())")
-                Spacer()
-                HStack(spacing: 4) {
-                    ForEach(DailyMetric.allCases) { choice in
-                        DockTabButton(title: choice.rawValue, isSelected: metric == choice) { metric = choice }
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    DockSectionLabel(title: "Daily \(metric.rawValue.lowercased())")
+                    Spacer()
+                    DockTabBar(options: DailyMetric.allCases, selection: $metric, title: \.rawValue)
                 }
-                .dockTabTrack()
+                HStack {
+                    DockSectionLabel(title: "Daily usage")
+                    Spacer()
+                    DockOptionPicker(selection: $metric, options: DailyMetric.allCases.map { ($0, $0.rawValue) })
+                        .accessibilityLabel("Daily metric")
+                        .accessibilityValue(metric.rawValue)
+                }
             }
 
             if daily.isEmpty {
-                Text("No sessions in the past 30 days.")
+                Text("No daily usage reported. Refresh to check again.")
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockMetadataText)
             } else {
                 Chart {
-                    ForEach(daily.sorted { $0.day < $1.day }) { day in
+                    if let interval {
+                        RuleMark(x: .value("Start", interval.lowerBound, unit: .day))
+                            .foregroundStyle(Color.dockPrimaryText)
+                        if interval.lowerBound != interval.upperBound {
+                            RuleMark(x: .value("End", interval.upperBound, unit: .day))
+                                .foregroundStyle(Color.dockPrimaryText)
+                        }
+                    }
+                    ForEach(daily) { day in
+                        let emphasis = interval?.contains(day.day) == false ? 0.4 : 1.0
                         switch metric {
                         case .tokens:
                             BarMark(x: .value("Day", day.day, unit: .day), y: .value("Tokens", day.inputTokens))
                                 .foregroundStyle(by: .value("Kind", "Input"))
+                                .opacity(emphasis)
                             BarMark(x: .value("Day", day.day, unit: .day), y: .value("Tokens", day.outputTokens))
                                 .foregroundStyle(by: .value("Kind", "Output"))
+                                .opacity(emphasis)
                         case .cache:
                             BarMark(
                                 x: .value("Day", day.day, unit: .day), y: .value("Cache reads", day.cacheReadTokens)
                             )
-                            .foregroundStyle(Color.dockMergedFill)
+                            .foregroundStyle(Color.dockMergedFill).opacity(emphasis)
                         case .cost:
-                            AreaMark(x: .value("Day", day.day, unit: .day), y: .value("Cost", day.estimatedCost))
-                                .interpolationMethod(.monotone)
-                                .foregroundStyle(Color.dockReviewFill.opacity(0.14))
-                            LineMark(x: .value("Day", day.day, unit: .day), y: .value("Cost", day.estimatedCost))
-                                .interpolationMethod(.monotone)
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-                                .foregroundStyle(Color.dockReviewFill)
-                            if daily.count == 1 {
-                                PointMark(x: .value("Day", day.day, unit: .day), y: .value("Cost", day.estimatedCost))
-                                    .foregroundStyle(Color.dockReviewFill)
-                            }
+                            BarMark(
+                                x: .value("Day", day.day, unit: .day), y: .value("Estimated USD", day.estimatedCost)
+                            )
+                            .foregroundStyle(Color.dockReviewFill).opacity(emphasis)
                         case .calls:
                             BarMark(x: .value("Day", day.day, unit: .day), y: .value("API calls", day.apiCalls))
-                                .foregroundStyle(Color.dockInfoFill)
+                                .foregroundStyle(Color.dockInfoFill).opacity(emphasis)
                         }
+                    }
+                    ForEach(daily) { day in
+                        PointMark(x: .value("Day", day.day, unit: .day), y: .value("Reported", 0))
+                            .symbolSize(interval?.contains(day.day) == true ? 32 : 9)
+                            .foregroundStyle(Color.dockPrimaryText)
+                            .accessibilityHidden(true)
                     }
                     if let selected {
                         RuleMark(x: .value("Day", selected.day, unit: .day))
@@ -527,6 +553,7 @@ private struct DailyUsageChart: View, Equatable {
                         DockThemeRuntime.current == .mono || DockThemeRuntime.current == .eInk ? 0.4 : 1),
                 ])
                 .chartLegend(metric == .tokens ? .visible : .hidden)
+                .usageDayAxis(daily)
                 .chartYAxis {
                     AxisMarks { value in
                         AxisGridLine().foregroundStyle(Color.dockBorderLight)
@@ -541,19 +568,22 @@ private struct DailyUsageChart: View, Equatable {
                         }
                     }
                 }
-                .chartXSelection(
-                    value: Binding(
-                        get: { selectedDay },
-                        // Snap to the day so hover only re-renders when the day changes.
-                        set: { raw in
-                            let day = raw.map { Calendar.current.startOfDay(for: $0) }
-                            if day != selectedDay { selectedDay = day }
-                        }
-                    )
-                )
                 .chartOverlay { proxy in
                     GeometryReader { geometry in
                         Rectangle().fill(.clear).contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0).onChanged { drag in
+                                    guard let frame = proxy.plotFrame, geometry[frame].contains(drag.startLocation),
+                                        let start: Date = proxy.value(atX: drag.startLocation.x - geometry[frame].minX),
+                                        let end: Date = proxy.value(atX: drag.location.x - geometry[frame].minX)
+                                    else { return }
+                                    let a = Calendar.current.startOfDay(for: start)
+                                    let b = Calendar.current.startOfDay(for: end)
+                                    if let range = UsageInterval.range(from: a, to: b, in: daily), range != interval {
+                                        select(range)
+                                    }
+                                }
+                            )
                             .onContinuousHover { phase in
                                 switch phase {
                                 case .active(let location):
@@ -570,9 +600,9 @@ private struct DailyUsageChart: View, Equatable {
                 }
                 .frame(height: 240)
                 .dockPadding(.top, 28)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: metric)
+                .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.16), value: metric)
 
-                Text("Main conversation only · sessions grouped by start day · hover for details")
+                Text("Select a day or drag across days. Dots mark reported session start days, including zero values.")
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockMetadataText)
             }

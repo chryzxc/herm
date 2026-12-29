@@ -42,6 +42,7 @@ struct PullRequestDetailView: View {
     @State private var sourceDiffFileIDs: Set<String> = []
     @State private var checksExpanded = true
     @State private var activityExpanded = true
+    @State private var inspectedActivityID: String?
     @State private var activityProjection: (input: PullRequestActivityInput, items: [GitHubConversationItem])?
     @State private var changesExpanded = true
     @State private var chatExpanded = false
@@ -99,6 +100,7 @@ struct PullRequestDetailView: View {
                 fileTreeProjection = nil
                 checksExpanded = true
                 activityExpanded = true
+                inspectedActivityID = nil
                 mutationCoordinator.cancel()
             }
             .confirmationDialog(
@@ -380,10 +382,23 @@ struct PullRequestDetailView: View {
                     title: "Activity", count: activity?.count, isExpanded: $activityExpanded,
                     style: DockThemePalette(theme: DockThemeRuntime.current), isContentHeader: true)
                 if activityExpanded {
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 12) {
                         if let activity, !activity.isEmpty {
+                            let position = PullRequestActivityTimeline.position(
+                                in: activity, selection: inspectedActivityID)
+                            if !center.isLoadingDetail(for: pr.id),
+                                !pr.reviewsAvailable || center.commentsByID[pr.id] == nil
+                                    || center.commitsByID[pr.id] == nil || center.eventsByID[pr.id] == nil
+                            {
+                                Text("Some activity is unavailable. Refresh the pull request to retry.")
+                                    .dockFont(.body).foregroundStyle(Color.dockWarning)
+                            }
+                            if activity.count > 1 {
+                                PullRequestActivityTimeline(items: activity, selection: $inspectedActivityID)
+                            }
                             GitHubTimelineView(
-                                reference: pr.reference, items: activity,
+                                reference: pr.reference, items: position.map { [activity[$0]] } ?? activity,
+                                inspecting: position != nil,
                                 commitCheckEvidence: center.commitCheckEvidence(for: pr.repository)
                             ) { sha in
                                 if let commit = center.commitsByID[pr.id]?.first(where: { $0.id == sha }) {
@@ -391,10 +406,13 @@ struct PullRequestDetailView: View {
                                         repository: pr.repository, commit: commit)
                                 }
                             }
+                            if let position, case .review = activity[position].activity {
+                                Button("View review threads") { detailTab = 2 }.buttonStyle(.dockLink)
+                            }
                         } else {
                             Text(
                                 activity == nil || center.isLoadingDetail(for: pr.id)
-                                    ? "Loading activity…" : "No activity loaded."
+                                    ? "Loading activity…" : "No activity loaded. Refresh to check GitHub."
                             )
                             .dockFont(.body).foregroundStyle(Color.dockMetadataText)
                         }
@@ -413,6 +431,9 @@ struct PullRequestDetailView: View {
                 worker.cancel()
             }
             guard !Task.isCancelled else { return }
+            if PullRequestActivityTimeline.position(in: items, selection: inspectedActivityID) == nil {
+                inspectedActivityID = nil
+            }
             activityProjection = (input, items)
         }
     }

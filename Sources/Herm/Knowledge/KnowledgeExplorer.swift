@@ -8,6 +8,7 @@ struct KnowledgeExplorer: View {
     @State private var revision = 0
     @State private var target: WorkflowMemoryEntry?
     @State private var history = false
+    @State private var route = KnowledgeRoute()
 
     var body: some View {
         Group {
@@ -22,7 +23,11 @@ struct KnowledgeExplorer: View {
             } else if let nodes, !nodes.isEmpty {
                 KnowledgeGraphView(
                     nodes: nodes, profile: service.profileID ?? "Launch profile", history: { history = true },
-                    close: { presented = false },
+                    close: { presented = false }, route: $route,
+                    reader: { node in
+                        guard let entry = service.editableMemory(node) else { return nil }
+                        return { try await service.memoryDetail(entry.id) }
+                    },
                     correction: { node in
                         guard let entry = service.editableMemory(node) else { return nil }
                         return { target = entry }
@@ -50,7 +55,17 @@ struct KnowledgeExplorer: View {
         .task(id: revision) {
             do {
                 let result = try await service.learningGraph()
-                if !Task.isCancelled { nodes = result }
+                if !Task.isCancelled {
+                    nodes = result.map { node in
+                        var safe = node
+                        if let name = KnowledgeRoute.source(node), HermesDiagnosticsService.safeSummary(name) == name {
+                            safe.createdBy = name
+                        } else {
+                            safe.createdBy = nil
+                        }
+                        return safe
+                    }
+                }
             } catch {
                 if !Task.isCancelled { failed = true }
             }
@@ -58,6 +73,7 @@ struct KnowledgeExplorer: View {
     }
 
     private func reload() {
+        route = KnowledgeRoute()
         failed = false
         nodes = nil
         revision += 1

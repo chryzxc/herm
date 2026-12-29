@@ -96,6 +96,7 @@ struct KanbanBoardView: View, Equatable {
     @State private var boardCache = BoardCache()
     @State private var expansion = KanbanLaneExpansionState()
     @State private var drag = KanbanDragController()
+    @Environment(\.chatContextRouter) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     nonisolated static func == (lhs: KanbanBoardView, rhs: KanbanBoardView) -> Bool {
@@ -113,6 +114,15 @@ struct KanbanBoardView: View, Equatable {
             && lhs.gateways == rhs.gateways
             && lhs.originalTaskIDs == rhs.originalTaskIDs
             && lhs.verifiedTaskRoutes == rhs.verifiedTaskRoutes
+    }
+
+    // The host scopes the router to this workspace. Secondary routers have no
+    // primary control; resolve only by model identity, never by slug or task ID.
+    private var traceControl: ControlCenterModel? {
+        guard selectedTaskID != nil, layout == .board, gateways.isEmpty, let router else { return nil }
+        if let control = router.control { return control }
+        guard let model = router.workspaceModel else { return nil }
+        return GatewayWorkspaces.shared.workspaces.first { $0.model === model }?.control
     }
 
     var body: some View {
@@ -135,7 +145,23 @@ struct KanbanBoardView: View, Equatable {
                 } else if layout == .list {
                     taskList(visible, snapshot: snapshot, now: context.date)
                 } else {
-                    lanes(snapshot, now: context.date)
+                    ScrollViewReader { proxy in
+                        KanbanTraceReader(control: traceControl, selection: selectedTaskID, visible: visible) { trace in
+                            if let trace {
+                                KanbanTraceBar(trace: trace) { task in
+                                    expansion.expand(KanbanBoardPresentation.lane(for: task.status), hasTasks: true)
+                                    onSelect(task)
+                                }
+                            }
+                            lanes(snapshot, now: context.date, trace: trace)
+                                .onChange(of: selectedTaskID) { _, id in
+                                    guard let id, let task = visible.first(where: { $0.id == id }) else { return }
+                                    // The lane and its lazy rows scroll on independent axes.
+                                    proxy.scrollTo(KanbanBoardPresentation.lane(for: task.status))
+                                    proxy.scrollTo(id)
+                                }
+                        }
+                    }
                 }
             }
         }
@@ -183,7 +209,7 @@ struct KanbanBoardView: View, Equatable {
         }
     }
 
-    private func lanes(_ base: KanbanBoardPresentation.Snapshot, now: Date) -> some View {
+    private func lanes(_ base: KanbanBoardPresentation.Snapshot, now: Date, trace: KanbanBoardTrace?) -> some View {
         var snapshot = base
         if let placement = drag.placement {
             snapshot = snapshot.placing(placement.taskID, in: placement.lane, at: placement.index)
@@ -194,19 +220,27 @@ struct KanbanBoardView: View, Equatable {
                     let laneTasks = snapshot.tasks(in: lane)
                     Group {
                         if expansion.isExpanded(lane, hasTasks: !laneTasks.isEmpty) {
-                            expandedLane(lane, tasks: laneTasks, snapshot: snapshot, now: now)
+                            expandedLane(lane, tasks: laneTasks, snapshot: snapshot, now: now, trace: trace)
                         } else {
                             KanbanLaneRail(lane: lane, count: laneTasks.count, isDropTarget: drag.target == lane) {
                                 expansion.expand(lane, hasTasks: !laneTasks.isEmpty)
                             }
                         }
                     }
+                    .id(lane)
                     .animation(motion, value: drag.target == lane)
                     .onGeometryChange(for: CGRect.self) {
                         $0.frame(in: .named(KanbanDragController.space))
                     } action: { [drag] in
                         drag.laneFrames[lane] = $0
                     }
+                }
+            }
+            .padding(.top, trace?.hasTargets == true ? KanbanTraceWires.headerSpace : 0)
+            .padding(.horizontal, trace?.hasTargets == true ? 5 : 0)
+            .overlayPreferenceValue(KanbanTraceAnchors.self) { anchors in
+                if let trace, trace.hasTargets, drag.session == nil, drag.placement == nil {
+                    KanbanTraceWires(trace: trace, anchors: anchors)
                 }
             }
             .dockPadding(.bottom, 8)
@@ -270,7 +304,8 @@ struct KanbanBoardView: View, Equatable {
         _ lane: KanbanLane,
         tasks laneTasks: [KanbanTaskSummary],
         snapshot: KanbanBoardPresentation.Snapshot,
-        now: Date
+        now: Date,
+        trace: KanbanBoardTrace?
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
@@ -320,7 +355,13 @@ struct KanbanBoardView: View, Equatable {
                         ForEach(rows) { row in
                             Group {
                                 switch row {
-                                case .card(let task): sourceAwareCard(task, lane: lane, snapshot: snapshot, now: now)
+                                case .card(let task):
+                                    let role = trace?.role(for: task.id)
+                                    sourceAwareCard(task, lane: lane, snapshot: snapshot, now: now)
+                                        .anchorPreference(key: KanbanTraceAnchors.self, value: .bounds) { bounds in
+                                            role != nil || task.id == trace?.current.id ? [task.id: bounds] : [:]
+                                        }
+                                        .accessibilityValue(role.map { "Selected task: \($0) this card" } ?? "")
                                 case .gap(let height): KanbanDropSlot(height: height, tint: lane.color)
                                 }
                             }
@@ -472,6 +513,7 @@ private struct KanbanTaskCard: View, Equatable {
     @State private var isHovered = false
     @State private var hasHovered = false
     @GestureState private var isDragging = false
+    @FocusState private var hasKeyboardFocus: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     #if DEBUG
@@ -514,6 +556,20 @@ private struct KanbanTaskCard: View, Equatable {
         .contentShape(RoundedRectangle(cornerRadius: DockLayout.paneRadius, style: .continuous))
         .dockHoverable()
         .dockTapAction { onSelect(task) }
+        .focusable(!isLifted)
+        .focusEffectDisabled()
+        .focused($hasKeyboardFocus)
+        .overlay {
+            if hasKeyboardFocus && !isLifted {
+                RoundedRectangle(cornerRadius: DockLayout.paneRadius, style: .continuous)
+                    .strokeBorder(Color.dockAccent, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onKeyPress(keys: [.space, .return], phases: .down) { _ in
+            onSelect(task)
+            return .handled
+        }
         .gesture(
             DragGesture(minimumDistance: 4, coordinateSpace: .named(KanbanDragController.space))
                 .updating($isDragging) { _, active, _ in active = true }
@@ -567,7 +623,7 @@ private struct KanbanTaskCard: View, Equatable {
         )
         .dockContextMenu { actionMenu }
         .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityLabel("\(task.title), \(lane.rawValue)")
         .accessibilityAction { onSelect(task) }
     }

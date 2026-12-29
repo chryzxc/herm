@@ -8,21 +8,29 @@ struct GatewayTopology: View {
     let workspaces: [SecondaryGatewayWorkspace]
     let open: (SecondaryGatewayWorkspace?, HermesSession) -> Void
     @State private var expanded = false
+    @State private var selection = GatewayRouteSelection()
 
     var body: some View {
         DisclosureGroup("Machines, agents and live panes", isExpanded: $expanded) {
             if expanded {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        GatewayBranch(model: primary, control: control, workspace: nil, panes: .shared, open: open)
-                        ForEach(workspaces) { workspace in
-                            Divider()
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
                             GatewayBranch(
-                                model: workspace.model, control: workspace.control, workspace: workspace,
-                                panes: workspace.panes, open: open)
+                                model: primary, control: control, workspace: nil, panes: .shared,
+                                selection: $selection, open: open)
+                            ForEach(workspaces) { workspace in
+                                GatewayBranch(
+                                    model: workspace.model, control: workspace.control, workspace: workspace,
+                                    panes: workspace.panes, selection: $selection, open: open)
+                            }
                         }
                     }
-                }.frame(height: 208)
+                    .onChange(of: selection.id) { _, id in
+                        if let id { reader.scrollTo(id, anchor: .top) }
+                    }
+                }
+                .frame(height: 208)
             }
         }
         .disclosureGroupStyle(DockDisclosureGroupStyle())
@@ -36,6 +44,7 @@ private struct GatewayBranch: View {
     @State private var presentationRevision = 0
     let workspace: SecondaryGatewayWorkspace?
     @ObservedObject var panes: SessionPaneStore
+    @Binding var selection: GatewayRouteSelection
     let open: (SecondaryGatewayWorkspace?, HermesSession) -> Void
 
     private var branchChanges: AnyPublisher<Void, Never> {
@@ -104,31 +113,41 @@ private struct GatewayBranch: View {
 
     var body: some View {
         let _ = presentationRevision
-        let sessions = (workspace?.sessions ?? model.sessions).filter { !$0.isHidden && $0.appearsInSessionList }
-        let active = sessions.filter { $0.isWorking || decision($0) != nil }
-        let agents = model.isBotModeLoaded ? model.botMode.bots.map(\.name) : []
-        VStack(alignment: .leading, spacing: 5) {
+        let settings = model.gatewaySettings
+        GatewayRoute(
+            id: workspace?.id ?? settings.id, machine: machine, local: model.sharesMacWorkspace,
+            gateway: settings.name, health: health, selection: $selection
+        ) {
+            activity
+        }
+        .onReceive(branchChanges) { presentationRevision &+= 1 }
+    }
+
+    private var activity: some View {
+        let active = (workspace?.sessions ?? model.sessions).filter {
+            !$0.isHidden && $0.appearsInSessionList && ($0.isWorking || decision($0) != nil)
+        }
+        return VStack(alignment: .leading, spacing: 5) {
             GatewayHealthSummary(
-                machine: machine, gateway: model.gatewaySettings.name, health: health,
-                agents: agents, processOwner: processOwner, processStates: control.processes.map(\.state))
+                health: health, agents: model.isBotModeLoaded ? model.botMode.bots.map(\.name) : nil,
+                processOwner: processOwner, processStates: control.processes.map(\.state))
             if active.isEmpty { Text("No active sessions reported.") }
             ForEach(active, id: \.scopedID) { session in
                 Button {
-                    guard health == .online else { return }
+                    guard health.canOpenSession else { return }
                     open(workspace, session)
                 } label: {
                     Text(
                         "\(session.profileID ?? "Launch profile") → \(session.displayTitle) · \(decision(session) ?? "Working")"
                     )
                     .lineLimit(2)
-                }.buttonStyle(.dockLink).disabled(health != .online)
+                }.buttonStyle(.dockLink).disabled(!health.canOpenSession)
             }
             paneReport(model)
             ForEach(panes.panels) { panel in
                 if let chat = projection(for: panel) { paneReport(chat) }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
-            .onReceive(branchChanges) { presentationRevision &+= 1 }
     }
 
     private func decision(_ session: HermesSession) -> String? {
