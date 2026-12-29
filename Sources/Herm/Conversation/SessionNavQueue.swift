@@ -644,7 +644,7 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private var chatViewMenu: some View {
-        let selection = Binding(get: { chatLayout }, set: selectChatLayout)
+        let selection = Binding(get: { chatLayout }, set: { layout in selectChatLayout(layout) })
         return DockMenu {
             DockMenuSection("Chat view") {
                 DockMenuChoices(selection: selection) {
