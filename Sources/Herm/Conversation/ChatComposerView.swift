@@ -485,7 +485,7 @@ struct ChatComposerView: View {
                         .clipped()
                     }
 
-                    if let index = composer.historyIndex { ComposerRecallImages(model: model, index: index) }
+                    if let index = composer.historyIndex { ComposerRecallPreview(model: model, index: index) }
                     if let paste = convertedPaste, let context = model.attachedContexts.first(where: { $0.id == paste.id }) {
                         HStack {
                             Text(verbatim: String(paste.text.prefix(200))).dockFont(.metadata).lineLimit(2)

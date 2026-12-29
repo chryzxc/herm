@@ -170,10 +170,13 @@ extension DockModel {
                 contexts.compactMap { context in context.attachmentURL.map { "[File: \($0.lastPathComponent)]" } }
                 + attachedPDFs.map { "[PDF: \($0.lastPathComponent)]" }
             let transcriptText = (attachmentLabels + [visibleText]).filter { !$0.isEmpty }.joined(separator: "\n")
-            let message = ChatMessage(
+            var message = ChatMessage(
                 role: .user, text: transcriptText, images: attachedImages.map(\.image),
                 botMentions: ComposerBotMention.rebasing(botMentions, from: prompt, to: transcriptText),
                 attachmentURLs: contexts.compactMap(\.attachmentURL) + attachedPDFs)
+            if !contexts.isEmpty || !attachedPDFs.isEmpty || quote != nil {
+                message.recall = ComposerRecall(text: prompt, contexts: contexts, quote: quote)
+            }
             if isForeground { appendChatMessage(message) }
             pendingSessionSends.append(
                 SessionPendingSend(

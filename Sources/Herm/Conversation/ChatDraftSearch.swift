@@ -10,6 +10,15 @@ enum ChatDraftSearch: String {
             guard let id else { return }
             result.insert(ProfileScopedID(profileID: profile ?? "default", resourceID: id))
         }
+        if self == .draft {
+            for record in QuickDraftStore.shared.records where record.savedName == nil && record.delivery == .editing
+                && record.destination.gatewayID == model.secondaryGatewaySettings?.id
+                && (ComposerLayout.hasSendableText(record.text) || !record.files.isEmpty || !record.sources.isEmpty
+                    || record.contexts?.isEmpty == false)
+            {
+                include(record.destination.profileID, record.destination.sessionID)
+            }
+        }
         for owner in [model] + panes.panels.compactMap({ $0.chat.conversation }) {
             guard owner.secondaryGatewaySettings?.id == model.secondaryGatewaySettings?.id else { continue }
             switch self {

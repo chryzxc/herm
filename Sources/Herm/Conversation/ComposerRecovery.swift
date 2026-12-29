@@ -13,26 +13,60 @@ struct ComposerPasteRecovery {
     }
 }
 
-struct ComposerRecallImages: View {
+struct ComposerRecall: Equatable {
+    let text: String
+    let snippets: [ChatContext]
+
+    init(text: String, contexts: [ChatContext], quote: ReplyQuote?) {
+        self.text = contexts.compactMap(\.inlineToken).reduce(text) { $0.replacingOccurrences(of: $1, with: "") }
+        var snippets = contexts.compactMap { context -> ChatContext? in
+            guard context.attachmentURL == nil, context.sharedBrowserTab == nil, context.browserReviewImages == nil,
+                context.kind != .capture, context.kind != .file, !context.body.isEmpty else { return nil }
+            return ChatContext(id: context.id, title: context.title, body: context.body)
+        }
+        if let quote {
+            snippets.append(ChatContext(id: UUID().uuidString, title: "Quote · " + quote.author, body: quote.composing("")))
+        }
+        self.snippets = snippets
+    }
+}
+
+extension ChatMessage {
+    var recallText: String { recall?.text ?? text }
+}
+
+struct ComposerRecallPreview: View {
     let model: DockModel
     let index: Int
 
     var body: some View {
-        let history = model.messages.filter {
-            $0.role == .user && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        if history.indices.contains(index), history[index].text == model.draft {
+        let history = model.recallableMessages
+        if history.indices.contains(index), history[index].recallText == model.draft {
             let message = history[index]
             let owner = model.composerDraftKey
-            if !message.images.isEmpty || !message.attachmentURLs.isEmpty || !message.restoredImageURLs.isEmpty {
+            let snippets = message.recall?.snippets ?? []
+            if !snippets.isEmpty || message.hasImages || !message.attachmentURLs.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
                         Text("Prior context").dockFont(.metadata)
+                        ForEach(snippets) { snippet in
+                            VStack(alignment: .leading) {
+                                Text(verbatim: String(snippet.body.prefix(160))).lineLimit(2).frame(width: 200)
+                                Button("Attach text · " + snippet.title) {
+                                    guard model.composerDraftKey == owner, model.draft == message.recallText,
+                                        model.messages.contains(where: {
+                                            $0.id == message.id && $0.recall?.snippets.contains(snippet) == true
+                                        }) else { return }
+                                    model.attachChatContext(snippet)
+                                }.buttonStyle(.dockSecondary)
+                                    .disabled(model.attachedContexts.contains { $0.id == snippet.id })
+                            }
+                        }
                         ForEach(message.images.indices, id: \.self) { offset in
                             let image = message.images[offset]
                             Image(nsImage: image).resizable().scaledToFit().frame(width: 56, height: 44)
                             Button("Attach image \(offset + 1)") {
-                                guard model.composerDraftKey == owner, model.draft == message.text,
+                                guard model.composerDraftKey == owner, model.draft == message.recallText,
                                     model.messages.contains(where: { $0.id == message.id && $0.images.contains { $0 === image } })
                                 else { return }
                                 _ = model.stageImage(image)
