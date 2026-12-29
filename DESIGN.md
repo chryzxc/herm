@@ -6975,6 +6975,10 @@ inside that scope. Different values for the same explicit key are review hints,
 not findings. Flags last only for this visit. Open fingerprinted memories in
 the separate correction editor and reload after an acknowledged change.
 
+Inspect skills in both Installed and Discover before making changes. Follow
+declared prerequisites one level at a time. Missing previews or stale inventories
+are not evidence that a skill is self-contained. Inspection never installs it.
+
 The Models & tools settings link directly from the installed Skills and MCP
 inventories to their respective Integrations categories. The workspace’s
 gateway and profile selectors identify the configuration being managed.
