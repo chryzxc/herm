@@ -10,7 +10,10 @@ struct ReportSection: Identifiable {
         var lines: [String] = []
         var title: String?
         var fence: String?
+        var candidate: String?
         for raw in markdown.components(separatedBy: "\n") {
+            let previous = candidate
+            candidate = nil
             let line = raw.drop(while: { $0 == " " })
             if raw.count - line.count < 4 {
                 if let marker = fence {
@@ -22,12 +25,23 @@ struct ReportSection: Identifiable {
                 } else {
                     let depth = line.prefix(while: { $0 == "#" }).count
                     let rest = line.dropFirst(depth)
-                    if (1...6).contains(depth), rest.first?.isWhitespace == true {
+                    let marker = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let previous, !marker.isEmpty,
+                        marker.allSatisfy({ $0 == "=" }) || marker.allSatisfy({ $0 == "-" }) {
+                        let heading = lines.removeLast()
+                        if !lines.isEmpty {
+                            sections.append(Self(id: sections.count, title: title, body: lines.joined(separator: "\n")))
+                        }
+                        title = previous
+                        lines = [heading]
+                    } else if (1...6).contains(depth), rest.first?.isWhitespace == true {
                         if !lines.isEmpty {
                             sections.append(Self(id: sections.count, title: title, body: lines.joined(separator: "\n")))
                         }
                         title = rest.trimmingCharacters(in: .whitespacesAndNewlines)
                         lines = []
+                    } else if !marker.isEmpty {
+                        candidate = marker
                     }
                 }
             }
