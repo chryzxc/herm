@@ -145,6 +145,7 @@ struct EdgeQuickMessageView: View {
     @ViewBuilder private var messageComposer: some View {
         if inline {
             VStack(spacing: ComposerLayout.rowSpacing) {
+                recoveryOffer
                 draftEditor
                     .dockPadding(.top, 4)
                     .clipShape(DockThemeShape(cornerRadius: DockSkinPresentation.current.composerRadius, role: .pane))
@@ -163,15 +164,7 @@ struct EdgeQuickMessageView: View {
         } else {
             VStack(spacing: DockSpacing.control) {
                 Divider()
-                if startsNewSession, state.quickDraft.isEmpty, !hasAttachments, !state.quickNeedsReview,
-                    let record = state.recoverableDrafts.first, deferredRecord != record.id {
-                    HStack {
-                        Text("\(record.destination.profileID ?? destinationName) · \(model.gatewaySettings.name) · \(record.destination.title)")
-                            .dockFont(.metadata).lineLimit(2)
-                        Button("Continue") { state.restoreQuickDraft(record) }.buttonStyle(.dockSecondary)
-                        Button("Start fresh") { deferredRecord = record.id }.buttonStyle(.dockLink)
-                    }.disabled(state.quickSending || state.quickPreparing > 0)
-                }
+                recoveryOffer
                 attachmentTray
                 HStack(alignment: .bottom, spacing: DockSpacing.control) {
                     attachmentMenu
@@ -179,6 +172,27 @@ struct EdgeQuickMessageView: View {
                     sendButton
                 }
                 .dockFont(.control)
+            }
+        }
+    }
+
+    @ViewBuilder private var recoveryOffer: some View {
+        if state.quickDraft.isEmpty, !hasAttachments, !state.quickNeedsReview {
+            let destination = state.captureRecord().destination
+            let drafts = state.recoverableDrafts
+            let match = drafts.first { $0.destination.key == destination.key }
+            if let record = match ?? (startsNewSession && destination.projectPath == nil ? drafts.first : nil),
+                deferredRecord != record.id {
+                VStack(alignment: .leading, spacing: 4) {
+                    let project = record.destination.projectPath.map { URL(fileURLWithPath: $0).lastPathComponent }
+                    Text([record.destination.profileID ?? destinationName, model.gatewaySettings.name,
+                          record.destination.title, project].compactMap { $0 }.joined(separator: " · "))
+                        .dockFont(.metadata).lineLimit(2)
+                    HStack {
+                        Button("Continue") { state.restoreQuickDraft(record) }.buttonStyle(.dockSecondary)
+                        Button("Start fresh") { deferredRecord = record.id }.buttonStyle(.dockLink)
+                    }
+                }.disabled(state.quickSending || state.quickPreparing > 0)
             }
         }
     }

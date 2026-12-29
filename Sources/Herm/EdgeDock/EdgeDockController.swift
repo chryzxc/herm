@@ -2194,7 +2194,7 @@ final class EdgeNotchState: ObservableObject {
     }
 
     var savedPrompts: [QuickDraftRecord] {
-        draftStore.savedPrompts(for: quickProfileID).sorted {
+        draftStore.savedPrompts(for: quickTarget?.profileID ?? quickProfileID).sorted {
             ($0.savedName ?? "") < ($1.savedName ?? "")
         }
     }
@@ -2252,7 +2252,7 @@ final class EdgeNotchState: ObservableObject {
         quickGatewayID = record.destination.gatewayID
         quickTarget = record.destination.session
         quickCreatedSession = record.destination.session
-        quickReplyTask = nil
+        if quickReplyTask?.session?.id != record.destination.sessionID { quickReplyTask = nil }
         quickProfileID = record.destination.profileID
         quickProjectPath = record.destination.projectPath
         quickDraft = record.text
@@ -2295,11 +2295,6 @@ final class EdgeNotchState: ObservableObject {
         quickNeedsReview = false
         quickProjectPath = path
         applyingDraft = false
-        if let saved = draftStore.records.first(where: {
-            $0.savedName == nil && $0.destination.key == captureRecord().destination.key
-        }) {
-            restoreQuickDraft(saved)
-        }
     }
 
     func captureWindow(completion: @escaping () -> Void = {}) {
@@ -2471,11 +2466,6 @@ final class EdgeNotchState: ObservableObject {
         quickSources = []
         quickNeedsReview = false
         applyingDraft = false
-        let key = captureRecord().destination.key
-        if target != nil, let record = recoverableDrafts.first(where: { $0.destination.key == key }) {
-            restoreQuickDraft(record)
-            quickReplyTask = task
-        }
         quickResult = nil
     }
 
