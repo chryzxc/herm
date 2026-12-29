@@ -157,7 +157,7 @@ struct AtlasPreview: View {
                     Group {
                         if let image { Image(decorative: image, scale: 2).resizable().scaledToFit() }
                         else if failed { Text("Image unavailable") }
-                        else { ProgressView() }
+                        else { DockLoadingIndicator() }
                     }.task(id: url) {
                         let decoded = await AttachmentThumbnailLoader.shared.image(at: url, maximumPixelSize: 1_040)
                         guard !Task.isCancelled else { return }
@@ -172,7 +172,7 @@ struct AtlasPreview: View {
                                 .font(.system(.body, design: .monospaced)).textSelection(.enabled)
                         case .binary: Text("Binary file. Use Quick Look on the shelf.")
                         case .missing: Text("File unavailable")
-                        case nil: ProgressView()
+                        case nil: DockLoadingIndicator()
                         }
                     }.task(id: url) {
                         let result = await ArtifactTextPreview.Content.load(url, gatewayPath: record.value,

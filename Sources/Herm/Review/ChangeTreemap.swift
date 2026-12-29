@@ -68,7 +68,15 @@ struct ChangeTreemap: View {
             .contentShape(Rectangle()).onTapGesture { point in
                 if let tile = tiles.first(where: { $0.rect.contains(point) }) { open(tile.file.id) }
             }
-            .accessibilityLabel("Files by change volume. Use the file list for keyboard navigation.")
+            .accessibilityLabel("Files by change volume")
+            .accessibilityActions {
+                ForEach(tiles.map(\.file)) { file in
+                    Button(file.id) { open(file.id) }
+                }
+            }
+            .accessibilityAction(named: "Open largest change") {
+                if let file = tiles.first?.file { open(file.id) }
+            }
         }
     }
 }

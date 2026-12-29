@@ -23,7 +23,7 @@ struct KnowledgeExplorer: View {
             } else {
                 VStack {
                     if nodes == nil && !failed {
-                        ProgressView("Loading knowledge…")
+                        DockLoadingIndicator("Loading knowledge…")
                     } else {
                         Text(failed ? "Knowledge unavailable for this profile." : "No knowledge reported for this profile.")
                         Button("Refresh") { reload() }.buttonStyle(.dockSecondary)

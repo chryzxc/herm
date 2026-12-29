@@ -53,6 +53,7 @@ struct AtlasComparison<First: View, Second: View>: View {
             }
             .frame(width: size.width, height: size.height)
             .clipped().contentShape(Rectangle())
+            .accessibilityAction(named: "Mark center of comparison") { mark(CGPoint(x: 0.5, y: 0.5)) }
             .onTapGesture { location in
                 guard size.width > 0, size.height > 0 else { return }
                 mark(CGPoint(x: location.x / size.width, y: location.y / size.height))

@@ -24,7 +24,7 @@ struct IntegrationMap: View {
             TextField("Find an app, toolset, skill or workflow", text: $search)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    if loading { ProgressView("Reading dependencies…") } else { content }
+                    if loading { DockLoadingIndicator("Reading dependencies…") } else { content }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }.dockFont(.body).dockPadding(20).frame(width: 640, height: 520)

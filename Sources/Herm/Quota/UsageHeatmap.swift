@@ -165,6 +165,10 @@ struct UsageHeatmap: View, Equatable {
                         }
                     }
                     .contentShape(Rectangle())
+                    .accessibilityLabel("Yearly activity")
+                    .accessibilityAction(named: "Open latest active day") {
+                        if let day = values.keys.filter({ $0 >= start && $0 <= Date() }).max() { open?(day) }
+                    }
                     .onTapGesture { point in
                         guard let index = UsageHeatmap.dayIndex(at: point, pitch: pitch, labelHeight: labelHeight),
                             let day = Calendar.current.date(byAdding: .day, value: index, to: start),

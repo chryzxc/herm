@@ -20,7 +20,7 @@ struct SkillTree: View {
                 Text(([root] + path).joined(separator: " → "))
             }
             if loading || model.inspecting {
-                ProgressView("Inspecting requirements…")
+                DockLoadingIndicator("Inspecting requirements…")
             } else if requirements.isEmpty {
                 Text("No structured requirements in the available preview. Other dependencies may apply.")
                     .foregroundStyle(Color.dockSecondaryText)

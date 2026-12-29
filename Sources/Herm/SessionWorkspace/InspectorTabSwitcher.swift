@@ -66,7 +66,7 @@ struct InspectorTabSwitcher: ViewModifier {
                     Text("↑ ↓ to cycle · Return to open · Esc to cancel").dockFont(.metadata)
                 }
                 .dockPadding(10).frame(width: 296)
-                .focusable().focused($focused).onAppear { focused = true }
+                .focusable().focusEffectDisabled().focused($focused).onAppear { focused = true }
                 .onKeyPress(.downArrow) { move(1); return .handled }
                 .onKeyPress(.upArrow) { move(-1); return .handled }
                 .onKeyPress(.return) {

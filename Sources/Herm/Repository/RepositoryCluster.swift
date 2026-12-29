@@ -32,7 +32,7 @@ struct RepositoryCluster: View {
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    if loading { ProgressView("Reading repository") }
+                    if loading { DockLoadingIndicator("Reading repository") }
                     switch lens {
                     case .tests: ReviewTestExplorer()
                     case .dependencies, .impact: sourceMap
