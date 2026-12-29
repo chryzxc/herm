@@ -33,6 +33,8 @@ struct ChatComposerView: View {
     @State private var isComposerFirstResponder = false
     @AppStorage(ComposerTypingSettings.followUpSuggestionsKey) private var followUpSuggestionsEnabled = true
     @State private var contextCaret = 0
+    @State private var convertedPaste: ComposerPasteRecovery?
+    @State private var galleryOpen = false
     @State private var inspectingContext: ChatContext?
     @State private var contextPreviewOwner: String?
     @State private var showingSavedPrompts = false
@@ -68,6 +70,8 @@ struct ChatComposerView: View {
             .onChange(of: model.composerDraftKey) { _, _ in
                 lostTurnConfirmation = nil
                 queueEdit = nil
+                convertedPaste = nil
+                galleryOpen = false
             }
             .onReceive(model.composerPresentationChanges) { _ in presentationRevision &+= 1 }
             .onReceive(model.$messages) { messages in
@@ -349,7 +353,6 @@ struct ChatComposerView: View {
 
                 if !queuedPrompts.isEmpty {
                     QueuedPromptList(model: model, prompts: queuedPrompts) { queueEdit = LocalPromptEdit($0) }
-                        .transition(DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion))
                         .dockPadding(.horizontal, 12)
                         .dockPadding(.vertical, 8)
                         .transition(DockMotion.composerTray(reduceMotion: reduceMotion))
@@ -358,6 +361,7 @@ struct ChatComposerView: View {
                 pausedChatTray(canRecover: canResumeLostTurn && model.sessionActionsReady)
 
                 if let quote = model.replyQuote {
+                    if quote.sourceID != nil { ComposerQuoteSource(model: model, quote: quote) }
                     ReplyQuoteChip(quote: quote, showsAuthor: false) { model.replyQuote = nil }
                         .dockPadding(.horizontal, 12)
                         .dockPadding(.vertical, 6)
@@ -399,7 +403,10 @@ struct ChatComposerView: View {
                                 onFirstResponderChanged: { isComposerFirstResponder = $0 },
                                 onDropFiles: stageAttachmentFiles,
                                 onPaste: {
-                                    if !NSEvent.modifierFlags.contains(.shift), model.stageLargePaste() { return true }
+                                    if !NSEvent.modifierFlags.contains(.shift), model.stageLargePaste(onConvert: { id, text in
+                                        convertedPaste = ComposerPasteRecovery(
+                                            id: id, text: String(text.prefix(131073)), draft: composer.text, caret: contextCaret)
+                                    }) { return true }
                                     return model.pasteImageFromPasteboard()
                                 },
                                 onFocusChanged: { focused in
@@ -465,13 +472,45 @@ struct ChatComposerView: View {
                         .clipped()
                     }
 
-                    if !model.pendingImages.isEmpty {
+                    if let index = composer.historyIndex { ComposerRecallImages(model: model, index: index) }
+                    if let paste = convertedPaste, let context = model.attachedContexts.first(where: { $0.id == paste.id }) {
+                        HStack {
+                            Text(verbatim: String(paste.text.prefix(200))).dockFont(.metadata).lineLimit(2)
+                            if paste.text.utf8.count <= 128 * 1024 && paste.draft == composer.text {
+                                Button("Keep editable") {
+                                    guard composer.text == paste.draft, let insertion = paste.insertion,
+                                        model.attachedContexts.contains(where: { $0.id == paste.id }) else { return }
+                                    composer.pendingCaret = insertion.caret
+                                    composer.text = insertion.text
+                                    model.removeAttachedContext(context)
+                                    convertedPaste = nil
+                                    model.requestComposerFocus()
+                                }.buttonStyle(.dockSecondary)
+                            }
+                        }
+                    }
+                    if model.pendingImages.count > 1 {
+                        HStack {
+                            Button(galleryOpen ? "Collapse images" : "Gallery (\(model.pendingImages.count))") {
+                                withAnimation(DockMotion.disclosure(reduceMotion: reduceMotion)) { galleryOpen.toggle() }
+                            }.buttonStyle(.dockSecondary)
+                            if !galleryOpen {
+                                HStack(spacing: -12) {
+                                    ForEach(model.pendingImages.prefix(4)) { image in
+                                        image.composerThumbnail(maximumPixelSize: 96).frame(width: 36, height: 36)
+                                    }
+                                }
+                                ForEach(model.pendingImages) { ComposerImagePreparation(image: $0) }
+                            }
+                        }
+                    }
+                    if !model.pendingImages.isEmpty && (galleryOpen || model.pendingImages.count == 1) {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(model.pendingImages) { image in
                                     HStack(spacing: 6) {
                                         image.composerThumbnail(maximumPixelSize: 96)
-                                            .frame(width: 32, height: 32)
+                                            .frame(width: galleryOpen ? 84 : 32, height: galleryOpen ? 84 : 32)
                                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                             .overlay {
                                                 if model.extractingImageTextIDs.contains(image.id) {
@@ -479,11 +518,13 @@ struct ChatComposerView: View {
                                                         "Reading image text")
                                                 }
                                             }
-                                        ComposerAttachmentRemoveButton(label: "Remove image") {
+                                        ComposerImagePreparation(image: image)
+                                        ComposerAttachmentRemoveButton(label: "Remove \(image.fileName)") {
                                             model.removePendingImage(image)
                                         }
                                     }
                                     .composerAttachment()
+                                    .transition(DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion))
                                     .contextMenu {
                                         Button("Add Text from Image to Message", icon: .textT) {
                                             Task { await model.stageText(from: image) }

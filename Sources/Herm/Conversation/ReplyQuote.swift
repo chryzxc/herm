@@ -6,6 +6,9 @@ import SwiftUI
 struct ReplyQuote: Equatable, Codable, Sendable {
     let author: String
     let snippet: String
+    var sourceID: UUID?
+    var selection: String?
+    var note: String?
 
     private static let marker = "> ↩ "
     private static let snippetLimit = 140
@@ -27,7 +30,10 @@ struct ReplyQuote: Equatable, Codable, Sendable {
         self.snippet = snippet
     }
 
-    func composing(_ body: String) -> String { "\(Self.marker)\(author): \(snippet)\n\n\(body)" }
+    func composing(_ body: String) -> String {
+        let reply = [note ?? "", body].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return "\(Self.marker)\(author): \(snippet)\n\n\(reply)"
+    }
 
     /// The quote and remaining body when `text` starts with a reply line.
     static func split(_ text: String) -> (quote: ReplyQuote, body: String)? {

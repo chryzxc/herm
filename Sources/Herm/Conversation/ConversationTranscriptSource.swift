@@ -764,10 +764,13 @@ extension ConversationTranscriptSource {
     }
 
     private func reply(to message: ChatMessage, selection: String? = nil) {
-        model.replyQuote = ReplyQuote(
+        var quote = ReplyQuote(
             author: message.botDisplayName ?? bots.botsByID[message.botProfileID ?? model.activeBotProfileID ?? ""]?
                 .name ?? "Herm",
             text: selection ?? GenerativeUIIntegration.readableText(message), isSelection: selection != nil)
+        quote.sourceID = message.id
+        quote.selection = selection
+        model.replyQuote = quote
     }
 
     func perform(_ kind: ConversationMessageActionKind, target: MessageNavigatorTarget) {
