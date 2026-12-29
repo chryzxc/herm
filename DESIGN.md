@@ -2706,6 +2706,10 @@ per-gateway and All gateways orders, including VoiceOver adjustments.
 The picker replaces the list in the same area and
 filters by agent. Keep a selected agent visible with a clear action across views.
 The rail replaces both inline presentations. Show Needs you above the menu only for actionable requests.
+Stack live requests by urgency across connected gateways. The collapsed stack names the highest priority
+reason; opening it reveals that child first. Emphasize a new count once unless Reduce Motion is on.
+Next decision cycles through live rows. Confirm the remote host before navigating, recheck the destination
+and never submit a reply or decision. Opening one item leaves the other requests in place.
 Use a filled amber warning triangle and a matching count beside Needs you. Align request avatars under the triangle and titles under the heading. Keep the reason and agent on a separate line. Leave space around the divider above the view menu.
 
 In Agents & Groups, mix folders, rooms, and agents at the top level per gateway.

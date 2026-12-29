@@ -3,6 +3,17 @@ import Testing
 @testable import Herm
 
 struct SidebarInboxTests {
+    @Test func nextDecisionUsesOnlyLiveScopedDestinations() {
+        let owner = ProfileScopedID(profileID: "sample", resourceID: "session")
+        let a = GatewaySessionReference(gatewayID: "first", session: owner)
+        let b = GatewaySessionReference(gatewayID: "second", session: owner)
+        #expect(SidebarDecisionOrder.next(in: [a, b], after: a) == b)
+        #expect(SidebarDecisionOrder.next(in: [a, b], after: b) == a)
+        #expect(SidebarDecisionOrder.next(in: [b], after: a) == b)
+        #expect(SidebarDecisionOrder.next(in: [a], after: a) == nil)
+        #expect(SidebarDecisionOrder.next(in: [], after: b) == nil)
+    }
+
     @Test func doneRequiresReadIdleHistoryAndDropsFreshActivity() {
         let seen = Date()
         func includes(_ updated: Date, idle: Bool = true, unread: Bool = false, snoozed: Bool = false) -> Bool {

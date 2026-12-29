@@ -2350,6 +2350,23 @@ struct SessionNavQueue: View, Equatable {
     }
 
     @State private var attentionExpanded = true
+    @State private var decisionConfirmation: Decision?
+
+    private struct Decision: Identifiable {
+        let id: GatewaySessionReference
+        let session: HermesSession
+        let status: SidebarSessionStatus
+        let settings: GatewayConnectionSettings
+        let epoch: Int
+
+        var host: String? {
+            switch settings.mode {
+            case .local: "This Mac"
+            case .ssh: settings.sshDestination.host
+            case .remote, .cloud: URL(string: settings.remoteURL)?.host
+            }
+        }
+    }
 
     private var chatProfile: String? {
         if let gateway = selectedRemoteGateway { return profileScope(for: gateway).profileID }
@@ -2357,33 +2374,79 @@ struct SessionNavQueue: View, Equatable {
         return selectedBot?.id ?? sidebarSnapshot.inputs.profileScopeID ?? "default"
     }
 
-    @ViewBuilder private func attentionSection(style: DockThemePalette, request: SidebarLiveRequest?) -> some View {
+    private func decisions(_ request: SidebarLiveRequest?) -> [Decision] {
         let snapshot = sidebarSnapshot
         let active = liveSidebarStatus(.needsYou, gatewayID: primaryGatewayID, request: request)
         let inventory = SessionSidebarFilterInventory(
             inputs: snapshot.inputs, unreadSessions: [],
             confirmedAttention: active?.attention ?? [:], confirmedRunning: [], activeProfileID: model.sessionProfileID
         )
-        let local = inventory.attentionRows(snapshot.unreadInventory.sessions)
-        let peers = connectedAttentionGateways.map { gateway in
+        var rows = inventory.attentionRows(snapshot.unreadInventory.sessions).map { session in
+            let owner = ProfileScopedID(profileID: session.profileID ?? snapshot.inputs.profileScopeID ?? "default",
+                resourceID: session.id)
+            return Decision(id: .init(gatewayID: primaryGatewayID, session: owner), session: session,
+                status: inventory.status(for: session), settings: model.gatewaySettings, epoch: model.botSelectionConnectionEpoch)
+        }
+        for gateway in connectedAttentionGateways {
             let live = liveSidebarStatus(.needsYou, gatewayID: gateway.id, request: request)
             let prompts = (live?.attention ?? [:]).merging(gateway.sidebarPrompts) { _, new in new }
-            return (gateway, remoteFilterRows(.needsYou, gateway: gateway, attention: prompts), prompts)
+            for session in remoteFilterRows(.needsYou, gateway: gateway, attention: prompts) {
+                guard let status = prompts[sidebarOwner(of: session)] else { continue }
+                rows.append(Decision(id: gateway.reference(for: session), session: session, status: status,
+                    settings: gateway.settings, epoch: gateway.model.botSelectionConnectionEpoch))
+            }
         }
-        let count = local.count + peers.reduce(0) { $0 + $1.1.count }
-        if count > 0 {
-            SessionAttentionSection(count: count, expanded: $attentionExpanded, style: style) {
-                ForEach(local, id: \.[sidebarSection: "attention"]) { session in
-                    attentionRow(
-                        session, status: inventory.status(for: session), gateway: nil, style: style)
+        var unique = Set<GatewaySessionReference>()
+        return rows.filter { $0.status.requiresInput && unique.insert($0.id).inserted }.sorted {
+            SessionAttentionPolicy.priority($0.status) > SessionAttentionPolicy.priority($1.status)
+        }
+    }
+
+    private func openDecision(_ target: Decision) {
+        guard let current = decisions(sidebarLiveRequest).first(where: { $0.id == target.id }),
+            current.epoch == target.epoch, current.settings == target.settings, current.status == target.status
+        else { return }
+        if current.id.gatewayID == primaryGatewayID {
+            onSelectSession(current.session)
+        } else if let peer = gatewayWorkspaces.workspace(current.id.gatewayID), peer.reachability == .connected {
+            onSelectGatewaySession(peer, current.session)
+        }
+    }
+
+    private func requestDecision(_ target: Decision) {
+        if target.settings.mode == .local { openDecision(target) }
+        else { decisionConfirmation = target }
+    }
+
+    @ViewBuilder private func attentionSection(style: DockThemePalette, request: SidebarLiveRequest?) -> some View {
+        let rows = decisions(request)
+        let current = gatewaySession ?? activeSessionID.map {
+            GatewaySessionReference(gatewayID: primaryGatewayID,
+                session: .init(profileID: model.sessionProfileID ?? model.profileScopeID ?? "default", resourceID: $0))
+        }
+        let next = SidebarDecisionOrder.next(in: rows.filter { $0.host != nil }.map(\.id), after: current)
+        if let first = rows.first {
+            SessionAttentionSection(count: rows.count, expanded: $attentionExpanded, style: style,
+                priorityReason: first.status.label, destinations: rows.map(\.id)) {
+                ForEach(rows) { item in
+                    attentionRow(item, style: style)
                 }
-                ForEach(peers, id: \.0.id) { gateway, rows, prompts in
-                    ForEach(rows, id: \.[sidebarSection: "attention"]) { session in
-                        attentionRow(
-                            session, status: prompts[sidebarOwner(of: session)] ?? .needsInput,
-                            gateway: gateway, style: style)
-                    }
+            }
+            .onDisappear { decisionConfirmation = nil }
+            .confirmationDialog("Open chat on \(decisionConfirmation?.host ?? "unknown host")?",
+                isPresented: Binding(get: { decisionConfirmation != nil }, set: { if !$0 { decisionConfirmation = nil } }),
+                titleVisibility: .visible, presenting: decisionConfirmation
+            ) { target in
+                Button("Open \(target.session.displayTitle)") { openDecision(target) }
+                Button("Cancel", role: .cancel) {}
+            }
+            if attentionExpanded, let target = rows.first(where: { $0.id == next }) {
+                Button("Next decision · \(target.host ?? "Host unavailable")") {
+                    requestDecision(target)
                 }
+                .buttonStyle(.dockLink).disabled(target.host == nil).lineLimit(1)
+                .help("\(target.session.displayTitle) · \(target.settings.name)")
+                .dockPadding(.bottom, 4)
             }
         }
     }
@@ -2392,20 +2455,21 @@ struct SessionNavQueue: View, Equatable {
         gatewayWorkspaces.workspaces.filter { $0.reachability == .connected }
     }
 
-    private func attentionRow(
-        _ session: HermesSession, status: SidebarSessionStatus,
-        gateway: SecondaryGatewayWorkspace?, style: DockThemePalette
-    ) -> some View {
+    private func attentionRow(_ target: Decision, style: DockThemePalette) -> some View {
+        let session = target.session
+        let status = target.status
+        let gateway = gatewayWorkspaces.workspace(target.id.gatewayID)
         let roster = gateway?.bots ?? botMode
         let owner = session.profileID ?? gateway?.model.profileScopeID ?? model.profileScopeID ?? "default"
         let bot = roster.botsByID[owner]
         let reason = status == .needsApproval ? "Approval required" : status.label
         return SessionAttentionRow(
-            title: session.displayTitle, reason: reason, owner: bot?.name ?? owner,
+            title: session.displayTitle, reason: reason, owner: "\(bot?.name ?? owner) · \(target.settings.name)",
             bot: bot, avatar: bot.flatMap { roster.avatarImages[$0.id] }, style: style
         ) {
-            if let gateway { onSelectGatewaySession(gateway, session) } else { onSelectSession(session) }
+            requestDecision(target)
         }
+        .disabled(target.host == nil)
     }
 
     private var sidebarLiveRequest: SidebarLiveRequest? {
