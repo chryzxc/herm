@@ -52,7 +52,9 @@ struct ChangeTreemap: View {
                     context.fill(Path(parts.slice), with: .color(addition))
                     context.fill(Path(parts.remainder), with: .color(deletion))
                     guard box.width > 56, box.height > 36 else { continue }
-                    let name = (file.id as NSString).lastPathComponent
+                    let fullName = (file.id as NSString).lastPathComponent
+                    let capacity = max(4, Int((box.width - 12) / 7))
+                    let name = fullName.count > capacity ? String(fullName.prefix(capacity - 1)) + "…" : fullName
                     let label = Text("\(name)\n+\(file.added)  −\(file.removed)").font(.caption).monospacedDigit()
                     var local = context
                     local.clip(to: Path(box))
