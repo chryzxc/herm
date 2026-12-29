@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
-import SwiftTerm
+
+protocol WorkspaceTerminalResponder: AnyObject {}
 
 /// Window-local landmarks, also used when a picker outlives its source control.
 struct WorkspaceRegion: NSViewRepresentable {
@@ -68,7 +69,7 @@ struct WorkspaceRegion: NSViewRepresentable {
             (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return false }
         var responder = window.firstResponder
         while let next = responder {
-            if next is TerminalView { return false }
+            if next is WorkspaceTerminalResponder { return false }
             responder = next.nextResponder
         }
         return true
