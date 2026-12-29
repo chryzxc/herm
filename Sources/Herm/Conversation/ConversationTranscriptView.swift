@@ -34,6 +34,7 @@ struct ConversationTranscriptView: View, Equatable {
     @StateObject var source: ConversationTranscriptSource
     /// Message a jump just landed on; shown with a brief spotlight so it is easy to find.
     @State private var spotlightMessageID: UUID?
+    @State private var historyReview: ConversationHistoryReview?
     var coordinator: ConversationTranscriptCoordinator { source.coordinator }
     private let themeRevision: Int
     private let searchPresented: Bool
@@ -264,8 +265,20 @@ struct ConversationTranscriptView: View, Equatable {
                             sessionID: snapshot.sessionID ?? "", isSearchPresented: $isShowingMessageSearch,
                             showsMap: showsMap, isLoadingHistory: snapshot.context.historyLoading,
                             searchHistory: { try await model.searchTranscript($0) },
+                            reviewHistory: snapshot.isPreview || snapshot.sessionID == nil ? nil : {
+                                guard model.sessionID == snapshot.sessionID, model.sessionTranscriptPreview == nil
+                                else { return }
+                                historyReview = ConversationHistoryReview(
+                                    owner: WorkspaceIdentity.session(model), messages: model.messages,
+                                    streamingID: model.streamingMessageIDForPresentation)
+                            },
                             onSelect: { jumpToMessage($0, proxy: proxy) }
                         )
+                        .popover(item: $historyReview) { review in
+                            historyPanel(review, proxy: proxy)
+                        }
+                        .onChange(of: snapshot.layoutSessionID) { _, _ in historyReview = nil }
+                        .onDisappear { historyReview = nil }
                         .frame(width: 286, height: viewport.size.height)
                         .dockPadding(.leading, 24)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -325,6 +338,19 @@ struct ConversationTranscriptView: View, Equatable {
             coordinator.onScrollToBottom = nil
             source.suspend()
         }
+    }
+
+    private func historyPanel(_ review: ConversationHistoryReview, proxy: ScrollViewProxy) -> some View {
+        ConversationTimeMachine(frames: review.frames, initial: review.frames.count - 1, tileStyle: .dockHover) { id in
+            guard review.owner == WorkspaceIdentity.session(model), model.sessionTranscriptPreview == nil,
+                jumpToPinnedMessage(id, proxy: proxy)
+            else { return false }
+            historyReview = nil
+            isShowingMessageSearch = false
+            return true
+        }
+        .id(review.id).buttonStyle(.dockSecondary).dockFont(.body).foregroundStyle(Color.dockPrimaryText)
+        .dockPadding(16).frame(width: 620, height: 540).dockMenuSurface()
     }
 
     private func reset() {

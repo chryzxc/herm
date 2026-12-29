@@ -4995,6 +4995,14 @@ Below a finished reply, Turn summary discloses the reported duration, model,
 tools, changed paths, last test result and token delta. Omit unknown fields and
 the entire disclosure when there is no receipt. Do not infer tests from prose.
 
+The clock in Find a message opens Time Machine. Scrub loaded, finished messages
+in transcript order. The filmstrip uses recorded images or text and output excerpts.
+Compare from here holds one message beside the selected chat, agents, tools, files
+and outputs. Missing fields mean not recorded, not unchanged. Go to turn jumps by
+the original message ID within its owning workspace. Failure traces distinguish
+reported errors and explicit launch dependencies from possible explanations.
+The review never runs commands, reloads file contents or reconstructs snapshots.
+
 File delivery rows use a Download icon and keep Open and Open diff labeled.
 
 Hermes connection, MCP setup, and catalog install cards appear at the transcript tail while their operation is open. Restore pending operations from the owning session and accept newer snapshots for the same operation. Browser authorization opens only from a card action. Use the same callout, status capsule, and action footer as approval and clarification cards. Name the app in the title for a single sign-in. Show the proposed action and target under the setup header for MCP and catalog requests. Setup choices use the same outlined rows as clarification choices, and decision buttons stack when the pane is narrow. Keep the command or server host visible for review, place supporting diagnostics under Technical details, and keep labels visible above secure fields as the user types. Saved tool results use compact read-only cards alongside the turn’s activity. Add the shared micro spacing above and below each saved tool result. Guided setup uses the same callout treatment, including a skip action when a Hermes Desktop preset or tour needs a different host.
