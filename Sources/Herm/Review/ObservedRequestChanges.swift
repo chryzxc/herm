@@ -63,7 +63,9 @@ final class ObservedRequestChanges: ObservableObject {
                 }
                 let afterHead = await RepositoryService.runGit(path: baseline.path, arguments: ["rev-parse", "HEAD"])
                 guard generations[baseline.origin.sessionKey] == token, !patches.isEmpty,
-                    afterHead.output == head, before == (await RepositoryComparisonService.fingerprint(baseline.path))
+                    afterHead.exitCode == 0, afterHead.output == head,
+                    before == (await RepositoryComparisonService.fingerprint(baseline.path)),
+                    generations[baseline.origin.sessionKey] == token
                 else { return }
                 comparisons.append(
                     ObservedRequestComparison(
@@ -85,6 +87,8 @@ final class ObservedRequestChanges: ObservableObject {
         else { return nil }
         let fingerprint = await RepositoryComparisonService.fingerprint(saved.path)
         let head = await RepositoryService.runGit(path: saved.path, arguments: ["rev-parse", "HEAD"])
-        return fingerprint == saved.fingerprint && head.output == saved.head ? saved : nil
+        guard head.exitCode == 0, head.output == saved.head, fingerprint == saved.fingerprint,
+            GatewayConnectionStore.isLocalBackend, comparisons.contains(where: { $0.id == saved.id }) else { return nil }
+        return saved
     }
 }
