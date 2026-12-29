@@ -8,6 +8,7 @@ struct OutgoingMessageMotion: ViewModifier {
     func body(content: Content) -> some View {
         content.offset(y: entering && sending && !reduceMotion ? 12 : 0)
             .onAppear {
+                guard sending, entering, !reduceMotion else { return }
                 withAnimation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.18)) { entering = false }
             }
     }
