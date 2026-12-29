@@ -14,6 +14,7 @@ enum SessionSubagentArchive {
         let id = UUID()
         let rows: [SessionTraceRow]
         let partial: Bool
+        var messages: [(author: String, text: String)] = []
     }
 
     static func load(_ key: Key, client: HermesRPCClientProtocol) async throws -> Page {
@@ -54,6 +55,10 @@ enum SessionSubagentArchive {
                     outcome: message.isError ? "Error" : "Reported activity", result: message.text)
             ]
         }
-        return Page(rows: rows, partial: raw.count >= limit)
+        let messages = restored.messages.compactMap { message -> (String, String)? in
+            guard message.hasBodyText, message.systemEvent == nil, message.kanbanNotice == nil else { return nil }
+            return (message.role == .user ? "Request" : "Worker", DockModel.safeUserDiagnostic(message.text))
+        }
+        return Page(rows: rows, partial: raw.count >= limit, messages: messages)
     }
 }

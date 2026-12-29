@@ -3,13 +3,15 @@ import SwiftUI
 extension SessionSubagentJournalProjection.Group {
     init(_ worker: HermesSubagent, connected: Bool) {
         self.init(worker)
-        if !connected && (self == .running || self == .waiting) { self = .notCurrent }
+        if !connected && (self == .running || self == .waiting || self == .blocked) { self = .notCurrent }
     }
 
     var marker: (icon: Ph, color: Color) {
         switch self {
         case .running: (.pulse, .dockInfo)
         case .failed: (.warningCircle, .dockDestructive)
+        case .blocked: (.warningCircle, .dockWarning)
+        case .cancelled, .interrupted: (.x, .dockSecondaryText)
         case .waiting: (.clock, .dockWarning)
         case .notCurrent: (.question, .dockSecondaryText)
         case .finished: (.checkCircle, .dockSuccess)
@@ -31,7 +33,7 @@ struct SessionWorkerTimeline {
                 end = completion
             } else if group == .running {
                 end = now
-            } else if group == .finished || group == .failed,
+            } else if group == .finished || group == .failed || group == .cancelled || group == .interrupted,
                 let duration = worker.durationSeconds, duration.isFinite, duration >= 0
             {
                 end = start.addingTimeInterval(duration)
@@ -59,6 +61,7 @@ struct SessionSubagentMap: View {
     let listHeight: CGFloat?
     let select: (String) -> Void
     @State private var filter: Status?
+    @State private var showsNetwork = false
 
     private func status(_ worker: HermesSubagent) -> Status { Status(worker, connected: connected) }
 
@@ -76,6 +79,12 @@ struct SessionSubagentMap: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     statusMenu(category, count: visible.count)
+                    Button { showsNetwork = true } label: {
+                        DockIcon(.usersThree, size: 15, color: .dockSecondaryText)
+                            .frame(width: 28, height: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.dockHover).help("Agent network").accessibilityLabel("Agent network")
+                    .popover(isPresented: $showsNetwork) { network }
                     Spacer(minLength: 4)
                     if let domain = timeline.domain {
                         Text("\(time(domain.start)) – \(time(domain.end))")
@@ -108,6 +117,23 @@ struct SessionSubagentMap: View {
             }
         }
         .onChange(of: category) { _, value in filter = value }
+    }
+
+    private var network: some View {
+        let nodes = workers.map { worker in
+            SessionConstellation.Node(
+                id: worker.id, title: DockModel.safeUserDiagnostic(SessionSubagentJournalProjection.title(worker)),
+                status: status(worker).title, parent: worker.parentID, call: worker.spawnCallID)
+        }
+        return ScrollView {
+            SessionConstellation(nodes: nodes) { id in
+                filter = nil
+                select(id)
+                showsNetwork = false
+            }
+            .buttonStyle(.dockHover).dockFont(.body).dockPadding(14)
+        }
+        .frame(width: 380, height: 340).dockMenuSurface()
     }
 
     private func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .standard) }
