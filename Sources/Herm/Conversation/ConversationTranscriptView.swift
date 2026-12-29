@@ -8,6 +8,10 @@ extension EnvironmentValues {
     @Entry var fitsTranscriptHeight = false
 }
 
+extension Notification.Name {
+    static let preserveWorkspaceReader = Notification.Name("Herm.preserveWorkspaceReader")
+}
+
 /// The production transcript container is also mounted by native scroll fixtures.
 struct ConversationTranscriptView: View, Equatable {
     let model: DockModel
@@ -307,6 +311,9 @@ struct ConversationTranscriptView: View, Equatable {
         }
         .onChange(of: hostVisible) { _, visible in
             if visible { source.resume() } else { source.suspend() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .preserveWorkspaceReader, object: model)) { _ in
+            if hostVisible { coordinator.preservePositionForResize() }
         }
         .onChange(of: hostResizing) { _, resizing in
             if resizing {

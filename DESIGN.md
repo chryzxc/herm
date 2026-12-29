@@ -5293,6 +5293,18 @@ container and do not insert a status row above it.
 
 #### Split session panes
 
+The icon rail keeps the selected destination when the Chats list collapses.
+Workspace overview groups loaded chats by gateway identity. Filter by state,
+host, reported model or a mounted branch; follow the current project and chat
+back to its open preview. Recent destinations keep their original gateway.
+Drag one tile onto another to compare them without acknowledging unread replies,
+or select tiles in their menus and choose a fitting column diagram. Existing
+splits offer numbered tab and column targets instead of replacing drafts.
+Restore last layout resolves saved identities against loaded chats only, skipping
+missing or detached chats. It restores no terminal and holds queued prompts.
+The divider menu locks one reference width; the readable minimum wins on resize.
+Double-click unlocks and equalizes. Inspector reflow preserves the visible row.
+
 Chat can split into up to three equal, flat columns separated by 1pt themed dividers.
 Every column is a tab group of sessions, and exactly one column is active. The
 active column renders the main conversation with the full header (title and

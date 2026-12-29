@@ -187,6 +187,10 @@ struct SessionNavRail: View {
     let isDockedWindow: Bool
     let onFullscreenToggle: () -> Void
     let onOpenWindow: (() -> Void)?
+    var chatList: Binding<Bool>?
+    var overview: ((@escaping () -> Void) -> AnyView)?
+    @State private var showingOverview = false
+    @State private var overviewOrigin = WorkspaceFocusReturn()
 
     var body: some View {
         let style = DockThemePalette(theme: dockThemeStore.selectedThemeID)
@@ -216,6 +220,21 @@ struct SessionNavRail: View {
                             model: model, control: controlCenter, store: workspaceStore,
                             isSelected: isChatsActive, style: style, action: onOpenChats
                         )
+                    }
+                    if let overview {
+                        destination("Workspace overview", icon: .squaresFour, isSelected: showingOverview, style: style) {
+                            overviewOrigin.capture()
+                            showingOverview.toggle()
+                        }
+                        .dockPopover(isPresented: $showingOverview, arrowEdge: .trailing) {
+                            overview { showingOverview = false }.onDisappear { overviewOrigin.restore() }
+                        }
+                    }
+                    if let chatList {
+                        destination(
+                            chatList.wrappedValue ? "Expand navigation" : "Collapse to icon rail",
+                            icon: .sidebarSimple, isSelected: false, style: style
+                        ) { chatList.wrappedValue.toggle() }
                     }
                     ForEach(dragOrder ?? orderedPins) { item in
                         let isDragging = draggingItem == item

@@ -1,0 +1,25 @@
+import Foundation
+import Testing
+@testable import Herm
+
+struct NavigatorLayoutTests {
+    @Test func restoreDropsMissingColumnsWithoutConfusingHosts() {
+        let first = NavigatorLayout.Key(gateway: "west", profile: nil, session: "a")
+        let second = NavigatorLayout.Key(gateway: "east", profile: nil, session: "a")
+        let third = NavigatorLayout.Key(gateway: "west", profile: "work", session: "b")
+        let layout = NavigatorLayout(
+            columns: [[first], [second], [third]], selections: [first, second, third], active: 2, shares: [0.2, 0.4, 0.4])
+        let resolved = layout.resolved(available: [second, third])
+        #expect(resolved.columns == [[second], [third]])
+        #expect(resolved.shares == [0.5, 0.5])
+        #expect(resolved.active == 1)
+        #expect(layout.resolved(available: []).columns.isEmpty)
+    }
+
+    @Test func lockedWidthYieldsToNeighbors() {
+        let wide = NavigatorLayout.fit([0.5, 0.5], width: 1000, minimum: 280, lock: (0, 420))
+        #expect(wide.first == 0.42)
+        let narrow = NavigatorLayout.fit(wide, width: 560, minimum: 280, lock: (0, 420))
+        #expect(narrow == [0.5, 0.5])
+    }
+}

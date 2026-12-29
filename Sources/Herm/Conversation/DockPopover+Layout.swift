@@ -544,6 +544,23 @@ extension DockPopover {
         }
     }
 
+    func revealNavigatorPreview(_ id: UUID) {
+        guard let conversation = commandPanes.commandConversation else { return }
+        let key = WorkspaceIdentity.session(conversation)
+        let tabs = SessionMessageTabs.shared
+        guard tabs.workspace(key).tabs.contains(where: { $0.id == id && $0.content.navigatorTitle != nil }) else { return }
+        inspectorScope = .session
+        tabs.select(id, in: key)
+        ensureInspectorPanelVisible()
+    }
+
+    private func navigator(close: @escaping () -> Void) -> AnyView {
+        AnyView(WorkspaceNavigator(
+            panes: commandPanes, primary: workspaceModel, gateways: gatewayWorkspaces, projects: workspaceStore,
+            canSplit: !isNarrowLayout, hideInspector: { if inspectorPanelIsVisible { toggleInspectorPanel() } },
+            reveal: revealNavigatorPreview, close: close))
+    }
+
     var sessionNavRail: some View {
         let isBotsActive = fullscreenSurface == .bots
         return SessionNavRail(
@@ -592,7 +609,10 @@ extension DockPopover {
             },
             isDockedWindow: usesWindowChrome,
             onFullscreenToggle: toggleFullscreen,
-            onOpenWindow: onOpenWindow
+            onOpenWindow: onOpenWindow,
+            chatList: showsChatsPanel && !isNarrowLayout ? chatListCollapsed : nil,
+            overview: gatewayChatWorkspace != nil || (fullscreenSurface == .conversation && sessionWorkspaceMode == .chat)
+                ? navigator : nil
         )
         .underTitlebar(titlebarInset, separator: false)
         .task(id: isWorkspaceVisible && hostPresentation.isVisible) {
