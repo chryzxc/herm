@@ -15,9 +15,7 @@ struct CheckPipeline: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Declared job dependencies at the PR head · literal needs only").dockFont(.metadata)
                 if edges.isEmpty { Text("No verified local dependency edges available.").dockFont(.metadata) }
-                ForEach(edges, id: \.self) { edge in
-                    Text("\(edge.needs) → \(edge.job) · \(edge.source)").textSelection(.enabled)
-                }
+                WorkflowGraph(edges: edges)
                 Divider()
                 Text("Reported checks · \(String(record.headRevision?.prefix(10) ?? "unknown"))").dockFont(.metadata)
                 ForEach(record.checks) { check in
