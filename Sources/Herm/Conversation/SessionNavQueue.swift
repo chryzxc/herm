@@ -117,6 +117,7 @@ struct SessionNavQueue: View, Equatable {
     @State private var folderRenames: [String: String] = [:]
     @State private var sessionSearchQuery = ""
     @State private var loadingOlderRecents: SessionRecentsType?
+    @State private var pointerOrder: [SessionRecentsType: [GatewaySidebarSession.ID]] = [:]
     private struct Search: Equatable, Sendable {
         let query: String
         let primary: SessionSidebarSearch.Request?
@@ -3184,14 +3185,23 @@ struct SessionNavQueue: View, Equatable {
                     style: style, loading: list.refreshing
                 )
                 .dockPadding(.leading, 12)
-            } else if additional.isEmpty || count == 0 {
+            } else if count == 0 {
                 conversationRows(
                     primary, type: type, statuses: statuses, style: style)
             } else {
-                combinedRows(
-                    GatewaySidebarSession.merge(
-                        primary: primary, additional: additional, limit: limit),
-                    statuses: statuses, style: style)
+                let held = pointerOrder[type]
+                let rows = GatewaySidebarSession.merge(
+                    primary: primary, additional: additional, limit: held == nil ? limit : nil)
+                let visible = GatewaySidebarSession.preservingOrder(held, in: rows, limit: limit)
+                VStack(spacing: 0) {
+                    if additional.isEmpty {
+                        conversationRows(visible.map(\.session), type: type, statuses: statuses, style: style)
+                    } else {
+                        combinedRows(visible, statuses: statuses, style: style)
+                    }
+                }
+                .onHover { inside in pointerOrder[type] = inside ? visible.map(\.id) : nil }
+                .onDisappear { pointerOrder[type] = nil }
             }
             if hasConversationOverflow(count) {
                 conversationExpansionButton(type: type, count: count, primaryCount: primary.count)
