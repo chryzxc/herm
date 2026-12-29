@@ -167,6 +167,10 @@ final class AgentBrowser: ObservableObject, BrowserReviewHost {
         let type: String, message: String, defaultPrompt: String
     }
     let reviewPins = BrowserReviewPins()
+    @Published var visualFactor: CGFloat = 1
+    var reviewMetrics: BrowserPreviewMetrics? {
+        lastFrame.map { BrowserPreviewMetrics(css: $0.css, panel: panelSize, factor: visualFactor) }
+    }
     var reviewOwner: BrowserReviewPins.Owner? {
         guard let model, owns(model), let key = model.browserSessionKey, let page = shownPage(session: key.sessionID)
         else { return nil }
@@ -1339,6 +1343,13 @@ enum AgentPageEvent: Equatable {
 
 /// Live view of the agent browser: draws screencast frames and forwards input as CDP events.
 final class AgentBrowserCanvas: NSView {
+    var visualFactor: CGFloat = 1 {
+        didSet {
+            guard oldValue != visualFactor else { return }
+            page.frame = pageRect
+            positionCursor()
+        }
+    }
     var surfaceVisible = true { didSet { if surfaceVisible != oldValue { updateViewing() } } }
     var isHostResizing = false {
         didSet {
@@ -1684,7 +1695,7 @@ final class AgentBrowserCanvas: NSView {
     /// Fit the page into the panel, never scaled above 1 CSS px per point; top-centred.
     var pageRect: CGRect {
         guard cssSize.width > 0, cssSize.height > 0 else { return bounds }
-        let scale = min(1, bounds.width / cssSize.width, bounds.height / cssSize.height)
+        let scale = BrowserPreviewMetrics(css: cssSize, panel: bounds.size, factor: visualFactor).scale
         let size = CGSize(width: cssSize.width * scale, height: cssSize.height * scale)
         let backingScale = window?.backingScaleFactor ?? 2
         let x = (((bounds.width - size.width) / 2) * backingScale).rounded() / backingScale
@@ -1949,6 +1960,7 @@ private struct AgentCanvasView: NSViewRepresentable {
         if hostResizing { nsView.isHostResizing = true }
         nsView.surfaceVisible = hostVisible
         nsView.browser = browser
+        nsView.visualFactor = browser.visualFactor
         if !hostResizing { nsView.isHostResizing = false }
     }
     static func dismantleNSView(_ nsView: AgentBrowserCanvas, coordinator: ()) {

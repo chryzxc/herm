@@ -122,7 +122,8 @@ struct BrowserAnnotationIsolationTests {
         #expect(staged.body.contains("Align with the title") && !staged.body.contains("Make Save"))
         #expect(!model.isSending)
         controller.webView(web, didStartProvisionalNavigation: nil)
-        #expect(pins.pins.isEmpty && !pins.reviewing)
+        #expect(pins.pins.first?.detached == true && !pins.reviewing)
+        #expect(pins.pins.first?.screenshot == false)
         #expect(model.attachedContexts.first?.id == staged.id)
         for attachment in model.pendingImages { try await attachment.waitForStaging() }
     }

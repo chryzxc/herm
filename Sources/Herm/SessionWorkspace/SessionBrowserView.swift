@@ -194,6 +194,7 @@ struct BrowserAnnotation: Decodable {
 }
 
 enum BrowserPageMessage {
+    case navigation
     case annotation(BrowserAnnotation)
     case select(Int)
     case modeOff
@@ -205,6 +206,7 @@ enum BrowserPageMessage {
             object["page"] as? String == page.uuidString
         else { return nil }
         switch object["type"] as? String {
+        case "navigation": self = .navigation
         case "annotation":
             guard let annotation = try? JSONDecoder().decode(BrowserAnnotation.self, from: data) else { return nil }
             self = .annotation(annotation)
@@ -228,7 +230,8 @@ struct SessionBrowserView: View {
     let model: DockModel
     let workspace: SessionBrowserWorkspace
     let isPrimary: Bool
-    @AppStorage("sessionInspector.browserViewport") private var viewport = BrowserViewport.fit
+    private var viewport: BrowserViewport { BrowserViewport(rawValue: browser.preview.width) ?? .fit }
+    @State private var panelSize = CGSize.zero
     @ObservedObject private var browser: BrowserController
     private let agent: AgentBrowser
     @ObservedObject private var signOut = BrowserSignOutState.shared
@@ -311,7 +314,7 @@ struct SessionBrowserView: View {
             guard hostVisible, !fullscreen.isPresented, exitFullscreen == nil, !Task.isCancelled else { return }
             if isPrimary {
                 agent.model = model
-                if agent.presetWidth != viewport.rawValue { agent.presetWidth = viewport.rawValue }
+                applyPreview()
                 if !agent.isActive { agent.start() }
             }
             if !showsAgent && !browser.navigation.isLoading { browser.loadAddressIfNeeded() }
@@ -337,6 +340,7 @@ struct SessionBrowserView: View {
                 }
 
             pageContent
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { panelSize = $0 }
                 .overlay(alignment: .bottomTrailing) { reviewTray }
                 .overlay(alignment: .top) {
                     if let error = navigation.error {
@@ -389,7 +393,10 @@ struct SessionBrowserView: View {
             if !isEditingAddress { field = displayAddress(url) }  // never clobber what you're typing
             if url != "about:blank" { browser.address = url }
         }
-        .onChange(of: viewport) { _, option in if isPrimary { agent.presetWidth = option.rawValue } }
+        .onChange(of: browser.preview) { applyPreview() }
+        .onChange(of: isPrimary ? agent.shownPage(session: workspace.key.sessionID)?.id : nil, initial: true) {
+            applyPreview()
+        }
         .onChange(of: showsAgent) { _, agentMode in
             field = displayAddress(agentMode ? agent.activePage?.url ?? "" : browser.currentURL ?? browser.address)
             // Agent browser failed to start: carry on in WebKit.
@@ -447,10 +454,10 @@ struct SessionBrowserView: View {
     private var navigationButtons: some View {
         HStack(spacing: 4) {
             DockIconButton(icon: .arrowLeft, label: "Back", style: palette) {
-                if showsAgent { agent.goBack() } else { browser.web.goBack() }
+                navigate { if showsAgent { agent.goBack() } else { browser.web.goBack() } }
             }.disabled(!navigation.canGoBack)
             DockIconButton(icon: .arrowRight, label: "Forward", style: palette) {
-                if showsAgent { agent.goForward() } else { browser.web.goForward() }
+                navigate { if showsAgent { agent.goForward() } else { browser.web.goForward() } }
             }.disabled(!navigation.canGoForward)
             DockIconButton(
                 icon: navigation.isLoading ? .x : .arrowClockwise,
@@ -514,12 +521,38 @@ struct SessionBrowserView: View {
         .disabled(pageURL.isEmpty || pageURL == "about:blank" || (showsAgent && agent.inputLocked))
     }
 
+    private func applyPreview() {
+        guard hostVisible, isPrimary, model.browserSessionKey == workspace.key,
+            agent.shownPage(session: workspace.key.sessionID) != nil else { return }
+        if agent.presetWidth != viewport.rawValue { agent.presetWidth = viewport.rawValue }
+        if agent.visualFactor != browser.preview.factor { agent.visualFactor = browser.preview.factor }
+    }
+
+    private var previewLabel: String {
+        guard panelSize.width > 0, panelSize.height > 0 else { return viewport.title }
+        let css = showsAgent ? agent.lastFrame?.css ?? agent.captureViewportSize : viewport.previewSize(in: panelSize)
+        return BrowserPreviewMetrics(css: css, panel: panelSize, factor: browser.preview.factor).label
+    }
+
     private func viewportMenu(compact: Bool) -> some View {
         DockMenu {
-            DockMenuSection("Responsive viewport") {
+            DockMenuSection("Emulated · \(previewLabel)") {
+                Button("Return to original", icon: .arrowClockwise) { browser.preview.restore() }
+                ForEach(browser.preview.recent, id: \.self) { width in
+                    Button("Recent · \(width) CSS px", icon: .devices) { browser.preview.choose(width) }
+                }
+            }
+            DockMenuSection("Visual scale · CSS size unchanged") {
+                ForEach([100, 80, 60], id: \.self) { percent in
+                    let factor = CGFloat(percent) / 100
+                    DockMenuCheckRow(title: percent == 100 ? "Reset to fit" : "\(percent)% of fit",
+                                     isSelected: browser.preview.factor == factor) { browser.preview.scale(to: factor) }
+                }
+            }
+            DockMenuSection("CSS viewport · not a device test") {
                 ForEach(BrowserViewport.allCases) { option in
                     DockMenuCheckRow(title: option.title, isSelected: option == viewport) {
-                        viewport = option
+                        browser.preview.choose(option.rawValue)
                     }
                 }
             }
@@ -538,7 +571,7 @@ struct SessionBrowserView: View {
             .background(DockThemeShape(cornerRadius: 7).fill(Color.dockControlSurface))
         }
         .fixedSize()
-        .help(viewport == .fit ? "Auto: page follows the panel width" : viewport.title)
+        .help("Emulated · \(previewLabel)")
         .accessibilityLabel("Viewport: \(viewport.title)")
     }
 
@@ -624,7 +657,7 @@ struct SessionBrowserView: View {
             if showsAgent {
                 AgentBrowserPane(browser: agent, model: model)
             } else if let web = browser.webView {
-                BrowserWebView(web: web, viewport: viewport)
+                BrowserWebView(web: web, viewport: viewport, factor: browser.preview.factor)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if pageURL.isEmpty || pageURL == "about:blank", !navigation.isLoading,
@@ -662,8 +695,23 @@ struct SessionBrowserView: View {
         .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
     }
 
+    private func navigate(_ action: @escaping () -> Void) {
+        guard model.browserSessionKey == workspace.key,
+            !showsAgent || agent.shownPage(session: workspace.key.sessionID) != nil || agent.state == .starting
+        else { return }
+        let pins = reviewHost.reviewPins
+        guard !pins.pins.isEmpty, pins.owner?.key == workspace.key else { action(); return }
+        field = displayAddress(pageURL)
+        let page = pins.pageID
+        pins.pendingNavigation = { [weak pins] in
+            guard pins?.pageID == page, model.browserSessionKey == workspace.key,
+                !showsAgent || agent.shownPage(session: workspace.key.sessionID) != nil else { return }
+            action()
+        }
+    }
+
     private func reload() {
-        if showsAgent { agent.reload() } else { browser.reload() }
+        navigate { if showsAgent { agent.reload() } else { browser.reload() } }
     }
 
     private func displayAddress(_ address: String) -> String { address == "about:blank" ? "" : address }
@@ -705,8 +753,10 @@ struct SessionBrowserView: View {
     }
 
     private func open(_ url: URL) {
-        if isPrimary { workspace.open(url) } else { browser.open(url) }
-        field = url.absoluteString
+        navigate {
+            if isPrimary { workspace.open(url) } else { browser.open(url) }
+            field = url.absoluteString
+        }
     }
 
     private func go(_ text: String) {
@@ -736,6 +786,12 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
     let id = UUID()
     let key: SessionBrowserKey
     private let dataStore: WKWebsiteDataStore
+    @Published var preview = BrowserPreviewHistory()
+    var reviewMetrics: BrowserPreviewMetrics? {
+        guard let web = webView, let panel = web.superview?.bounds.size, web.pageZoom > 0 else { return nil }
+        let css = CGSize(width: web.bounds.width / web.pageZoom, height: web.bounds.height / web.pageZoom)
+        return BrowserPreviewMetrics(css: css, panel: panel, factor: preview.factor)
+    }
     @Published private(set) var webView: WKWebView?
     var web: WKWebView {
         if let webView { return webView }
@@ -993,8 +1049,12 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
 struct BrowserWebView: NSViewRepresentable {
     let web: WKWebView
     var viewport = BrowserViewport.fit
+    var factor: CGFloat = 1
     func makeNSView(context: Context) -> BrowserPageContainer { BrowserPageContainer(web: web, viewport: viewport) }
-    func updateNSView(_ nsView: BrowserPageContainer, context: Context) { nsView.viewport = viewport }
+    func updateNSView(_ nsView: BrowserPageContainer, context: Context) {
+        nsView.factor = factor
+        nsView.viewport = viewport
+    }
     static func dismantleNSView(_ nsView: BrowserPageContainer, coordinator: ()) {
         if nsView.web.superview === nsView { nsView.web.removeFromSuperview() }
     }
@@ -1007,6 +1067,7 @@ struct BrowserWebView: NSViewRepresentable {
 final class BrowserPageContainer: NSView {
     let web: WKWebView
     var viewport: BrowserViewport { didSet { if viewport != oldValue { layoutPage() } } }
+    var factor: CGFloat = 1 { didSet { if factor != oldValue { layoutPage() } } }
 
     init(web: WKWebView, viewport: BrowserViewport) {
         self.web = web
@@ -1031,7 +1092,7 @@ final class BrowserPageContainer: NSView {
     private func layoutPage() {
         guard web.superview === self, bounds.width > 0, bounds.height > 0 else { return }
         let size = viewport.previewSize(in: bounds.size)
-        let zoom = min(1, bounds.width / size.width, bounds.height / size.height)
+        let zoom = BrowserPreviewMetrics(css: size, panel: bounds.size, factor: factor).scale
         if web.pageZoom != zoom { web.pageZoom = zoom }
         let width = size.width * zoom
         let height = size.height * zoom
