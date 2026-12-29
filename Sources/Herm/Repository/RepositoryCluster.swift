@@ -86,6 +86,12 @@ struct RepositoryCluster: View {
             Text(focus).bold().textSelection(.enabled)
             if let index = indices[focus] {
                 if lens == .impact {
+                    let dependents = RepositorySourceIndex.dependents(of: focus, in: indices, inventory: Set(paths))
+                    Text("Direct relative JS/TS imports").dockFont(.body, weight: .semibold)
+                    if dependents.isEmpty { Text("No unique direct import found in the index") }
+                    ForEach(dependents, id: \.self) { path in
+                        Button(path) { self.focus = path }.buttonStyle(.dockLink)
+                    }
                     let imported = Set(index.entries.filter(\.dependency).map(\.source))
                     Text("Files sharing a declared import · not inferred callers").dockFont(.metadata)
                     let related = indices.values.filter { file in
@@ -103,6 +109,9 @@ struct RepositoryCluster: View {
                     ForEach(index.entries) { entry in
                         DisclosureGroup("\(entry.line) · \(entry.source)") {
                             Text("\(focus):\(entry.line) · \(entry.dependency ? "Import" : "Declaration")").textSelection(.enabled)
+                            if let target = index.target(for: entry, inventory: Set(paths)) {
+                                Button(target) { self.focus = target }.buttonStyle(.dockLink)
+                            }
                         }
                     }
                 }
