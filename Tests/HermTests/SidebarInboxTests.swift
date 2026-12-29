@@ -3,6 +3,18 @@ import Testing
 @testable import Herm
 
 struct SidebarInboxTests {
+    @Test func highestProjectReasonRevealsMatchingChildBeforePagination() {
+        let rows = ["failure", "question", "approval"].map {
+            HermesSession(id: $0, profileID: "sample", title: "Same", preview: "", startedAt: nil, messageCount: 1, source: "cli")
+        }
+        let lead = SessionAttentionPolicy.projectLead(rows) {
+            $0.id == "failure" ? .failed : $0.id == "approval" ? .needsApproval : .needsClarification
+        }
+        #expect(lead?.reason == SidebarSessionStatus.needsApproval.label)
+        #expect(SessionAttentionPolicy.revealing(lead?.index, in: rows).map(\.id) == ["approval", "failure", "question"])
+        #expect(SessionAttentionPolicy.projectLead(rows, status: { _ in .none }) == nil)
+    }
+
     @MainActor @Test func stacksKeepGatewayAndProfileOwnershipWhenOneItemIsReviewed() {
         let coordinator = HermInterruptionCoordinator()
         coordinator.start()

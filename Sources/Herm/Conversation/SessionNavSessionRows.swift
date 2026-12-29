@@ -233,6 +233,8 @@ struct SessionNavProjectList: View {
         let isCollapsed = disclosureState.isCollapsed(
             projectID: group.id, isEmpty: sessionCount == 0 && group.sessions.isEmpty)
         let isCreatingHere = creatingProjectPath != nil && creatingProjectPath == group.projectPath
+        let lead = SessionAttentionPolicy.projectLead(group.sessions) { sessionStatuses[$0.id] ?? .none }
+        let reason = isCollapsed ? lead?.reason : nil
         let toggle: () -> Void = {
             withAnimation(reduceMotion ? nil : .dockEase(duration: 0.18)) {
                 disclosureState.toggle(projectID: group.id)
@@ -254,11 +256,15 @@ struct SessionNavProjectList: View {
                     .truncationMode(.middle)
                     .layoutPriority(1)
                 Spacer(minLength: 0)
+                if let reason {
+                    Text(reason).dockFont(.metadata).foregroundStyle(Color.dockWarning).lineLimit(1)
+                }
             }
             .dockPadding(.leading, 8)
             .dockPadding(.trailing, 8)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .chatProjectDisclosure(title: group.title, expanded: !isCollapsed, toggle: toggle)
+            .chatProjectDisclosure(title: reason.map { "\(group.title), \($0), \(sessionCount)" } ?? group.title,
+                expanded: !isCollapsed, toggle: toggle)
             .focused($focusedProjectControl, equals: "disclosure:\(group.id)")
             .layoutPriority(1)
 
@@ -354,7 +360,7 @@ struct SessionNavProjectList: View {
                 .dockPadding(.leading, 12)
             } else {
                 let sessions = disclosureState.visibleSortedSessions(
-                    group.sessions, projectID: group.id, limit: sessionLimit)
+                    SessionAttentionPolicy.revealing(lead?.index, in: group.sessions), projectID: group.id, limit: sessionLimit)
                 ForEach(sessions, id: \.[sidebarSection: group.id]) { session in
                     sessionRow(session, group: group).dockPadding(.leading, DockSpacing.tight)
                 }

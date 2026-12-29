@@ -252,6 +252,10 @@ struct GatewaySidebarRows: View {
     ) -> some View {
         let expanded = expandedProjects.contains(project.id)
         let title = SessionNavSidebarSnapshot.projectDisplayName(project.name)
+        let prompts = gateway.sidebarPrompts
+        let candidates = prompts.isEmpty ? [] : gateway.sessions(in: project).filter { gateway.sidebarBotChats.includes($0) }
+        let lead = SessionAttentionPolicy.projectLead(candidates) { prompts[$0.scopedID] ?? .none }
+        let urgency = expanded ? nil : lead.map { "\($0.reason) · \(candidates.count)" }
         let toggle: () -> Void = {
             withAnimation(DockMotion.disclosure(reduceMotion: reduceProjectMotion)) {
                 if expanded { expandedProjects.remove(project.id) } else { expandedProjects.insert(project.id) }
@@ -268,9 +272,12 @@ struct GatewaySidebarRows: View {
                         GatewaySessionPill(name: gateway.settings.name, isLocal: gateway.settings.mode == .local)
                     }
                     Spacer(minLength: 0)
+                    if let urgency {
+                        Text(urgency).dockFont(.metadata).foregroundStyle(Color.dockWarning).lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .chatProjectDisclosure(title: title, expanded: expanded, toggle: toggle)
+                .chatProjectDisclosure(title: urgency.map { "\(title), \($0)" } ?? title, expanded: expanded, toggle: toggle)
                 if project.name.hasPrefix("/") {
                     DockIconButton(
                         icon: .notePencil, label: "New project chat on \(gateway.settings.name)", hasBackground: false,
@@ -289,7 +296,8 @@ struct GatewaySidebarRows: View {
             DockRetainedDisclosureContent(isExpanded: expanded) {
                 Group {
                     let botChats = gateway.sidebarBotChats
-                    let sessions = gateway.sessions(in: project).filter { botChats.includes($0) }
+                    let sessions = prompts.isEmpty ? gateway.sessions(in: project).filter { botChats.includes($0) }
+                        : SessionAttentionPolicy.revealing(lead?.index, in: candidates)
                     let visible = projectLimits[project.id] ?? SidebarPage.size
                     ForEach(sessions.prefix(visible), id: \.scopedID) { sessionRow($0) }
                     if sessions.count > SidebarPage.size {
