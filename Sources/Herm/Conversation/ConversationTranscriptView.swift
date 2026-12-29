@@ -150,7 +150,6 @@ struct ConversationTranscriptView: View, Equatable {
                                         minHeight: fitsTranscriptHeight ? 0 : max(300, viewport.size.height - 16))
                                 }
                                 let defaultBot = botMode.visibleBots.first(where: \.isDefault)
-                                ConversationBranchReturn(model: model)
                                 ForEach(snapshot.rows, id: \.message.id) { descriptor in
                                     let message = descriptor.message
                                     // The activity and reply share one measured row, including when hidden.

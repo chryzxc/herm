@@ -351,6 +351,7 @@ struct ChatComposerView: View {
                 DesktopActions(model: model)
                 ComposerSessionControlView(model: model)
                 PinnedWorkStrip(model: model)
+                ConversationBranchReturn(model: model)
                 if let controlCenter {
                     RunningProcessesStrip(control: controlCenter, model: model, isTurnActive: isResponding)
                 }

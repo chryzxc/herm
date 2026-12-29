@@ -958,10 +958,11 @@ extension DockModel {
             guard generation == sessionResumeGeneration, sessionID == self.sessionID else { return }
             let child = QuickDestination(profileID: parent.profileID, sessionID: branchID,
                 title: "Branch · " + parent.title, gatewayID: parent.gatewayID)
-            if let panes = ConversationBranchLink.panes(for: self), let key = child.paneID {
-                panes.branchLinks[key] = ConversationBranchLink(parent: parent, messageID: message.id,
+            if let panes = ConversationBranchLink.panes(for: self) {
+                panes.branchLinks[child.sessionKey] = ConversationBranchLink(parent: parent, messageID: message.id,
+                    excerpt: String(GenerativeUIIntegration.readableText(message).prefix(80)),
                     reference: storedMessageReferences[message.id])
-                if inSplit, panes.owner(of: child) != nil {
+                if inSplit, panes.runtime != nil, panes.owner(of: child) != nil {
                     let index = panes.panels.firstIndex { $0.selectedID == parent.paneID } ?? panes.activeIndex
                     sidebarMessageJump.send(message.id)
                     panes.open(child, target: panes.panels.count >= SessionPaneStore.maxColumns
