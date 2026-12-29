@@ -1138,7 +1138,7 @@ struct SessionInspector: View {
     private func miniature(_ section: Section) -> InspectorMiniature {
         guard hostVisible else { return .concealed }
         switch section {
-        case .timeline: return .timeline(model.messages.suffix(8).map { $0.role == .user })
+        case .timeline: return .timeline([])
         case .changes:
             guard matchingRepositoryID != nil, let changes = workflow.changes else { return .concealed }
             return .changes(staged: changes.stagedCount, total: changes.files.count)
@@ -1161,7 +1161,8 @@ struct SessionInspector: View {
                     selectedSection = section
                     selectedExtraID = nil
                 }
-            }, close: { close(section) }, miniature: miniature(section))
+            }, close: { close(section) }, miniature: miniature(section), safeTitle: section.navigationTitle,
+            timelineModel: hostVisible && section == .timeline ? model : nil)
     }
 
     private func extraTab(_ extra: ExtraTab) -> SessionInspectorTabItem {
@@ -1178,7 +1179,7 @@ struct SessionInspector: View {
                     deselectPlugin()
                     selectedExtraID = extra.id
                 }
-            }, close: { closeExtra(extra) }, miniature: .concealed)
+            }, close: { closeExtra(extra) }, miniature: .concealed, safeTitle: fallback)
     }
 
     private var visiblePreviews: [SessionPreviewTab] {

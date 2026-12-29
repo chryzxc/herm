@@ -39,7 +39,7 @@ struct InspectorTabSwitcher: ViewModifier {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Switch tabs").dockFont(.body, weight: .semibold)
                     if let item = tabs.first(where: { $0.id == candidate }) {
-                        InspectorMiniatureView(value: item.miniature ?? .concealed)
+                        InspectorTabPreview(tab: item)
                             .dockPadding(8).dockWell(.sunken)
                     }
                     ScrollViewReader { proxy in
@@ -52,7 +52,7 @@ struct InspectorTabSwitcher: ViewModifier {
                                     } label: {
                                         HStack {
                                             DockIcon(tab.icon)
-                                            Text(tab.miniature == .concealed ? "Private tab \(index + 1)" : tab.title)
+                                            Text(tab.safeTitle ?? (tab.miniature == .concealed ? "Private tab \(index + 1)" : tab.title))
                                                 .lineLimit(1)
                                             Spacer()
                                             if candidate == tab.id { DockIcon(.check) }
