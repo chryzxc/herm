@@ -958,6 +958,7 @@ struct AutomationCreationSheet: View {
     @State private var preset = CronSchedulePreset.daily
     @State private var prompt = ""
     @State private var configuration = CronConfigurationDraft()
+    @State private var workflow = StudioFlow()
     @State private var deliveryTargets: [CronDeliveryTarget] = []
     @State private var modelProviders: [CronModelProvider] = []
     @State private var blueprints: [CronBlueprint] = []
@@ -975,9 +976,14 @@ struct AutomationCreationSheet: View {
     private var blueprint: CronBlueprint? { blueprints.first { $0.key == blueprintKey } }
 
     private var valid: Bool {
-        blueprint != nil
-            || (!schedule.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        if blueprint != nil { return true }
+        return CronSchedule.isValid(schedule) && workflow.request(prompt) != nil && destinationsReady
+    }
+
+    private var destinationsReady: Bool {
+        configuration.deliveryTargets.allSatisfy { id in
+            id == "local" || deliveryTargets.contains { $0.id == id && $0.homeTargetSet }
+        }
     }
 
     private var modelChoice: Binding<String> {
@@ -1096,7 +1102,16 @@ struct AutomationCreationSheet: View {
                             deliveryChecklist(
                                 selected: configuration,
                                 onToggle: { target, on in configuration.setDelivery(target, enabled: on) })
+                            if !destinationsReady {
+                                Text("Choose destinations with a home channel.").foregroundStyle(Color.dockWarning)
+                            }
                         }
+                        WorkflowStudio(
+                            flow: $workflow, trigger: schedule, prompt: prompt,
+                            destination: configuration.deliveryTargets.map { id in
+                                deliveryTargets.first { $0.id == id }?.title ?? id
+                            }.joined(separator: ", ")
+                        ).buttonStyle(.dockSecondary).textFieldStyle(.dockGlass)
                         if !modelProviders.isEmpty {
                             labeledField("Model", hint: "Optional; blank follows the Hermes default") {
                                 menuFrame {
@@ -1260,7 +1275,8 @@ struct AutomationCreationSheet: View {
     }
 
     private func submit() {
-        guard !isSubmitting else { return }
+        guard !isSubmitting, valid, control.cronControlAvailable else { return }
+        let request = workflow.request(prompt)
         guard creationBindingGeneration == control.clientBindingGeneration,
             creationProfileID == control.routineProfileID
         else {
@@ -1271,16 +1287,19 @@ struct AutomationCreationSheet: View {
         let submittedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         isSubmitting = true
         error = nil
-        Task {
+        Task { [blueprint, configuration, schedule, botID, initialBotID, slotValues] in
             let targetProfile = botID == initialBotID || botID.isEmpty ? nil : botID
             let succeeded: Bool
             if let blueprint {
                 succeeded = await control.createCronFromBlueprint(
                     blueprint, values: slotValues, profileID: targetProfile)
-            } else {
+            } else if let request {
                 succeeded = await control.createCron(
-                    name: submittedName, schedule: schedule, prompt: prompt,
+                    name: submittedName, schedule: schedule, prompt: request,
                     configuration: configuration, profileID: targetProfile)
+            } else {
+                isSubmitting = false
+                return
             }
             await MainActor.run {
                 isSubmitting = false

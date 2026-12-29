@@ -3453,6 +3453,11 @@ is never rendered as a fabricated meter or percentage.
 
 Group Copy run output and Close as icon controls in the output header.
 
+Workflow studio in custom creation connects the schedule to one prompt and the
+owner’s delivery targets. Added instructions join that prompt in order. Conditions,
+parallel branches and approvals remain selectable draft text and block scheduling:
+the cron contract cannot enforce them. Blueprint creation uses its own fields.
+
 Confirmed runs use the existing status slot for Starting, Running, and unavailable or uncertain feedback. Refresh inventory and history while the selected automation is visible without treating a pending request as a confirmed execution.
 
 Selecting a row opens a closable, resizable panel to the right of the schedule list. Everyone includes the main
@@ -3791,7 +3796,12 @@ the number it waits on. Titles are always the document's words, never generated:
 (`**Name:** rest`, punctuation inside or after the emphasis) is the title and the rest a
 one-line metadata summary; a hard-wrapped item joins its continuation lines; a title over
 72 characters breaks at its first clause (` — `, `: `, `. `, `; `) into title and summary.
-Selecting a row shows both in full. Rings and hollow status circles appear only where the
+Selecting a row shows both in full. Purpose traces the document title, phase and parent
+steps. Parent links reveal the selected step. Project roadmap in Plan actions shares
+selection across dependencies, proposed dates, status columns and phase milestones.
+Reject missing, duplicate, self and cyclic dependencies before adding a proposal.
+Copy proposals explicitly; neither dates nor links edit the document. Reload clears them.
+Rings and hollow status circles appear only where the
 document states status, so a design spec reads as structure, not as unstarted work. A
 checklist plan maps as written; a reading without stated status must keep every
 phase-level section, or the parser falls back to an outline (sections as steps, their
@@ -6566,6 +6576,14 @@ Preview discovery is limited to
 Herm terminal process descendants and never opens a server automatically. Desktop
 capture stages one explicit window in a draft, with optional app text off by default.
 Capture failures retain the draft. Saved prompts restore for editing without sending.
+Prompt playground inserts typed context at `{{context}}` or appends it to saved text.
+Compare two recorded replies in the current chat by model and optionally exact input
+text. Show each original input beside its output. Never restore attachments, switch
+models or send requests from this preview.
+Goal tree expands one milestone at a time and traces its tasks to the goal.
+Decision tree compares alternatives, assumptions, cost and risk. Save draft plan records
+the comparison and only the chosen branch’s checklist as a new saved prompt. Neither
+editor changes the active composer or sends a message.
 
 PR watching stores stable references, respects notification preferences and quiet
 mode, and performs provider reads only. Changing window visibility adjusts the
