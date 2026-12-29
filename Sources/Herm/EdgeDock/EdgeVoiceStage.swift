@@ -522,9 +522,10 @@ struct EdgeVoiceWidget: View {
                 .buttonStyle(.dockHover)
                 .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.72), value: bot?.id)
                 .help(stage.orbHelp)
-                .accessibilityLabel(stage.orbHelp)
+                .accessibilityLabel("Talk to Herm. " + stage.orbHelp)
                 .frame(width: controlWidth, alignment: .leading)
                 VStack(spacing: 4) {
+                    Text("Talk to Herm").dockFont(.metadata)
                     Text(error == nil ? status : "Voice input unavailable")
                         .dockFont(
                             size: caption == nil && error == nil && status.count < 15 ? 18 : 13, weight: .semibold

@@ -514,6 +514,20 @@ struct ChatComposerView: View {
                             }
                         }
                     }
+                    if !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty || !model.attachedContexts.isEmpty {
+                        Text("Herm → \(model.gatewaySettings.name) · \(model.sessionProfileID ?? model.profileScopeID ?? "Launch profile")")
+                            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                    }
+                    if !model.pendingImages.isEmpty {
+                        if composer.text.isEmpty, model.pendingPDFURLs.isEmpty, model.attachedContexts.isEmpty,
+                            model.replyQuote == nil, requiredContext == nil, !dictation.isRecording {
+                            ImageDraftOptions { prompt in
+                                guard composer.text.isEmpty, !model.pendingImages.isEmpty else { return }
+                                composer.text = prompt
+                                isComposerFocused = true
+                            }.buttonStyle(.dockSecondary)
+                        }
+                    }
                     if !model.pendingImages.isEmpty && (galleryOpen || model.pendingImages.count == 1) {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
@@ -556,7 +570,7 @@ struct ChatComposerView: View {
                                         } label: {
                                             HStack(spacing: 7) {
                                                 DockIcon(.chatCircleText).foregroundStyle(Color.dockAccent)
-                                                Text(context.title).dockFont(.body)
+                                                Text("\(context.kind.rawValue.capitalized): \(context.title)").dockFont(.body)
                                                     .lineLimit(1).frame(maxWidth: 240, alignment: .leading)
                                             }
                                         }
@@ -664,8 +678,8 @@ struct ChatComposerView: View {
                                     .buttonStyle(.dockHover)
                                     .dockToggleIndicator(dictation.isRecording, ink: .dockDestructive)
                                     .disabled(model.isRestoringSession || dictation.isStarting)
-                                    .help(dictation.isRecording ? "Stop dictation" : "Dictate")
-                                    .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")
+                                    .help(dictation.isRecording ? "Stop dictation" : "Dictate into draft")
+                                    .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate into draft")
                                 }
 
                                 conversationRefreshButton
@@ -927,6 +941,7 @@ struct ChatComposerView: View {
                 model.updateSessionModel(option)
             },
             effortModel: model,
+            quotaControl: controlCenter,
             effortSelection: reasoningVariantSelection
         )
         .disabled(!model.sessionActionsReady)
@@ -1178,8 +1193,7 @@ struct ChatComposerView: View {
 }
 
 /// Context-window occupancy ring, matching Hermes desktop's context gauge.
-/// It fills toward the compaction trigger, which can sit far below the full window
-/// (200k of 1M), and falls back to the window when the trigger is unknown.
+/// It fills toward the reported window. The compaction trigger is shown separately.
 /// Compaction replaces the context icon until Hermes reports completion.
 private struct SessionContextRing: View {
     let model: DockModel
@@ -1187,7 +1201,6 @@ private struct SessionContextRing: View {
     /// "provider|model" of this chat's route; Hermes' trigger depends on both.
     let modelOptionID: String?
     @State private var presentationRevision = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingDetails = false
     @State private var confirmingCompaction = false
     @State private var details: SessionContextSummary?
@@ -1197,42 +1210,38 @@ private struct SessionContextRing: View {
 
     var body: some View {
         let _ = presentationRevision
+        let owner = model.contextOwner
         Group {
-            if let context = model.sessionContextUsage, context.sessionID == model.sessionID {
+            if let context = model.sessionContextUsage, context.sessionID == model.sessionID,
+                let capacity = ContextCapacity(used: context.used, window: context.max),
+                model.contextObservations.last.map({ $0.owner == owner }) ?? true {
                 let trigger = triggerTokens(window: context.max)
-                let fraction = min(1, Double(context.used) / Double(trigger ?? context.max))
-                let percent = Int((fraction * 100).rounded())
+                let percent = capacity.percent
                 let compacting = model.compactingSessionID == model.sessionID
-                let tint: Color = compacting ? .dockAccent : fraction >= 0.8 ? .dockWarning : .dockMetadataText
-                let lineWidth: CGFloat = 2
-                let diameter = ComposerControlLabel.progressRingDiameter - lineWidth
+                let tint: Color = compacting ? .dockAccent : capacity.nearLimit ? .dockWarning : .dockMetadataText
                 Button {
                     dismissTask?.cancel()
                     showingDetails.toggle()
                 } label: {
-                    ZStack {
-                        Circle().stroke(Color.dockBorderLight, lineWidth: lineWidth)
-                        Circle()
-                            .trim(from: 0, to: fraction)
-                            .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: fraction)
+                    ContextCapacityLabel(
+                        capacity: capacity, diameter: ComposerControlLabel.progressRingDiameter, tint: tint,
+                        track: .dockBorderLight
+                    ) {
                         if compacting {
                             DockLoadingIndicator(size: 12)
                         } else {
                             DockIcon(.stackSimple, size: 12, color: tint)
                         }
                     }
-                    .frame(width: diameter, height: diameter)
-                    .frame(width: ComposerControlLabel.hitSize, height: ComposerControlLabel.hitSize)
+                    .dockFont(.metadata)
+                    .frame(minHeight: ComposerControlLabel.hitSize)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.dockHover)
                 .accessibilityLabel(
                     compacting
                         ? "Compacting context"
-                        : trigger == nil
-                            ? "Context \(percent) percent full" : "Context \(percent) percent of the way to compaction"
+                        : "Context \(percent) percent full" + (capacity.nearLimit ? ", near limit" : "")
                 )
                 .onHover { hovering in updateHover(hovering) }
                 .accessibilityAction(named: "Show context details") { showingDetails = true }
@@ -1249,8 +1258,11 @@ private struct SessionContextRing: View {
                         loadingDetails = true
                         await model.refreshCompactionPolicy()
                         async let fetchedUsage = model.fetchSessionUsageDetails()
-                        details = await model.fetchSessionContextDetails()
-                        usage = await fetchedUsage
+                        let result = await model.fetchSessionContextDetails()
+                        let reading = await fetchedUsage
+                        guard !Task.isCancelled, owner == model.contextOwner else { return }
+                        details = result
+                        usage = reading
                         loadingDetails = false
                     }
                 }
@@ -1259,15 +1271,16 @@ private struct SessionContextRing: View {
         .onReceive(
             Publishers.MergeMany(
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionContextUsage),
+                DockModel.change(model.$sessionProfileID), DockModel.change(model.$profileScopeID),
                 DockModel.change(model.$compactingSessionID), DockModel.change(model.compaction.$policy),
                 DockModel.change(model.compaction.$last), DockModel.change(model.$status))
         ) { _ in presentationRevision &+= 1 }
-        .task(id: model.sessionID) {
+        .task(id: owner) {
             model.refreshSessionTokenUsage()
             await model.refreshCompactionPolicy()
         }
         .onChange(of: showingDetails) { _, showing in if !showing { confirmingCompaction = false } }
-        .onChange(of: model.sessionID) { _, _ in
+        .onChange(of: owner) { _, _ in
             showingDetails = false
             details = nil
             usage = nil
@@ -1308,7 +1321,11 @@ private struct SessionContextRing: View {
             contextHeader(used: used, trigger: trigger, percent: percent)
             if let details {
                 if details.categories.contains(where: { $0.tokens > 0 }) {
-                    usageBar(details, scale: trigger ?? window)
+                    usageBar(details, scale: window)
+                    ContextTreemap(contributions: details.categories.map {
+                        ContextContribution(id: $0.id, label: $0.label, tokens: $0.tokens,
+                                            source: "Hermes category: \($0.label) · \($0.id)")
+                    }, tint: segmentColor)
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(details.categories.enumerated()), id: \.element.id) { index, category in
                             if category.tokens > 0 {
@@ -1333,6 +1350,26 @@ private struct SessionContextRing: View {
                     .foregroundStyle(Color.dockMetadataText)
             }
             Divider().overlay(Color.dockBorderLight)
+            if let files = details?.files, !files.isEmpty {
+                DisclosureGroup("Context files") {
+                    ContextTreemap(contributions: files.filter(\.loaded).map {
+                        ContextContribution(id: $0.id, label: $0.label, tokens: $0.estimatedTokens,
+                                            source: [$0.path, $0.note].compactMap { $0 }.joined(separator: " · "))
+                    }, tint: segmentColor)
+                    ForEach(files.filter { !$0.loaded || $0.estimatedTokens <= 0 }) { file in
+                        Text("\(file.path) · \(file.note ?? file.status)").textSelection(.enabled)
+                    }
+                }
+            }
+            DisclosureGroup("Observed growth and compactions") {
+                let owner = model.contextOwner
+                let history = model.contextObservations.filter { $0.owner == owner }
+                if history.isEmpty { Text("No changes observed in this pane.") }
+                ForEach(Array(history.reversed()), id: \.date) { entry in
+                    LabeledContent(entry.date.formatted(date: .abbreviated, time: .standard),
+                                   value: entry.compacted ? "Compacted" : "\(entry.tokens) tokens")
+                }
+            }
             compactionSection(used: used, window: window, trigger: trigger)
             if let usage, usage.calls > 0 || usage.totalTokens > 0 {
                 Divider().overlay(Color.dockBorderLight)
@@ -1375,7 +1412,7 @@ private struct SessionContextRing: View {
         }
     }
 
-    /// Drawn against the compaction trigger when known, so the empty part is the room left before it.
+    /// Use the reported window, not the estimated compaction trigger.
     private func usageBar(_ details: SessionContextSummary, scale: Int) -> some View {
         GeometryReader { geometry in
             HStack(spacing: 1) {
@@ -1575,6 +1612,9 @@ private struct QueuedPromptList: View {
                                 .foregroundStyle(Color.dockPrimaryText)
                                 .lineLimit(2)
                                 .truncationMode(.tail)
+                            if !prompt.requiresExplicitSend {
+                                Text(queueReason).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                            }
                             Spacer(minLength: 0)
                             rowButton(.pencilSimple, label: "Edit queued message") { edit(prompt) }
                             if !paused && model.canSteerQueuedPrompt(prompt) {
@@ -1650,9 +1690,16 @@ private struct QueuedPromptList: View {
             Publishers.MergeMany(
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionStorageID),
                 DockModel.change(model.$sessionTranscriptLoadState), DockModel.change(model.$status),
+                DockModel.change(model.$isHermesConnected), DockModel.change(model.$reconcilingGateway),
                 DockModel.change(model.$interruptState), DockModel.change(model.$redirectingPrompts),
                 DockModel.change(model.$pendingSessionSends))
         ) { _ in presentationRevision &+= 1 }
+    }
+
+    private var queueReason: String {
+        if model.status == .needsApproval { return "Waiting for approval" }
+        if !model.isHermesConnected || model.reconcilingGateway { return "Waiting for gateway" }
+        return model.isSending ? "Waiting for current turn" : "Queued locally"
     }
 
     private func rowButton(_ icon: Ph, label: String, action: @escaping () -> Void) -> some View {

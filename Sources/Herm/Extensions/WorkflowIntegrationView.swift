@@ -57,6 +57,7 @@ final class WorkflowIntegrationModel: ObservableObject {
     var activeSection: WorkflowIntegrationSection?
     @Published private(set) var inspecting = false
     @Published var preview: String?
+    @Published private(set) var previewOwner: String?
     @Published var oauth: WorkflowOAuthFlow?
     private var removalTasks: [String: Task<Void, Never>] = [:]
     private var removalProcesses: [String: WorkflowSkillRemoval] = [:]
@@ -301,6 +302,7 @@ final class WorkflowIntegrationModel: ObservableObject {
             do {
                 let result = try await scope.inspectSkill(item.id)
                 guard !Task.isCancelled, scope === service, generation == inspectGeneration else { return }
+                previewOwner = item.id
                 preview = result
             } catch {
                 guard !Task.isCancelled, scope === service, generation == inspectGeneration else { return }
@@ -1131,11 +1133,11 @@ struct WorkflowIntegrationView: View {
                         .horizontal, 20)
             }
             .task(
-                id: section == .skills && !discover && browsing.showsDetail
-                    ? [model.service.profileID, current?.id, model.updatingItem] : nil
+                id: section == .skills && browsing.showsDetail
+                    ? [model.service.profileID, current?.id, model.updatingItem, discover ? "hub" : "installed"] : nil
             ) {
                 model.preview = nil
-                guard section == .skills, !discover, browsing.showsDetail, model.updatingItem == nil, let current else {
+                guard section == .skills, browsing.showsDetail, model.updatingItem == nil, let current else {
                     return
                 }
                 await model.perform("Inspect", item: WorkflowIntegrationItem(id: current.id, detail: current.subtitle))
@@ -1544,10 +1546,17 @@ struct WorkflowIntegrationView: View {
                 entry.subtitle)
             switch section {
             case .skills:
+                if model.previewOwner == entry.id, let preview = model.preview {
+                    SkillTree(model: model, root: entry.id).id(entry.id)
+                    DisclosureGroup("Inspect SKILL.md") { Text(preview).textSelection(.enabled) }
+                } else {
+                    Text(model.inspecting ? "Checking prerequisites…" : "Prerequisites unavailable.")
+                }
                 if model.installingItem == entry.id {
                     updateProgress(entry.title, installing: true)
                 } else {
                     action("Install skill", WorkflowIntegrationItem(id: entry.id, detail: entry.subtitle))
+                        .disabled(model.inspecting)
                 }
             case .plugins:
                 if model.installingItem == entry.id {
@@ -1602,8 +1611,11 @@ struct WorkflowIntegrationView: View {
                         ("Skill", skill.id), ("Source", skill.builtin ? "Bundled with Hermes" : skillSource(skill.id)),
                         ("Updates", skillUpdateLabel(skill.id)),
                     ])
+                    if model.previewOwner == skill.id, model.preview != nil {
+                        SkillTree(model: model, root: skill.id).id(skill.id)
+                    }
                     panel("SKILL.md") {
-                        if let preview = model.preview {
+                        if model.previewOwner == skill.id, let preview = model.preview {
                             MarkdownMessageView(
                                 markdown: Self.withoutFrontmatter(preview), cacheKey: "skill:\(skill.id)"
                             )

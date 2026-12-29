@@ -1639,6 +1639,10 @@ Older sections are migrated to the template when they are next changed.
 
 ### Side activity notch
 
+Quiet’s menu can collect routine completions in the local Activity digest without delaying decisions. Show the reporting gateway, event kind, source and time. Open source follows the captured reference; Later keeps the digest intact.
+
+Talk to Herm names the live call. Dictate into draft names the editable transcription. Before a screen-aware voice turn leaves the Mac, identify the captured app, gateway and profile. Include only checked window metadata, text and screenshot sources. Sending speech alone omits all screen context.
+
 The macOS Focus notification filter uses notification metadata to identify
 approvals, failures, and routine notices. The filter affects system delivery.
 Pending approvals and routine activity stay accessible in Herm.
@@ -1916,7 +1920,7 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   read explicitly shows "Kanban is unavailable" when no cards are cached.
 - The footer holds Quick message and Open Herm actions. Quick message replaces
   the preview with a compact drafting panel. Entering Quick message starts a
-  new session, even when another chat is selected or busy; acknowledged sends keep
+  new session, even when another chat is selected or busy. Continue previews the latest draft in the same profile and gateway; Start fresh leaves its saved copy alone. Acknowledged sends keep
   that destination for follow-ups until the user chooses another destination.
   Each session row also has Reply, which opens a composer beneath that row
   and captures the session identity and profile. Command-Return submits either
@@ -2664,6 +2668,8 @@ No percentages, invented timelines, or resource meters are shown.
 Command Center lists Open work from the current layout before actions. Match exact
 titles first. Arrows and hover change the scope preview only; Return activates the
 highlighted result. Do not index browser history, transcript text or closed tabs.
+
+Gateway connections expands by machine and gateway. List reported agents, active chats and decisions with their owners. Open a chat through its original gateway only. Separate reconciliation from transport health and message delivery. Count mounted visible transcripts on demand and explain what they follow without adding a poller or a performance mode.
 
 The desktop shell lays out the Chats list, current page, and session inspector in
 the window's SwiftUI host. It commits final widths immediately when visibility
@@ -5066,6 +5072,10 @@ the original message ID within its owning workspace. Failure traces distinguish
 reported errors and explicit launch dependencies from possible explanations.
 The review never runs commands, reloads file contents or reconstructs snapshots.
 
+Image-only attachments offer editable prompts, never automatic analysis. Show the active provider’s rate-limit window and refresh time in the model menu, separate from context. Local queue rows explain gateway and approval waits. Bind approval previews to the original session, profile, request and generation. Recheck uncertain delivery before an explicit resend.
+
+The context ring and static percentage use the reported window. At 80% add a Near limit warning. Keep compaction thresholds separate. The popover maps category and file estimates separately, with a keyboard source picker and the last 24 observed changes or compactions in this pane. Never infer a compaction from a decrease alone.
+
 File delivery rows use a Download icon and keep Open and Open diff labeled.
 
 Number local follow-ups in send order. Drag previews an insertion gap; only
@@ -6914,6 +6924,8 @@ themes, including Monochrome and E-Ink. Description prose stays within an
 
 ### Calendar workspace
 
+The daily timeline separates projected starts, timed events, recorded claims and decisions. Mark simultaneous starts and collisions with timed events, not inferred durations. Today’s briefing combines overnight claims, pending decisions and upcoming items. Review action uses a local-output, one-time automation draft bound to the shown gateway and profile. Confirmation applies to scheduling, not execution.
+
 Use the Attach to chat icon beside the labeled task and scheduling actions in the item inspector.
 
 Calendar and Reminders permission requests require an explicit Connect or enable action.
@@ -6952,6 +6964,8 @@ selected-day lists mount individual rows on demand, keeping their existing day
 headers and selection. Apply the day selection treatment once to its header.
 
 ### Activity usage heatmap
+
+Select a reported day by square or menu to inspect work on the reporting gateway. Activity dates may differ from session-start usage dates. Work’s project trends follow its period and gateway and show linked chats and task completions only. Do not assign gateway-wide tokens to projects.
 
 Activity → Spend shows the yearly usage heatmap above the fixed 30-day spend report.
 Tokens, Cost, and API calls select the measured intensity; hovering a day shows
@@ -7158,6 +7172,19 @@ combinations of supported components. Simple answers still use Markdown.
 Timeline uses compact 36pt bot faces and shows bot context only after selection. Summary metrics and Steps controls wrap at narrow widths, placing search above the actions when needed. Steps offers Follow and Fit time actions and Next error navigation that wraps through failed steps. Replay is labeled, and bot/subagent sections remain separate.
 
 ### Integrations workspace
+
+Skills → Knowledge opens the selected profile’s learning graph. Keep connections
+inside that scope. Different values for the same explicit key are review hints,
+not findings. Flags last only for this visit. Open fingerprinted memories in
+the separate correction editor and reload after an acknowledged change.
+
+Inspect skills in both Installed and Discover before making changes. Follow
+declared prerequisites one level at a time. Missing previews or stale inventories
+are not evidence that a skill is self-contained. Inspection never installs it.
+
+Tools and Connectors → Map separates account access from profile toolsets and
+scheduled workflows. Join only explicit identifiers. Missing grant, health or
+dependency data remains unknown. Never show account IDs or credential values.
 
 The Models & tools settings link directly from the installed Skills and MCP
 inventories to their respective Integrations categories. The workspace’s

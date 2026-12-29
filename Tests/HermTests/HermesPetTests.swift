@@ -323,8 +323,9 @@ struct HermesPetTests {
         #expect(!state.composing)
         #expect(state.showsQuota)
         state.selectQuickTarget(nil)
-        #expect(state.quickDraft == "Previous profile draft")
+        #expect(state.quickDraft.isEmpty)
         #expect(state.recoverableDrafts.count == 1)
+        #expect(state.recoverableDrafts.first?.text == "Previous profile draft")
     }
 
     @MainActor @Test func everyPetRequestCarriesItsProfileAndExactParameters() async throws {

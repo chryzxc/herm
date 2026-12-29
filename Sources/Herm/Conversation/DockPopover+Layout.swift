@@ -606,6 +606,7 @@ extension DockPopover {
             isFullscreen: isFullscreen,
             isHermesConnected: workspaceModel.isHermesConnected,
             hermesConnectionIssue: workspaceModel.hermesConnectionIssue,
+            openConnectedSession: { gateway, session in openKanbanChat(session, gateway: gateway) },
             // A failure lands in `hermesConnectionIssue` through the gateway.
             onReconnect: {
                 workspaceModel.prepareForManualReconnect()

@@ -42,6 +42,17 @@ struct CompactionPolicyTests {
         #expect(ControlCenterModel.parseSessionContext(["categories": [["tokens": 5]]]).unlistedTokens == 0)
     }
 
+    @Test func observationsAreBoundedAndOwnedByProfile() {
+        let model = DockModel(initialSessionID: "owner")
+        for count in 1...30 { model.observeContext("owner", tokens: count, compacted: false) }
+        model.observeContext("owner", tokens: 30, compacted: false)
+        #expect(model.contextObservations.count == 24)
+        #expect(model.contextObservations.first?.tokens == 7)
+        model.sessionProfileID = "another"
+        model.observeContext("owner", tokens: 50, compacted: false)
+        #expect(model.contextObservations.count == 1)
+    }
+
     @Test func compactionIsRecordedOnlyAfterASmallerReading() {
         let model = DockModel(initialSessionID: "owner")
         func status(_ kind: String, _ text: String = "") {

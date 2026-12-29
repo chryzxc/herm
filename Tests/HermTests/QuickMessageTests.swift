@@ -174,8 +174,16 @@ struct QuickMessageTests {
         state.composing = true
         #expect(state.previewTasks.map(\.id) == ["other-chat"])
         state.selectQuickTarget(nil)
+        #expect(state.quickDraft.isEmpty)
+        if let saved = state.recoverableDrafts.first(where: { $0.destination.sessionID == nil }) {
+            state.restoreQuickDraft(saved)
+        }
         #expect(state.quickDraft == "New session draft")
         state.selectQuickTarget(task.session, task: task)
+        #expect(state.quickDraft.isEmpty)
+        if let saved = state.recoverableDrafts.first(where: { $0.destination.sessionID == task.session?.id }) {
+            state.restoreQuickDraft(saved)
+        }
         #expect(state.quickDraft == "Reply draft")
     }
 

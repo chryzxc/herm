@@ -92,9 +92,10 @@ struct VoiceStagePresentation: Equatable {
         if showsCompaction { return "Compacting conversation" }
         switch orbMode {
         case .listening: return "Listening"
-        case .transcribing: return "Got it"
+        case .transcribing: return voiceState == .interrupted ? "Interrupted" : "Processing speech"
         case .speaking: return "Speaking"
         case .thinking:
+            if status == .working, runningToolName != nil { return "Using tools" }
             if status == .working, let stepTitle { return stepTitle }
             return voiceState == .preparing ? "Starting" : "Thinking"
         case .idle: return wakesByVoice ? "Say “Hey \(wakeName)”" : "Paused"

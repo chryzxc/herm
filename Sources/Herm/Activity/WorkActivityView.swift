@@ -215,6 +215,10 @@ struct WorkActivityView: View, Equatable {
             HoverPausingScrollView {
                 VStack(spacing: 16) {
                     if narrow && scope == .month { gridCard(index, wide: false) }
+                    WorkInsights(control: control, range: activity) { date in
+                        scopeRaw = CalendarScope.day.rawValue
+                        select(date)
+                    }
                     switch scope {
                     case .day:
                         CalendarDayPane(

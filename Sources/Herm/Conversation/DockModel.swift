@@ -706,6 +706,7 @@ final class DockModel: ObservableObject {
     /// right after a compaction until the next API call measures again, so
     /// the previous reading is kept rather than cleared.
     @Published var sessionContextUsage: (sessionID: String, used: Int, max: Int)?
+    var contextObservations: [(owner: String, date: Date, tokens: Int, compacted: Bool)] = []
     let compaction = SessionCompactionState()
     /// Set by `status.update` `compacting`/`compressing`, cleared by
     /// `compacted`/`ready` or turn end.
@@ -869,6 +870,7 @@ final class DockModel: ObservableObject {
     var gatewayReplayEpoch: String?
     var gatewayReplayHistory = GatewayReplayHistory()
     var gatewayReplayTask: Task<Void, Never>?
+    @Published var reconcilingGateway = false
     var gatewayReplayInFlight = Set<String>()
     var conversationAutoRefreshTask: Task<Void, Never>?
     var delegationMonitoringTask: Task<Void, Never>?
@@ -1214,6 +1216,7 @@ final class DockModel: ObservableObject {
                 }
             } else if !connected, wasConnected {
                 gatewayReplayTask?.cancel()
+                reconcilingGateway = false
                 if secondaryGatewaySettings == nil { DeveloperWorkflowModel.shared.turnBaselines.removeAll() }
             }
         }
