@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// A disposable working set, not a second transcript or artifact store.
@@ -37,6 +38,7 @@ struct ArtifactAtlas {
     var cards: [Card] = []
     private(set) var edges: [Edge] = []
     var selection: [UUID] = []
+    private(set) var regions: [UUID: Set<UUID>] = [:]
     var selected: [Card] { selection.compactMap(card) }
     func card(_ id: UUID) -> Card? { cards.first { $0.id == id } }
 
@@ -50,9 +52,42 @@ struct ArtifactAtlas {
     }
 
     mutating func remove(_ id: UUID) {
+        regions[id] = nil
+        for key in regions.keys { regions[key]?.remove(id) }
         cards.removeAll { $0.id == id }
         selection.removeAll { $0 == id }
         edges.removeAll { $0.from == id || $0.to == id }
+    }
+
+    @discardableResult
+    mutating func annotate(_ note: String) -> UUID? {
+        let members = Set(selected.filter { $0.kind != .region }.map(\.id))
+        guard !members.isEmpty else { return nil }
+        let id = add(.region, title: note)
+        regions[id] = members
+        if let rect = regionBounds(id) {
+            cards[cards.count - 1].center = CGPoint(x: rect.midX, y: rect.maxY + 68)
+        }
+        return id
+    }
+
+    func regionBounds(_ id: UUID) -> CGRect? {
+        guard let members = regions[id], !members.isEmpty else { return nil }
+        return members.compactMap(card).reduce(CGRect.null) { rect, item in
+            rect.union(CGRect(x: item.center.x - 119, y: item.center.y - 66, width: 238, height: 132))
+        }
+    }
+
+    static func links(in text: String) -> [String] {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
+        var seen = Set<String>()
+        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            guard let url = match.url, let range = Range(match.range, in: text),
+                ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                text[range].lowercased().hasPrefix("http"), url.user == nil, url.password == nil,
+                seen.insert(url.absoluteString).inserted else { return nil }
+            return url.absoluteString
+        }
     }
 
     mutating func cluster(_ name: String) {
@@ -114,6 +149,11 @@ struct ArtifactAtlas {
             guard let a = card(edge.from), let b = card(edge.to) else { return nil as String? }
             return "\(a.title) → \(edge.relation.rawValue) → \(b.title) \(edge.detail)"
         }
-        return ([summary] + links).joined(separator: "\n")
+        let notes = regions.compactMap { key, members -> String? in
+            guard !members.isEmpty, members.isSubset(of: selection), !selection.contains(key),
+                let region = card(key) else { return nil }
+            return "Region: \(region.title)"
+        }
+        return ([summary] + links + notes).joined(separator: "\n")
     }
 }
