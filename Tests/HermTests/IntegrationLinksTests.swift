@@ -1,4 +1,5 @@
 import Testing
+
 @testable import Herm
 
 struct IntegrationLinksTests {
@@ -10,8 +11,9 @@ struct IntegrationLinksTests {
     }
 
     @Test func onlyExactScopedReferences() {
-        let job = IntegrationRoutine(id: "1", name: "Daily", schedule: "Daily", enabled: true,
-                                     toolsets: ["files"], skills: ["summary"])
+        let job = IntegrationRoutine(
+            id: "1", name: "Daily", schedule: "Daily", enabled: true,
+            toolsets: ["files"], skills: ["summary"])
         #expect(job.uses("files", skill: false))
         #expect(!job.uses("file", skill: false))
         #expect(!job.uses("files", skill: true))

@@ -38,9 +38,10 @@ extension GitHubItemReference {
     var copyLink: String? {
         guard number > 0, repository.webURL.host?.lowercased() == "github.com",
             [repository.owner, repository.name].allSatisfy({ part in
-                !part.isEmpty && part != "." && part != ".." && part.allSatisfy {
-                    $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0))
-                }
+                !part.isEmpty && part != "." && part != ".."
+                    && part.allSatisfy {
+                        $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0))
+                    }
             })
         else { return nil }
         return "https://github.com/\(repository.id)/\(kind == .issue ? "issues" : "pull")/\(number)"

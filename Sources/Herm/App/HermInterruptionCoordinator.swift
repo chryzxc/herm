@@ -171,7 +171,8 @@ final class HermInterruptionCoordinator: ObservableObject {
     }
 
     private func collect(_ notice: HermNotice) {
-        let key = notice.kind == .completion && !notice.eventID.isEmpty
+        let key =
+            notice.kind == .completion && !notice.eventID.isEmpty
             ? HermNotice.failureKey(gatewayID: notice.gatewayID, profileID: notice.profileID, owner: notice.eventID)
             : notice.id
         guard !seen.contains(key), !seen.contains(notice.id) else { return }

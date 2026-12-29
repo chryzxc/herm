@@ -29,13 +29,13 @@ struct DiffOverviewRuler: View {
                         if let line = lines.first(where: { $0.kind == .hunk }) { jump(line.index) }
                     }
                     .onTapGesture { point in
-                    let offset = Int(point.y / max(1, proxy.size.height) * CGFloat(lines.count))
-                    if let line = lines.prefix(max(0, offset + 1)).last(where: { $0.kind == .hunk })
-                        ?? lines.first(where: { $0.kind == .hunk })
-                    {
-                        jump(line.index)
+                        let offset = Int(point.y / max(1, proxy.size.height) * CGFloat(lines.count))
+                        if let line = lines.prefix(max(0, offset + 1)).last(where: { $0.kind == .hunk })
+                            ?? lines.first(where: { $0.kind == .hunk })
+                        {
+                            jump(line.index)
+                        }
                     }
-                }
             }
         }
         .help("Additions, deletions and private notes. Click to jump to a change.")

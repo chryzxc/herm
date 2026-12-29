@@ -7,7 +7,8 @@ struct ReplyVersions {
 
     mutating func observe(_ old: ConversationTranscriptSnapshot, _ new: ConversationTranscriptSnapshot) {
         guard old.layoutSessionID == new.layoutSessionID, old.sessionID == new.sessionID,
-            old.sessionID != nil, !old.isPreview, !new.isPreview else {
+            old.sessionID != nil, !old.isPreview, !new.isPreview
+        else {
             saved.removeAll()
             return
         }

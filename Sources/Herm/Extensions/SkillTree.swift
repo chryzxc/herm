@@ -35,7 +35,10 @@ struct SkillTree: View {
         }
         .task(id: path) {
             preview = nil
-            guard let id = path.last else { loading = false; return }
+            guard let id = path.last else {
+                loading = false
+                return
+            }
             loading = true
             let result = try? await model.service.inspectSkill(id)
             guard !Task.isCancelled else { return }

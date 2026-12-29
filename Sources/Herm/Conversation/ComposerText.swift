@@ -193,7 +193,8 @@ final class ComposerText: ObservableObject {
 
     var atQueueEditBoundary: Bool {
         guard let inputView, !isCompletionOpen, inputView.isEditable, !inputView.hasMarkedText(),
-            inputView.selectedRanges.count == 1 else { return false }
+            inputView.selectedRanges.count == 1
+        else { return false }
         return inputView.selectedRange() == NSRange(location: 0, length: 0)
     }
 

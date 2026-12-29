@@ -44,10 +44,12 @@ struct ChatFlowTests {
     }
 
     @Test func whitespaceAndErrorsAreNotUnsentContent() {
-        var draft = SessionComposerDraft(text: " \n ", images: [], pdfURLs: [], contexts: [], replyQuote: nil,
+        var draft = SessionComposerDraft(
+            text: " \n ", images: [], pdfURLs: [], contexts: [], replyQuote: nil,
             attachmentError: "No attachment", pdfError: nil)
         #expect(!draft.hasUnsentContent)
-        draft = SessionComposerDraft(text: "", images: [], pdfURLs: [URL(fileURLWithPath: "/example/test.pdf")],
+        draft = SessionComposerDraft(
+            text: "", images: [], pdfURLs: [URL(fileURLWithPath: "/example/test.pdf")],
             contexts: [], replyQuote: nil, attachmentError: nil, pdfError: nil)
         #expect(draft.hasUnsentContent)
     }
@@ -71,8 +73,10 @@ struct ChatFlowTests {
         var rows = (0..<100).map { ChatMessage(role: .hermes, text: String($0)) }
         let snapshot = MessageNavigatorSnapshot(items: MessageNavigator.items(messages: rows, sessionID: "chat"))
         rows[2] = ChatMessage(id: rows[2].id, role: .hermes, text: "Failure", isError: true)
-        let next = try #require(MessageNavigator.updating(snapshot, oldMessageCount: rows.count, messages: rows,
-            changed: [2], sessionID: "chat"))
+        let next = try #require(
+            MessageNavigator.updating(
+                snapshot, oldMessageCount: rows.count, messages: rows,
+                changed: [2], sessionID: "chat"))
         #expect(next.markers.count == 24)
         #expect(next.markers[1].messageID == rows[2].id)
         #expect(next.markers[1].event == "Failure")
@@ -109,8 +113,11 @@ struct ChatFlowTests {
 
     @Test func pointerOrderUsesFreshValuesAndGatewayIdentity() {
         func row(_ gateway: String?, _ title: String) -> GatewaySidebarSession {
-            GatewaySidebarSession(gatewayID: gateway, session: HermesSession(id: "same", profileID: nil,
-                title: title, preview: "", startedAt: nil, messageCount: 1, source: HermesFeatureIDs.sessionSource))
+            GatewaySidebarSession(
+                gatewayID: gateway,
+                session: HermesSession(
+                    id: "same", profileID: nil,
+                    title: title, preview: "", startedAt: nil, messageCount: 1, source: HermesFeatureIDs.sessionSource))
         }
         let order = [row(nil, "Local").id, row("remote", "Old").id]
         let rows = [row("remote", "Updated"), row(nil, "Local")]

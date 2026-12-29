@@ -410,7 +410,10 @@ struct DockPopover: View {
                         toggleSidebar: { isChatListCollapsed.toggle() },
                         toggleInspector: toggleInspectorPanel,
                         toggleActivity: toggleStatusActivity,
-                        showShortcutList: { paletteOrigin.capture(); isShowingShortcutList = true }
+                        showShortcutList: {
+                            paletteOrigin.capture()
+                            isShowingShortcutList = true
+                        }
                     ))
             )
             .onChange(of: commandPalettePresentation.isPresented) { _, presented in

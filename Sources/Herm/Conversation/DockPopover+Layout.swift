@@ -487,7 +487,8 @@ extension DockPopover {
                         trailing: desktopTrailingWorkspace.background(
                             WorkspaceRegion(
                                 kind: .content,
-                                visible: !isInspectorVisibleForDesktopWorkspace || (!isNarrowLayout && !isInspectorMaximizedForLayout))),
+                                visible: !isInspectorVisibleForDesktopWorkspace
+                                    || (!isNarrowLayout && !isInspectorMaximizedForLayout))),
                         leadingFraction: DesktopWorkspaceFractions.queue,
                         minimumLeadingWidth: 300,
                         minimumTrailingWidth: desktopTrailingMinimumWidth,
@@ -551,18 +552,21 @@ extension DockPopover {
         guard let conversation = commandPanes.commandConversation else { return }
         let key = WorkspaceIdentity.session(conversation)
         let tabs = SessionMessageTabs.shared
-        guard tabs.workspace(key).tabs.contains(where: { $0.id == id && $0.content.navigatorTitle != nil }) else { return }
+        guard tabs.workspace(key).tabs.contains(where: { $0.id == id && $0.content.navigatorTitle != nil }) else {
+            return
+        }
         inspectorScope = .session
         tabs.select(id, in: key)
         ensureInspectorPanelVisible()
     }
 
     private func navigator(close: @escaping () -> Void) -> AnyView {
-        AnyView(WorkspaceNavigator(
-            panes: commandPanes, primary: workspaceModel, gateways: gatewayWorkspaces, projects: workspaceStore,
-            canSplit: !isNarrowLayout, hideInspector: { if inspectorPanelIsVisible { toggleInspectorPanel() } },
-            revealTool: { showSessionRailInspector($0, conversation: commandPanes.commandConversation) },
-            reveal: revealNavigatorPreview, close: close))
+        AnyView(
+            WorkspaceNavigator(
+                panes: commandPanes, primary: workspaceModel, gateways: gatewayWorkspaces, projects: workspaceStore,
+                canSplit: !isNarrowLayout, hideInspector: { if inspectorPanelIsVisible { toggleInspectorPanel() } },
+                revealTool: { showSessionRailInspector($0, conversation: commandPanes.commandConversation) },
+                reveal: revealNavigatorPreview, close: close))
     }
 
     var sessionNavRail: some View {
@@ -616,7 +620,8 @@ extension DockPopover {
             onFullscreenToggle: toggleFullscreen,
             onOpenWindow: onOpenWindow,
             chatList: showsChatsPanel && !isNarrowLayout ? chatListCollapsed : nil,
-            overview: gatewayChatWorkspace != nil || (fullscreenSurface == .conversation && sessionWorkspaceMode == .chat)
+            overview: gatewayChatWorkspace != nil
+                || (fullscreenSurface == .conversation && sessionWorkspaceMode == .chat)
                 ? navigator : nil
         )
         .underTitlebar(titlebarInset, separator: false)

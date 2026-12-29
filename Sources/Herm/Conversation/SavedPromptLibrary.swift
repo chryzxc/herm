@@ -218,13 +218,15 @@ struct LocalPromptPreview: View {
                 .dockFont(.body, weight: .medium)
             if let record = store.savedPrompts(for: model.profileScopeID).first(where: { $0.id == link.id }) {
                 let text = (record.contexts ?? []).reduce(record.text) { value, context in
-                    context.inlineToken.map { value.replacingOccurrences(of: $0, with: "[" + context.title + "]") } ?? value
+                    context.inlineToken.map { value.replacingOccurrences(of: $0, with: "[" + context.title + "]") }
+                        ?? value
                 }
                 ScrollView { Text(verbatim: text).textSelection(.enabled) }.frame(maxHeight: 220)
                 Text("Text only. Files and context stay detached.").dockFont(.metadata)
                 Button("Insert editable text") {
                     guard owner == model.composerDraftKey,
-                        store.savedPrompts(for: model.profileScopeID).contains(record) else { return }
+                        store.savedPrompts(for: model.profileScopeID).contains(record)
+                    else { return }
                     model.draft += (model.draft.isEmpty ? "" : "\n\n") + text
                     dismiss()
                     model.requestComposerFocus()

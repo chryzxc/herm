@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import Herm
 
 final class GatewayCompletionMuteTests: XCTestCase {
@@ -10,12 +11,14 @@ final class GatewayCompletionMuteTests: XCTestCase {
         let coordinator = HermInterruptionCoordinator(defaults: defaults, now: { now })
         defaults.set(now.timeIntervalSince1970 + 60, forKey: GatewayCompletionMute.key("peer"))
         func notice(_ kind: HermNotice.Kind, _ gateway: String) -> HermNotice {
-            HermNotice(kind: kind, source: .session, profileID: "sample", sourceID: "row", eventID: "one", gatewayID: gateway)
+            HermNotice(
+                kind: kind, source: .session, profileID: "sample", sourceID: "row", eventID: "one", gatewayID: gateway)
         }
         XCTAssertFalse(coordinator.admit(notice(.completion, "peer"), channel: .system))
         XCTAssertTrue(coordinator.admit(notice(.completion, "other"), channel: .system))
         XCTAssertTrue(coordinator.admit(notice(.approval, "peer"), channel: .system))
         XCTAssertTrue(coordinator.admit(notice(.failure, "peer"), channel: .notch))
-        XCTAssertFalse(GatewayCompletionMute.active(gateway: "peer", defaults: defaults, now: now.addingTimeInterval(60)))
+        XCTAssertFalse(
+            GatewayCompletionMute.active(gateway: "peer", defaults: defaults, now: now.addingTimeInterval(60)))
     }
 }

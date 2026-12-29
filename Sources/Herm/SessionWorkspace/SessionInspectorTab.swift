@@ -33,9 +33,11 @@ struct InspectorTabPreview: View {
     var body: some View {
         if let model = tab.timelineModel {
             InspectorMiniatureView(value: .timeline(turns))
-                .onReceive(model.$messages.map { messages in
-                    messages.suffix(8).map { $0.role == .user }
-                }.removeDuplicates()) { turns = $0 }
+                .onReceive(
+                    model.$messages.map { messages in
+                        messages.suffix(8).map { $0.role == .user }
+                    }.removeDuplicates()
+                ) { turns = $0 }
         } else {
             InspectorMiniatureView(value: tab.miniature ?? .concealed)
         }
@@ -162,30 +164,34 @@ struct SessionInspectorTab: View {
             dragging: { _ in }, entered: { hovered = true }, content: selectionLabel, preview: { surface.view },
             focusChanged: { keyboardFocused = $0 }
         )
-        .background(DockHoverTipAnchor(
-            text: title, edge: .bottom, gap: 6, hovering: visible && (hovered || keyboardFocused),
-            preview: DockHoverTipPreview(
-                contentID: AnyHashable([
-                    tab.id, title, String(describing: tab.miniature), tab.profileID ?? "", tab.gatewayID ?? "",
-                    String(tab.isSelected),
-                ]),
-                content: AnyView(
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            if let bots = tab.bots {
-                                SessionInspectorTabBotIcon(bots: bots, profileID: tab.profileID) { DockIcon(tab.icon) }
-                            } else {
-                                DockIcon(tab.icon)
+        .background(
+            DockHoverTipAnchor(
+                text: title, edge: .bottom, gap: 6, hovering: visible && (hovered || keyboardFocused),
+                preview: DockHoverTipPreview(
+                    contentID: AnyHashable([
+                        tab.id, title, String(describing: tab.miniature), tab.profileID ?? "", tab.gatewayID ?? "",
+                        String(tab.isSelected),
+                    ]),
+                    content: AnyView(
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                if let bots = tab.bots {
+                                    SessionInspectorTabBotIcon(bots: bots, profileID: tab.profileID) {
+                                        DockIcon(tab.icon)
+                                    }
+                                } else {
+                                    DockIcon(tab.icon)
+                                }
+                                Text(title).dockFont(.body, weight: .semibold).lineLimit(2)
                             }
-                            Text(title).dockFont(.body, weight: .semibold).lineLimit(2)
-                        }
-                        if tab.miniature != nil { InspectorTabPreview(tab: tab) }
-                        Text(
-                            [tab.profileID, tab.gatewayID, tab.isSelected ? "Active" : "Click to switch"].compactMap {
-                                $0
-                            }.joined(separator: " · ")
-                        ).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    }.dockPadding(10).frame(maxWidth: 280, alignment: .leading)))))
+                            if tab.miniature != nil { InspectorTabPreview(tab: tab) }
+                            Text(
+                                [tab.profileID, tab.gatewayID, tab.isSelected ? "Active" : "Click to switch"].compactMap
+                                {
+                                    $0
+                                }.joined(separator: " · ")
+                            ).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                        }.dockPadding(10).frame(maxWidth: 280, alignment: .leading)))))
     }
 
     private var glyph: some View {

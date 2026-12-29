@@ -145,7 +145,8 @@ final class ConversationTranscriptCoordinator: ObservableObject {
                 }).min(by: { $0.index < $1.index })
             else { return }
             savedAnchors[id] = SavedPosition(
-                anchor: ConversationScrollAnchor(messageID: row.target.messageID, offset: row.minY - geometry.visibleTop),
+                anchor: ConversationScrollAnchor(
+                    messageID: row.target.messageID, offset: row.minY - geometry.visibleTop),
                 rowID: storedRowID(for: row.target.messageID), fromEnd: totalCount - row.index)
         }
         savedAnchorOrder.removeAll { $0 == id }

@@ -132,7 +132,9 @@ struct SessionNavQueue: View, Equatable {
         func resolve() -> SearchResult {
             func filtered(_ rows: [HermesSession], _ ids: Set<ProfileScopedID>?) -> [HermesSession] {
                 guard let ids else { return rows }
-                return rows.filter { ids.contains(ProfileScopedID(profileID: $0.profileID ?? "default", resourceID: $0.id)) }
+                return rows.filter {
+                    ids.contains(ProfileScopedID(profileID: $0.profileID ?? "default", resourceID: $0.id))
+                }
             }
             let local = filtered(primary?.matches() ?? [], localIDs)
             let remote = peers.map { peer in
@@ -171,8 +173,9 @@ struct SessionNavQueue: View, Equatable {
                         return false
                     }
                     SidebarReminders.shared.undo(change)
-                    return false // Local preference only; no history refresh.
-                })
+                    return false  // Local preference only; no history refresh.
+                }
+            )
         }
     }
     @State private var sidebarUndo: (id: UUID, title: String, perform: () async -> Bool)?
@@ -491,15 +494,18 @@ struct SessionNavQueue: View, Equatable {
             }
             .environment(\.reminderScope, reminderScope)
             .environment(\.hidesChatPreviews, hidePreviews)
-            .environment(\.sidebarPreview, { id, session, status in
-                if let id {
-                    guard let gateway = gatewayWorkspaces.workspace(id), gateway.reachability == .connected else {
-                        return SidebarResultPreview()
+            .environment(
+                \.sidebarPreview,
+                { id, session, status in
+                    if let id {
+                        guard let gateway = gatewayWorkspaces.workspace(id), gateway.reachability == .connected else {
+                            return SidebarResultPreview()
+                        }
+                        return gateway.model.sidebarPreview(session, status: status)
                     }
-                    return gateway.model.sidebarPreview(session, status: status)
+                    return model.sidebarPreview(session, status: status)
                 }
-                return model.sidebarPreview(session, status: status)
-            })
+            )
             .onChange(of: primaryGatewayID) { _, _ in sidebarUndo = nil }
             .onChange(of: model.profileScopeID) { _, _ in sidebarUndo = nil }
             .overlay(alignment: .bottomLeading) {
@@ -1829,7 +1835,9 @@ struct SessionNavQueue: View, Equatable {
         let scope = reminderScope
         let markers = reminders.markers
         return [conversations, automations].joined().filter { markers[scope.key($0)]?.until != nil }
-            .sorted { (markers[scope.key($0)]?.until ?? .distantFuture) < (markers[scope.key($1)]?.until ?? .distantFuture) }
+            .sorted {
+                (markers[scope.key($0)]?.until ?? .distantFuture) < (markers[scope.key($1)]?.until ?? .distantFuture)
+            }
     }
 
     private struct HistoryScope: Equatable {
@@ -1905,7 +1913,8 @@ struct SessionNavQueue: View, Equatable {
         let overview = listing && chatLayout == .overview
         let showsHistory = listing && [.all, .sessions, .overview, .done].contains(chatLayout)
         let showsRuns = listing && chatLayout == .automations
-        let checkSnoozed = showsHistory && !overview && chatLayout != .done && includesPrimaryGateway && !reminders.markers.isEmpty
+        let checkSnoozed =
+            showsHistory && !overview && chatLayout != .done && includesPrimaryGateway && !reminders.markers.isEmpty
         let needsConversations =
             chatLayout == .agents || (showsHistory && !overview)
             || (overview && !expandedSections.isDisjoint(with: [.recents, .agents]))
@@ -1997,13 +2006,16 @@ struct SessionNavQueue: View, Equatable {
                                         if let until = reminders.markers[key]?.until {
                                             let owner = "\(key.scope.profileID ?? "default") · \(session.id)"
                                             HStack {
-                                                SidebarWakeLabel(title: session.displayTitle, owner: owner, until: until)
-                                                    .dockContextMenu {
-                                                        Button("Snooze for one more hour", icon: .alarm) {
-                                                            guard reminders.markers[key]?.until == until else { return }
-                                                            reminderScope.schedule(key, until: until.addingTimeInterval(3600))
-                                                        }
+                                                SidebarWakeLabel(
+                                                    title: session.displayTitle, owner: owner, until: until
+                                                )
+                                                .dockContextMenu {
+                                                    Button("Snooze for one more hour", icon: .alarm) {
+                                                        guard reminders.markers[key]?.until == until else { return }
+                                                        reminderScope.schedule(
+                                                            key, until: until.addingTimeInterval(3600))
                                                     }
+                                                }
                                                 Spacer(minLength: 2)
                                                 Button("Wake now") { reminders.snooze(key, until: nil) }
                                                     .buttonStyle(.dockSecondary)
@@ -2015,7 +2027,8 @@ struct SessionNavQueue: View, Equatable {
                             }
                             if let inbox, chatLayout == .done {
                                 if inbox.count == 0 {
-                                    queueEmpty(inbox.refreshing ? "Loading sessions…" : "No read, finished chats",
+                                    queueEmpty(
+                                        inbox.refreshing ? "Loading sessions…" : "No read, finished chats",
                                         style: style, loading: inbox.refreshing)
                                 } else {
                                     conversationListRows(inbox, type: .conversations, statuses: statuses, style: style)
@@ -2383,18 +2396,23 @@ struct SessionNavQueue: View, Equatable {
             confirmedAttention: active?.attention ?? [:], confirmedRunning: [], activeProfileID: model.sessionProfileID
         )
         var rows = inventory.attentionRows(snapshot.unreadInventory.sessions).map { session in
-            let owner = ProfileScopedID(profileID: session.profileID ?? snapshot.inputs.profileScopeID ?? "default",
+            let owner = ProfileScopedID(
+                profileID: session.profileID ?? snapshot.inputs.profileScopeID ?? "default",
                 resourceID: session.id)
-            return Decision(id: .init(gatewayID: primaryGatewayID, session: owner), session: session,
-                status: inventory.status(for: session), settings: model.gatewaySettings, epoch: model.botSelectionConnectionEpoch)
+            return Decision(
+                id: .init(gatewayID: primaryGatewayID, session: owner), session: session,
+                status: inventory.status(for: session), settings: model.gatewaySettings,
+                epoch: model.botSelectionConnectionEpoch)
         }
         for gateway in connectedAttentionGateways {
             let live = liveSidebarStatus(.needsYou, gatewayID: gateway.id, request: request)
             let prompts = (live?.attention ?? [:]).merging(gateway.sidebarPrompts) { _, new in new }
             for session in remoteFilterRows(.needsYou, gateway: gateway, attention: prompts) {
                 guard let status = prompts[sidebarOwner(of: session)] else { continue }
-                rows.append(Decision(id: gateway.reference(for: session), session: session, status: status,
-                    settings: gateway.settings, epoch: gateway.model.botSelectionConnectionEpoch))
+                rows.append(
+                    Decision(
+                        id: gateway.reference(for: session), session: session, status: status,
+                        settings: gateway.settings, epoch: gateway.model.botSelectionConnectionEpoch))
             }
         }
         var unique = Set<GatewaySessionReference>()
@@ -2415,27 +2433,34 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private func requestDecision(_ target: Decision) {
-        if target.settings.mode == .local { openDecision(target) }
-        else { decisionConfirmation = target }
+        if target.settings.mode == .local { openDecision(target) } else { decisionConfirmation = target }
     }
 
     @ViewBuilder private func attentionSection(style: DockThemePalette, request: SidebarLiveRequest?) -> some View {
         let rows = decisions(request)
-        let current = gatewaySession ?? activeSessionID.map {
-            GatewaySessionReference(gatewayID: primaryGatewayID,
-                session: .init(profileID: model.sessionProfileID ?? model.profileScopeID ?? "default", resourceID: $0))
-        }
+        let current =
+            gatewaySession
+            ?? activeSessionID.map {
+                GatewaySessionReference(
+                    gatewayID: primaryGatewayID,
+                    session: .init(
+                        profileID: model.sessionProfileID ?? model.profileScopeID ?? "default", resourceID: $0))
+            }
         let next = SidebarDecisionOrder.next(in: rows.filter { $0.host != nil }.map(\.id), after: current)
         if let first = rows.first {
-            SessionAttentionSection(count: rows.count, expanded: $attentionExpanded, style: style,
-                priorityReason: first.status.label, destinations: rows.map(\.id)) {
+            SessionAttentionSection(
+                count: rows.count, expanded: $attentionExpanded, style: style,
+                priorityReason: first.status.label, destinations: rows.map(\.id)
+            ) {
                 ForEach(rows) { item in
                     attentionRow(item, style: style)
                 }
             }
             .onDisappear { decisionConfirmation = nil }
-            .confirmationDialog("Open chat on \(decisionConfirmation?.host ?? "unknown host")?",
-                isPresented: Binding(get: { decisionConfirmation != nil }, set: { if !$0 { decisionConfirmation = nil } }),
+            .confirmationDialog(
+                "Open chat on \(decisionConfirmation?.host ?? "unknown host")?",
+                isPresented: Binding(
+                    get: { decisionConfirmation != nil }, set: { if !$0 { decisionConfirmation = nil } }),
                 titleVisibility: .visible, presenting: decisionConfirmation
             ) { target in
                 Button("Open \(target.session.displayTitle)") { openDecision(target) }
@@ -2726,13 +2751,14 @@ struct SessionNavQueue: View, Equatable {
         DockSearchField(
             placeholder: chatLayout == .agents && !pinnedOnly ? "Search agents and groups" : "Search chats",
             text: $sessionSearchQuery,
-            accessibilityDescription: "Search sidebar sessions", accessibilityID: "sidebar-session-search")
-            .contextMenu {
-                if chatLayout != .agents {
-                    Button("Has draft") { sessionSearchQuery = ChatDraftSearch.draft.rawValue }
-                    Button("Queue paused") { sessionSearchQuery = ChatDraftSearch.paused.rawValue }
-                }
+            accessibilityDescription: "Search sidebar sessions", accessibilityID: "sidebar-session-search"
+        )
+        .contextMenu {
+            if chatLayout != .agents {
+                Button("Has draft") { sessionSearchQuery = ChatDraftSearch.draft.rawValue }
+                Button("Queue paused") { sessionSearchQuery = ChatDraftSearch.paused.rawValue }
             }
+        }
     }
 
     @ViewBuilder
@@ -3237,14 +3263,16 @@ struct SessionNavQueue: View, Equatable {
         let prompts = gateway?.sidebarPrompts ?? sidebarSnapshot.inputs.pendingPrompts
         let live = liveSidebarStatus(.needsYou, gatewayID: runtime.gatewaySettings.id, request: sidebarLiveRequest)
         let markers = reminders.markers
-        let failures = Set((runtime.interruptionCoordinator?.failures ?? []).filter {
-            $0.gatewayID == gateway?.id
-        }.map { ProfileScopedID(profileID: $0.profileID, resourceID: $0.sourceID) })
+        let failures = Set(
+            (runtime.interruptionCoordinator?.failures ?? []).filter {
+                $0.gatewayID == gateway?.id
+            }.map { ProfileScopedID(profileID: $0.profileID, resourceID: $0.sourceID) })
         return rows.filter { session in
             let profile = session.profileID ?? runtime.profileScopeID
             let owner = ProfileScopedID(profileID: profile ?? "default", resourceID: session.id)
             let marker = markers[.init(gateway: runtime.gatewaySettings.id, scope: owner)]
-            let idle = !session.isWorking && !session.isHidden && prompts[owner] == nil
+            let idle =
+                !session.isWorking && !session.isHidden && prompts[owner] == nil
                 && live?.attention[owner] == nil && !failures.contains(owner)
                 && (gateway != nil || (statuses[session.id] ?? .none) == .none)
             return SidebarDoneFilter.includes(
@@ -3263,7 +3291,8 @@ struct SessionNavQueue: View, Equatable {
             let scope = profileScope(for: gateway)
             return (
                 gatewayID: gateway.id,
-                sessions: doneRows(gateway.sidebarRecents(type, profileID: scope.profileID), gateway: gateway, statuses: statuses)
+                sessions: doneRows(
+                    gateway.sidebarRecents(type, profileID: scope.profileID), gateway: gateway, statuses: statuses)
             )
         }
         let count = primary.count + additional.reduce(0) { $0 + $1.sessions.count }

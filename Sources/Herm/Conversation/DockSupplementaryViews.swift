@@ -837,7 +837,9 @@ struct DockActionPalette: View {
     }
 
     private func result(_ row: NavigatorCommand, active: Bool) -> some View {
-        Button { commit(row) } label: {
+        Button {
+            commit(row)
+        } label: {
             HStack(spacing: 9) {
                 DockIcon(row.icon).frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
@@ -862,17 +864,24 @@ struct DockActionPalette: View {
         let open = NavigatorCommand.matches(query, in: openWork(panes))
         let actions = actionRows
         let rows = open + actions
-        let current = rows.first { $0.id == highlighted }
+        let current =
+            rows.first { $0.id == highlighted }
             ?? rows.first { $0.title.localizedCaseInsensitiveCompare(query) == .orderedSame } ?? rows.first
-        DockModal(title: "Command Center", subtitle: "Search open work and actions  ·  ⌘K", width: 510, contentPadding: 16) {
-            DockSearchField(placeholder: "Search open work and actions", text: $query, focus: $searching, onEscape: { dismiss() })
-                .onAppear { searching = true }
-                .onChange(of: query) { highlighted = nil }
-                .onSubmit { commit(current) }
-                .onMoveCommand { direction in
-                    guard direction == .up || direction == .down, let index = rows.firstIndex(where: { $0.id == current?.id }) else { return }
-                    highlighted = rows[(index + (direction == .down ? 1 : -1) + rows.count) % rows.count].id
-                }
+        DockModal(
+            title: "Command Center", subtitle: "Search open work and actions  ·  ⌘K", width: 510, contentPadding: 16
+        ) {
+            DockSearchField(
+                placeholder: "Search open work and actions", text: $query, focus: $searching, onEscape: { dismiss() }
+            )
+            .onAppear { searching = true }
+            .onChange(of: query) { highlighted = nil }
+            .onSubmit { commit(current) }
+            .onMoveCommand { direction in
+                guard direction == .up || direction == .down,
+                    let index = rows.firstIndex(where: { $0.id == current?.id })
+                else { return }
+                highlighted = rows[(index + (direction == .down ? 1 : -1) + rows.count) % rows.count].id
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
@@ -881,7 +890,8 @@ struct DockActionPalette: View {
                         {
                             Button("Edit last queued") {
                                 guard conversation.composer.atQueueEditBoundary,
-                                    conversation.currentSessionQueuedPrompts.last?.id == last.id else { return }
+                                    conversation.currentSessionQueuedPrompts.last?.id == last.id
+                                else { return }
                                 queueEdit = LocalPromptEdit(last)
                             }
                             .buttonStyle(.dockSecondary)

@@ -940,8 +940,10 @@ struct SessionInspector: View {
         let ids = entries.map(\.toolKey)
         let ordered = prefs.sorted(ids, reveal: managingTools)
         let tabs = orderedTabs.filter { toolQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(toolQuery) }
-            .sorted { $0.title.localizedCaseInsensitiveCompare(toolQuery) == .orderedSame
-                && $1.title.localizedCaseInsensitiveCompare(toolQuery) != .orderedSame }
+            .sorted {
+                $0.title.localizedCaseInsensitiveCompare(toolQuery) == .orderedSame
+                    && $1.title.localizedCaseInsensitiveCompare(toolQuery) != .orderedSame
+            }
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 DockSearchField(
@@ -954,9 +956,11 @@ struct SessionInspector: View {
                     if let tab = tabs.first {
                         isShowingNewTab = false
                         tab.select()
-                    } else if !toolQuery.isEmpty, let entry = ordered.compactMap({ key in
-                        entries.first { $0.toolKey == key && $0.title.localizedCaseInsensitiveContains(toolQuery) }
-                    }).first {
+                    } else if !toolQuery.isEmpty,
+                        let entry = ordered.compactMap({ key in
+                            entries.first { $0.toolKey == key && $0.title.localizedCaseInsensitiveContains(toolQuery) }
+                        }).first
+                    {
                         switch entry {
                         case .section(let section):
                             if entry.opensAdditionalInstance { openNew(section) } else { reopen(section) }

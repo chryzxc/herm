@@ -263,8 +263,10 @@ struct SessionNavProjectList: View {
             .dockPadding(.leading, 8)
             .dockPadding(.trailing, 8)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .chatProjectDisclosure(title: reason.map { "\(group.title), \($0), \(sessionCount)" } ?? group.title,
-                expanded: !isCollapsed, toggle: toggle)
+            .chatProjectDisclosure(
+                title: reason.map { "\(group.title), \($0), \(sessionCount)" } ?? group.title,
+                expanded: !isCollapsed, toggle: toggle
+            )
             .focused($focusedProjectControl, equals: "disclosure:\(group.id)")
             .layoutPriority(1)
 
@@ -360,7 +362,8 @@ struct SessionNavProjectList: View {
                 .dockPadding(.leading, 12)
             } else {
                 let sessions = disclosureState.visibleSortedSessions(
-                    SessionAttentionPolicy.revealing(lead?.index, in: group.sessions), projectID: group.id, limit: sessionLimit)
+                    SessionAttentionPolicy.revealing(lead?.index, in: group.sessions), projectID: group.id,
+                    limit: sessionLimit)
                 ForEach(sessions, id: \.[sidebarSection: group.id]) { session in
                     sessionRow(session, group: group).dockPadding(.leading, DockSpacing.tight)
                 }
@@ -649,9 +652,13 @@ struct SessionNavBotSessionRow: View, Equatable {
             if hoveringPreview, !hidesChatPreviews, let summary = sidebarPreview?(nil, session, sessionStatus) {
                 DockHoverTipAnchor(
                     text: summary.lines.joined(separator: "\n"), edge: .trailing, gap: 8, hovering: true,
-                    preview: DockHoverTipPreview(contentID: AnyHashable(summary), content: AnyView(
-                        SessionRowHoverCard(session: session, ownerBot: bot, ownerAvatar: imageData,
-                            gatewayName: gatewayName, isLocalGateway: isLocalGateway, status: sessionStatus, summary: summary))))
+                    preview: DockHoverTipPreview(
+                        contentID: AnyHashable(summary),
+                        content: AnyView(
+                            SessionRowHoverCard(
+                                session: session, ownerBot: bot, ownerAvatar: imageData,
+                                gatewayName: gatewayName, isLocalGateway: isLocalGateway, status: sessionStatus,
+                                summary: summary))))
             }
         }
         .accessibilityElement(children: .combine)
@@ -777,7 +784,8 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         let source = session.sourceBadgeTitle
         let time = session.lastUpdatedAt.map { SidebarSessionTime.short($0) }
         let detail = SessionRowDetail.text(
-            title: session.displayTitle, preview: hidesChatPreviews ? nil : session.displayPreview, status: sessionStatus,
+            title: session.displayTitle, preview: hidesChatPreviews ? nil : session.displayPreview,
+            status: sessionStatus,
             messageCount: session.messageCount)
         VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
             titleLine(time: time)
@@ -964,8 +972,11 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     }
 
     private var hoverAnchor: some View {
-        let summary = hidesChatPreviews ? SidebarResultPreview() : sidebarPreview?(gatewayID, session, sessionStatus)
-            ?? SidebarResultPreview(result: session.displayPreview)
+        let summary =
+            hidesChatPreviews
+            ? SidebarResultPreview()
+            : sidebarPreview?(gatewayID, session, sessionStatus)
+                ?? SidebarResultPreview(result: session.displayPreview)
         let tooltip = [
             session.displayTitle, gatewayName, ownerBot?.name, session.sourceBadgeTitle, session.modelName,
             repositoryName, summary.lines.joined(separator: "\n"),

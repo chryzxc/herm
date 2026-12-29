@@ -12,12 +12,16 @@ struct IntegrationAccess: Equatable {
         allowed = row["enabled"] as? Bool
         tools = Set(row["tools"] as? [String] ?? [])
         let grants = row["granted_scopes"] as? [String] ?? []
-        scopes = Set(grants.filter { scope in
-            let parts = scope.split(omittingEmptySubsequences: false) { $0 == ":" || $0 == "." }
-            return parts.count <= 4 && parts.allSatisfy { part in
-                !part.isEmpty && part.count <= 24 && part.allSatisfy { $0.isLowercase && $0.isASCII || $0 == "_" }
-            } && parts.contains { ["read", "write", "readonly", "send", "admin"].contains($0) }
-        }).sorted()
+        scopes = Set(
+            grants.filter { scope in
+                let parts = scope.split(omittingEmptySubsequences: false) { $0 == ":" || $0 == "." }
+                return parts.count <= 4
+                    && parts.allSatisfy { part in
+                        !part.isEmpty && part.count <= 24
+                            && part.allSatisfy { $0.isLowercase && $0.isASCII || $0 == "_" }
+                    } && parts.contains { ["read", "write", "readonly", "send", "admin"].contains($0) }
+            }
+        ).sorted()
     }
 
     var summary: String {
@@ -60,7 +64,9 @@ struct IntegrationPath: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-            } else { Text("Automation links unavailable.") }
+            } else {
+                Text("Automation links unavailable.")
+            }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

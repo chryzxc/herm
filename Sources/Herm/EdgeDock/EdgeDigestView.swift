@@ -8,7 +8,8 @@ struct EdgeQuietMenu: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             DockMenu(anchor: .point(.bottomTrailing)) {
                 if let notice = coordinator.latestUpdate {
-                    let gateway = notice.gatewayID.map { GatewayWorkspaces.shared.workspace($0)?.settings.name ?? $0 }
+                    let gateway =
+                        notice.gatewayID.map { GatewayWorkspaces.shared.workspace($0)?.settings.name ?? $0 }
                         ?? "Primary gateway"
                     DockMenuSection("\(notice.kind.title) · \(notice.createdAt.formatted())") {
                         Button("Open source · \(notice.source.rawValue) · \(gateway)") { open(notice) }
@@ -40,7 +41,10 @@ struct EdgeQuietMenu: View {
                         Label("Quiet until I end it", icon: .infinity)
                     }
                 }
-                Button(coordinator.digestCompletions ? "Announce completions individually" : "Collect completions in digest") {
+                Button(
+                    coordinator.digestCompletions
+                        ? "Announce completions individually" : "Collect completions in digest"
+                ) {
                     coordinator.toggleCompletionDigest()
                 }
                 if !coordinator.entries.isEmpty || coordinator.overflow > 0 {
@@ -56,7 +60,8 @@ struct EdgeQuietMenu: View {
             .fixedSize()
             .help(Self.title(quiet: coordinator.quiet, expiry: coordinator.expiry, now: context.date))
             .accessibilityLabel(
-                coordinator.quiet ? "Quiet period active. Manage interruptions" : "Recent update, digest and quiet periods")
+                coordinator.quiet
+                    ? "Quiet period active. Manage interruptions" : "Recent update, digest and quiet periods")
         }
     }
 
@@ -86,7 +91,8 @@ struct EdgeDigestStack: Identifiable {
         var stacks: [Self] = []
         var indices: [ID: Int] = [:]
         for entry in entries.reversed() {
-            let key = ID(gateway: entry.gatewayID, profile: entry.profileID, board: entry.boardSlug,
+            let key = ID(
+                gateway: entry.gatewayID, profile: entry.profileID, board: entry.boardSlug,
                 source: entry.source.rawValue, resource: entry.sourceID)
             if let index = indices[key] {
                 stacks[index].entries.append(entry)
@@ -131,15 +137,19 @@ struct EdgeDigestView: View {
                             row(stack.latest)
                         } else {
                             let item = EdgeDigestItem(stack.latest, sessions: sessions)
-                            DisclosureGroup(isExpanded: Binding(
-                                get: { expanded.contains(stack.id) },
-                                set: { if $0 { expanded.insert(stack.id) } else { expanded.remove(stack.id) } }
-                            )) {
+                            DisclosureGroup(
+                                isExpanded: Binding(
+                                    get: { expanded.contains(stack.id) },
+                                    set: { if $0 { expanded.insert(stack.id) } else { expanded.remove(stack.id) } }
+                                )
+                            ) {
                                 ForEach(stack.entries) { entry in row(entry) }
                             } label: {
-                                EdgeDigestStackLabel(title: item.title, profile: item.detail, count: stack.entries.count)
-                                    .dockFont(.metadata).dockPadding(.vertical, 8)
-                                    .help(item.summary)
+                                EdgeDigestStackLabel(
+                                    title: item.title, profile: item.detail, count: stack.entries.count
+                                )
+                                .dockFont(.metadata).dockPadding(.vertical, 8)
+                                .help(item.summary)
                             }
                         }
                     }
@@ -171,7 +181,8 @@ struct EdgeDigestView: View {
 
     private func row(_ entry: HermNotice) -> some View {
         let item = EdgeDigestItem(entry, sessions: sessions)
-        let gateway = entry.gatewayID.map { GatewayWorkspaces.shared.workspace($0)?.settings.name ?? $0 }
+        let gateway =
+            entry.gatewayID.map { GatewayWorkspaces.shared.workspace($0)?.settings.name ?? $0 }
             ?? "Primary gateway"
         return Button {
             open(entry)

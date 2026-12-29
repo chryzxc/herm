@@ -117,8 +117,11 @@ struct ToolEvidenceDetail: View {
                         .accessibilityLabel("Open \(source.title), \(source.host)")
                         .focused($focusedSource, equals: source.url)
                         .onHover { inside in
-                            if inside { hoveredSource = source.url }
-                            else if hoveredSource == source.url { hoveredSource = nil }
+                            if inside {
+                                hoveredSource = source.url
+                            } else if hoveredSource == source.url {
+                                hoveredSource = nil
+                            }
                         }
                     }
                     if evidence.sources.count > Self.visibleSources {

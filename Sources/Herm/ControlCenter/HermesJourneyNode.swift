@@ -33,13 +33,16 @@ struct HermesJourneyNode: Identifiable, Equatable {
         var links: [String: Set<String>] = [:]
         for edge in value["edges"] as? [[String: Any]] ?? [] where belongs(edge) {
             guard let a = edge["source"] as? String, let b = edge["target"] as? String,
-                a != b, ids.contains(a), ids.contains(b) else { continue }
+                a != b, ids.contains(a), ids.contains(b)
+            else { continue }
             links[a, default: []].insert(b)
             links[b, default: []].insert(a)
         }
         var seen = Set<String>()
         return rows.compactMap { row in
-            guard let id = row["id"] as? String, !id.isEmpty, ids.contains(id), seen.insert(id).inserted else { return nil }
+            guard let id = row["id"] as? String, !id.isEmpty, ids.contains(id), seen.insert(id).inserted else {
+                return nil
+            }
             return HermesJourneyNode(
                 id: id,
                 label: (row["label"] as? String) ?? id,

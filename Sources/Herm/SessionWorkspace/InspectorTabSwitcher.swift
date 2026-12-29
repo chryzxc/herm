@@ -22,10 +22,12 @@ struct InspectorTabSwitcher: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(WorkspaceRegion(kind: .inspector, visible: visible) {
-                origin.capture()
-                move(1)
-            })
+            .background(
+                WorkspaceRegion(kind: .inspector, visible: visible) {
+                    origin.capture()
+                    move(1)
+                }
+            )
             .onChange(of: tabs.first(where: \.isSelected)?.id, initial: true) { _, id in
                 guard let id else { return }
                 recent = [id] + recent.filter { old in old != id && tabs.contains { $0.id == old } }
@@ -52,8 +54,12 @@ struct InspectorTabSwitcher: ViewModifier {
                                     } label: {
                                         HStack {
                                             DockIcon(tab.icon)
-                                            Text(tab.safeTitle ?? (tab.miniature == .concealed ? "Private tab \(index + 1)" : tab.title))
-                                                .lineLimit(1)
+                                            Text(
+                                                tab.safeTitle
+                                                    ?? (tab.miniature == .concealed
+                                                        ? "Private tab \(index + 1)" : tab.title)
+                                            )
+                                            .lineLimit(1)
                                             Spacer()
                                             if candidate == tab.id { DockIcon(.check) }
                                         }.dockPadding(6).contentShape(Rectangle())
@@ -61,14 +67,20 @@ struct InspectorTabSwitcher: ViewModifier {
                                 }
                             }
                         }.frame(maxHeight: 240)
-                        .onChange(of: candidate) { if let candidate { proxy.scrollTo(candidate) } }
+                            .onChange(of: candidate) { if let candidate { proxy.scrollTo(candidate) } }
                     }
                     Text("↑ ↓ to cycle · Return to open · Esc to cancel").dockFont(.metadata)
                 }
                 .dockPadding(10).frame(width: 296)
                 .focusable().focusEffectDisabled().focused($focused).onAppear { focused = true }
-                .onKeyPress(.downArrow) { move(1); return .handled }
-                .onKeyPress(.upArrow) { move(-1); return .handled }
+                .onKeyPress(.downArrow) {
+                    move(1)
+                    return .handled
+                }
+                .onKeyPress(.upArrow) {
+                    move(-1)
+                    return .handled
+                }
                 .onKeyPress(.return) {
                     let item = tabs.first { $0.id == candidate }
                     candidate = nil

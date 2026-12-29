@@ -182,12 +182,17 @@ struct EdgeQuickMessageView: View {
             let drafts = state.recoverableDrafts
             let match = drafts.first { $0.destination.key == destination.key }
             if let record = match ?? (startsNewSession && destination.projectPath == nil ? drafts.first : nil),
-                deferredRecord != record.id {
+                deferredRecord != record.id
+            {
                 VStack(alignment: .leading, spacing: 4) {
                     let project = record.destination.projectPath.map { URL(fileURLWithPath: $0).lastPathComponent }
-                    Text([record.destination.profileID ?? destinationName, model.gatewaySettings.name,
-                          record.destination.title, project].compactMap { $0 }.joined(separator: " · "))
-                        .dockFont(.metadata).lineLimit(2)
+                    Text(
+                        [
+                            record.destination.profileID ?? destinationName, model.gatewaySettings.name,
+                            record.destination.title, project,
+                        ].compactMap { $0 }.joined(separator: " · ")
+                    )
+                    .dockFont(.metadata).lineLimit(2)
                     HStack {
                         Button("Continue") { state.restoreQuickDraft(record) }.buttonStyle(.dockSecondary)
                         Button("Start fresh") { deferredRecord = record.id }.buttonStyle(.dockLink)
@@ -202,7 +207,8 @@ struct EdgeQuickMessageView: View {
     @ViewBuilder private var attachmentTray: some View {
         if hasAttachments {
             if state.quickDraft.isEmpty, state.quickSources.isEmpty, state.quickFiles.allSatisfy({ $0.kind == .image }),
-                !state.quickSending, state.quickPreparing == 0, !state.quickNeedsReview {
+                !state.quickSending, state.quickPreparing == 0, !state.quickNeedsReview
+            {
                 ImageDraftOptions { prompt in
                     guard state.quickDraft.isEmpty, !state.quickSending, !state.quickFiles.isEmpty else { return }
                     state.quickDraft = prompt
@@ -465,7 +471,8 @@ struct EdgeQuickMessageView: View {
             Text("Herm → \(model.gatewaySettings.name) · \(destinationName)").foregroundStyle(Color.dockSecondaryText)
             ForEach(Array(state.quickSources.enumerated()), id: \.offset) { index, source in
                 HStack {
-                    Text("Text: \(source)").lineLimit(1).truncationMode(.middle).foregroundStyle(Color.dockSecondaryText)
+                    Text("Text: \(source)").lineLimit(1).truncationMode(.middle).foregroundStyle(
+                        Color.dockSecondaryText)
                     Button("Remove") { state.removeQuickSource(at: index, matching: source) }
                         .buttonStyle(.dockLink).disabled(state.quickSending || state.quickNeedsReview)
                 }

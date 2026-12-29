@@ -55,10 +55,11 @@ struct ConversationPromptRows: View {
 
     private var canAnswerApproval: Bool {
         state.matchesApproval(in: model) && model.sessionActionsReady
-            && (conversationApproval == nil || (model.currentConversationApproval?.id == conversationApproval?.id
-                && model.currentConversationApproval?.target == conversationApproval?.target
-                && model.currentConversationApproval?.approval == conversationApproval?.approval
-                && model.currentConversationApproval?.resolved == false))
+            && (conversationApproval == nil
+                || (model.currentConversationApproval?.id == conversationApproval?.id
+                    && model.currentConversationApproval?.target == conversationApproval?.target
+                    && model.currentConversationApproval?.approval == conversationApproval?.approval
+                    && model.currentConversationApproval?.resolved == false))
     }
 
     var body: some View {
@@ -117,8 +118,10 @@ struct ConversationPromptRows: View {
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 let profile = conversationApproval?.profileID ?? model.sessionProfileID ?? model.profileScopeID
-                Text("\(model.gatewaySettings.name) · \(profile ?? "Launch profile") · \(approval.detailIsCommand ? "Command" : "Requested action")")
-                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                Text(
+                    "\(model.gatewaySettings.name) · \(profile ?? "Launch profile") · \(approval.detailIsCommand ? "Command" : "Requested action")"
+                )
+                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(verbatim: approval.detail)
@@ -127,12 +130,12 @@ struct ConversationPromptRows: View {
                             Text(verbatim: preview)
                         }
                     }
-                        .dockFont(.body, weight: .regular, design: approval.detailIsCommand ? .monospaced : .default)
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .textSelection(.enabled)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    .dockFont(.body, weight: .regular, design: approval.detailIsCommand ? .monospaced : .default)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .textSelection(.enabled)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 160)
                 .fixedSize(horizontal: false, vertical: true)
@@ -431,8 +434,10 @@ struct ConversationPromptRows: View {
                     .disabled(isDisabled || clarificationSelection.isEmpty)
                 }
                 HStack {
-                    TextField(choices.isEmpty ? "Your answer" : "Other answer", text: $clarificationText, axis: .vertical)
-                        .lineLimit(1...5).disabled(isDisabled)
+                    TextField(
+                        choices.isEmpty ? "Your answer" : "Other answer", text: $clarificationText, axis: .vertical
+                    )
+                    .lineLimit(1...5).disabled(isDisabled)
                     Button("Answer") {
                         guard state.matchesClarification(in: model) else { return }
                         model.respondToClarification(clarificationText, fromCard: true)

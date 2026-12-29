@@ -1,17 +1,18 @@
 import CoreGraphics
 import Foundation
-#if !ATLAS_CHECK
-import XCTest
-@testable import Herm
 
-final class ArtifactAtlasTests: XCTestCase {
-    func testSelectionAndCitations() { verifyAtlas() }
-}
+#if !ATLAS_CHECK
+    import XCTest
+    @testable import Herm
+
+    final class ArtifactAtlasTests: XCTestCase {
+        func testSelectionAndCitations() { verifyAtlas() }
+    }
 #else
-@main
-struct AtlasCheck {
-    static func main() { verifyAtlas() }
-}
+    @main
+    struct AtlasCheck {
+        static func main() { verifyAtlas() }
+    }
 #endif
 
 private func verifyAtlas() {
@@ -44,7 +45,8 @@ private func verifyAtlas() {
     precondition(board.context.contains("Tighten spacing"))
     board.selection = [output]
     precondition(!board.context.contains("Tighten spacing"))
-    let urls = ArtifactAtlas.links(in: "Read [notes](https://example.org/log) and https://example.org/log. file:///private")
+    let urls = ArtifactAtlas.links(
+        in: "Read [notes](https://example.org/log) and https://example.org/log. file:///private")
     precondition(urls == ["https://example.org/log"])
     board.record(.reply, from: unrelated, to: output)
     if let edge = board.edges.first(where: { $0.relation == .reply }) {

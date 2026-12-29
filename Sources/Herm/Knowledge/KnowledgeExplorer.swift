@@ -25,7 +25,9 @@ struct KnowledgeExplorer: View {
                     if nodes == nil && !failed {
                         DockLoadingIndicator("Loading knowledge…")
                     } else {
-                        Text(failed ? "Knowledge unavailable for this profile." : "No knowledge reported for this profile.")
+                        Text(
+                            failed
+                                ? "Knowledge unavailable for this profile." : "No knowledge reported for this profile.")
                         Button("Refresh") { reload() }.buttonStyle(.dockSecondary)
                     }
                     Button("Done") { presented = false }.buttonStyle(.dockSecondary)

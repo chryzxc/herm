@@ -77,7 +77,8 @@ struct TranscriptChapters {
         for message in messages.dropFirst(index + 1) {
             guard message.id != streaming, message.timestamp.timeIntervalSince(last) < 1800,
                 !message.isError, message.systemEvent == nil, message.kanbanNotice == nil,
-                groups[message.id] == nil, !hidden.contains(message.id) else { break }
+                groups[message.id] == nil, !hidden.contains(message.id)
+            else { break }
             members.insert(message.id)
             last = message.timestamp
         }

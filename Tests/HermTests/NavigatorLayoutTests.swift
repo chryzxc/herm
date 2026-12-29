@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import Herm
 
 struct NavigatorLayoutTests {
@@ -8,7 +9,8 @@ struct NavigatorLayoutTests {
         let second = NavigatorLayout.Key(gateway: "east", profile: nil, session: "a")
         let third = NavigatorLayout.Key(gateway: "west", profile: "work", session: "b")
         let layout = NavigatorLayout(
-            columns: [[first], [second], [third]], selections: [first, second, third], active: 2, shares: [0.2, 0.4, 0.4])
+            columns: [[first], [second], [third]], selections: [first, second, third], active: 2,
+            shares: [0.2, 0.4, 0.4])
         let resolved = layout.resolved(available: [second, third])
         #expect(resolved.columns == [[second], [third]])
         #expect(resolved.shares == [0.5, 0.5])

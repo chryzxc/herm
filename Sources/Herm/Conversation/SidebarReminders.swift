@@ -55,7 +55,8 @@ import SwiftUI
 
     func wakeForDecision(_ key: Key, at date: Date, replayed: Bool) {
         guard !replayed, let marker = markers[key], marker.until != nil,
-            date > (marker.scheduledAt ?? .distantPast) else { return }
+            date > (marker.scheduledAt ?? .distantPast)
+        else { return }
         snooze(key, until: nil)
     }
     func setUnread(_ unread: Bool, for keys: [Key]) {

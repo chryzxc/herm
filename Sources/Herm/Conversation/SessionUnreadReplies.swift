@@ -604,7 +604,9 @@ struct SidebarSessionStatusIndicator: View {
         }
         .phaseAnimator([false, true], trigger: arrival) { content, enlarged in
             content.scaleEffect(enlarged && !reduceMotion ? 1.15 : 1)
-        } animation: { _ in reduceMotion ? nil : .dockEase(duration: 0.18) }
+        } animation: { _ in
+            reduceMotion ? nil : .dockEase(duration: 0.18)
+        }
         .onChange(of: status) { _, new in
             guard !reduceMotion, new == .unreadComplete || new == .failed || new.requiresInput else { return }
             arrival.toggle()

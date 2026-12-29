@@ -67,7 +67,8 @@ struct WorkspaceRegion: NSViewRepresentable {
 
     static func acceptsCommands(in window: NSWindow) -> Bool {
         guard window.isKeyWindow, NSApp.modalWindow == nil, window.sheetParent == nil, window.attachedSheet == nil,
-            (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return false }
+            (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true
+        else { return false }
         var responder = window.firstResponder
         while let next = responder {
             if next is WorkspaceTerminalResponder { return false }
@@ -111,12 +112,15 @@ final class WorkspaceFocusReturn {
     func restore() {
         DispatchQueue.main.async { [self] in
             guard let window, window.isKeyWindow, window.attachedSheet == nil else { return }
-            if let source = view, source.window === window, !source.isHiddenOrHasHiddenAncestor, !source.visibleRect.isEmpty,
+            if let source = view, source.window === window, !source.isHiddenOrHasHiddenAncestor,
+                !source.visibleRect.isEmpty,
                 window.makeFirstResponder(source)
             {
                 if let selection, let editor = window.firstResponder as? NSTextView,
                     NSMaxRange(selection) <= editor.string.utf16.count
-                { editor.setSelectedRange(selection) }
+                {
+                    editor.setSelectedRange(selection)
+                }
             } else {
                 let regions = WorkspaceRegion.visible(in: window)
                 let fallback = regions.first { $0.region?.kind == .content } ?? regions.first

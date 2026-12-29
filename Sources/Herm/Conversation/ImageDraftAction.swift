@@ -7,7 +7,8 @@ enum ImageDraftAction: String, CaseIterable {
         switch self {
         case .explain: "Explain what the attached image shows and what it means."
         case .extract: "Extract the visible text from the attached image. Mark anything unreadable."
-        case .report: "Draft a problem report from the attached image.\nExpected: \nWhat happened: \nSteps to reproduce: "
+        case .report:
+            "Draft a problem report from the attached image.\nExpected: \nWhat happened: \nSteps to reproduce: "
         }
     }
 }

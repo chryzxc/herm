@@ -287,7 +287,8 @@ struct ArtifactsInspectorView: View {
                             if atlas != nil {
                                 atlas = nil
                             } else {
-                                atlas = AtlasLibrary(model: model, sessions: indexedSessions, index: recordIndex,
+                                atlas = AtlasLibrary(
+                                    model: model, sessions: indexedSessions, index: recordIndex,
                                     project: atlasProject)
                             }
                         }.buttonStyle(.dockSecondary)

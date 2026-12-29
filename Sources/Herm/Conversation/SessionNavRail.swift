@@ -223,7 +223,8 @@ struct SessionNavRail: View {
                         )
                     }
                     if let overview {
-                        destination("Workspace overview", icon: .squaresFour, isSelected: showingOverview, style: style) {
+                        destination("Workspace overview", icon: .squaresFour, isSelected: showingOverview, style: style)
+                        {
                             overviewOrigin.capture()
                             showingOverview.toggle()
                         }
@@ -745,7 +746,8 @@ struct GatewayConnectionPopover<Reconnect: View>: View {
                     transport: transport, isConnected: isConnected), issue: isConnected ? nil : issue, action: reconnect
             )
             if let openConnectedSession, let primaryControl {
-                GatewayTopology(primary: primaryModel, control: primaryControl, workspaces: workspaces, open: openConnectedSession)
+                GatewayTopology(
+                    primary: primaryModel, control: primaryControl, workspaces: workspaces, open: openConnectedSession)
             }
             if !workspaces.isEmpty {
                 Divider()

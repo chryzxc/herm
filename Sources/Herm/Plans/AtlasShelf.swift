@@ -47,7 +47,8 @@ struct AtlasShelf: View {
                                                         .matchedGeometryEffect(id: record.id, in: zoom)
                                                 }
                                             }.buttonStyle(.dockHover).focused($focused, equals: record.id)
-                                                .accessibilityLabel("Preview \(record.label), \(record.timestamp.formatted())")
+                                                .accessibilityLabel(
+                                                    "Preview \(record.label), \(record.timestamp.formatted())")
                                             Text(record.label).lineLimit(1)
                                             Text(record.timestamp.formatted()).dockFont(.metadata)
                                             actions(record)
@@ -63,9 +64,13 @@ struct AtlasShelf: View {
                 .disabled(expanded != nil)
                 .onChange(of: expanded?.id) { old, new in
                     if new == nil, let old {
-                        if pinnedOnly && !groups.contains(where: { group in
-                            library.index.versions(of: group).contains { $0.id == old }
-                        }) { pinnedOnly = false }
+                        if pinnedOnly
+                            && !groups.contains(where: { group in
+                                library.index.versions(of: group).contains { $0.id == old }
+                            })
+                        {
+                            pinnedOnly = false
+                        }
                         Task { @MainActor in
                             await Task.yield()
                             reader.scrollTo(old, anchor: .center)
@@ -92,7 +97,7 @@ struct AtlasShelf: View {
                     .matchedGeometryEffect(id: expanded.id, in: zoom)
             }
         }.quickLookPreview($quickLook)
-        .onChange(of: project) { expanded = nil }
+            .onChange(of: project) { expanded = nil }
     }
 
     private func key(_ record: ArtifactRecord) -> UUID? {
@@ -113,7 +118,11 @@ struct AtlasShelf: View {
         return HStack(spacing: 6) {
             Button(selected ? "Deselect" : "Select") {
                 guard let id = place(record) else { return }
-                if selected { sources.board.selection.removeAll { $0 == id } } else { sources.board.selection.append(id) }
+                if selected {
+                    sources.board.selection.removeAll { $0 == id }
+                } else {
+                    sources.board.selection.append(id)
+                }
             }.buttonStyle(.dockSecondary).help("Select this version for the board or a new draft")
             Button(pinned(record) ? "Unpin" : "Pin") {
                 if let id = place(record), let index = sources.board.cards.firstIndex(where: { $0.id == id }) {
@@ -121,15 +130,20 @@ struct AtlasShelf: View {
                 }
             }.buttonStyle(.dockSecondary)
             if model.sharesMacWorkspace, let file = record.inspectorFileURL {
-                Button { quickLook = file } label: { Image(systemName: "eye") }
-                    .buttonStyle(.dockHover).accessibilityLabel("Quick Look").help("Quick Look")
+                Button {
+                    quickLook = file
+                } label: {
+                    Image(systemName: "eye")
+                }
+                .buttonStyle(.dockHover).accessibilityLabel("Quick Look").help("Quick Look")
             }
         }
     }
 
     @ViewBuilder private func thumbnail(_ record: ArtifactRecord) -> some View {
         if record.kind == .image, let url = ArtifactOpener.url(record.value),
-            url.scheme == "data" || (url.isFileURL && model.sharesMacWorkspace) {
+            url.scheme == "data" || (url.isFileURL && model.sharesMacWorkspace)
+        {
             ArtifactImagePreview(url: url, maximumPixelSize: 96) { Image(systemName: "photo") }
         } else if let generated = record.generated {
             Text(generated.surface.plainText).lineLimit(5).dockFont(.metadata)
@@ -150,14 +164,20 @@ struct AtlasPreview: View {
         Group {
             if let generated = record.generated {
                 RichArtifactPreview(model: model, generated: generated).disabled(true).allowsHitTesting(false)
-            } else if let url = record.inspectorFileURL ?? (record.value.hasPrefix("data:image/") ? URL(string: record.value) : nil) {
+            } else if let url = record.inspectorFileURL
+                ?? (record.value.hasPrefix("data:image/") ? URL(string: record.value) : nil)
+            {
                 if url.isFileURL && !model.sharesMacWorkspace {
                     InspectorFilePreview(url: url, model: model, artifact: record)
                 } else if record.kind == .image {
                     Group {
-                        if let image { Image(decorative: image, scale: 2).resizable().scaledToFit() }
-                        else if failed { Text("Image unavailable") }
-                        else { DockLoadingIndicator() }
+                        if let image {
+                            Image(decorative: image, scale: 2).resizable().scaledToFit()
+                        } else if failed {
+                            Text("Image unavailable")
+                        } else {
+                            DockLoadingIndicator()
+                        }
                     }.task(id: url) {
                         let decoded = await AttachmentThumbnailLoader.shared.image(at: url, maximumPixelSize: 1_040)
                         guard !Task.isCancelled else { return }
@@ -175,13 +195,15 @@ struct AtlasPreview: View {
                         case nil: DockLoadingIndicator()
                         }
                     }.task(id: url) {
-                        let result = await ArtifactTextPreview.Content.load(url, gatewayPath: record.value,
+                        let result = await ArtifactTextPreview.Content.load(
+                            url, gatewayPath: record.value,
                             profileID: record.profileID, model: model)
                         if !Task.isCancelled { text = result }
                     }
                 }
             } else {
-                Text(record.value.hasPrefix("data:") ? "Inline preview unavailable" : record.value).textSelection(.enabled)
+                Text(record.value.hasPrefix("data:") ? "Inline preview unavailable" : record.value).textSelection(
+                    .enabled)
             }
         }
     }

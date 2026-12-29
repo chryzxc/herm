@@ -4,8 +4,14 @@ import Foundation
 /// A disposable working set, not a second transcript or artifact store.
 struct ArtifactAtlas {
     enum Kind: String {
-        case chat = "Chat", output = "Output", answer = "Answer", question = "Question"
-        case finding = "Finding", quote = "Quote", source = "Source", region = "Region"
+        case chat = "Chat"
+        case output = "Output"
+        case answer = "Answer"
+        case question = "Question"
+        case finding = "Finding"
+        case quote = "Quote"
+        case source = "Source"
+        case region = "Region"
     }
 
     struct Card: Identifiable {
@@ -20,8 +26,13 @@ struct ArtifactAtlas {
     }
 
     enum Relation: String {
-        case manual = "Manual", supports = "Supports", contradicts = "Contradicts"
-        case output = "Output of chat", fork = "Branch", reply = "Message", citation = "Cites"
+        case manual = "Manual"
+        case supports = "Supports"
+        case contradicts = "Contradicts"
+        case output = "Output of chat"
+        case fork = "Branch"
+        case reply = "Message"
+        case citation = "Cites"
 
         var evidence: Bool { self == .supports || self == .contradicts }
         var recorded: Bool { self == .output || self == .fork || self == .reply || self == .citation }
@@ -79,13 +90,16 @@ struct ArtifactAtlas {
     }
 
     static func links(in text: String) -> [String] {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return []
+        }
         var seen = Set<String>()
         return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
             guard let url = match.url, let range = Range(match.range, in: text),
                 ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                 text[range].lowercased().hasPrefix("http"), url.user == nil, url.password == nil,
-                seen.insert(url.absoluteString).inserted else { return nil }
+                seen.insert(url.absoluteString).inserted
+            else { return nil }
             return url.absoluteString
         }
     }
@@ -107,7 +121,8 @@ struct ArtifactAtlas {
 
     mutating func connect(_ relation: Relation) {
         guard !relation.recorded, selection.count == 2, !relation.evidence || canCite else { return }
-        let from = selection[0], to = selection[1]
+        let from = selection[0]
+        let to = selection[1]
         edges.removeAll { !$0.relation.recorded && $0.from == from && $0.to == to }
         edges.append(Edge(from: from, to: to, relation: relation, detail: ""))
     }
@@ -135,7 +150,8 @@ struct ArtifactAtlas {
             let markers = citations(item.id).compactMap { edge -> String? in
                 guard let source = card(edge.from) else { return nil }
                 let marker = "[\(notes.count + 1)]"
-                notes.append("\(marker) \(edge.relation.rawValue): \(source.title) \(source.reference)\n\(source.excerpt)")
+                notes.append(
+                    "\(marker) \(edge.relation.rawValue): \(source.title) \(source.reference)\n\(source.excerpt)")
                 return marker
             }
             let suffix = markers.isEmpty && item.kind == .finding ? "No source" : markers.joined(separator: " ")
@@ -151,7 +167,8 @@ struct ArtifactAtlas {
         }
         let notes = regions.compactMap { key, members -> String? in
             guard !members.isEmpty, members.isSubset(of: selection), !selection.contains(key),
-                let region = card(key) else { return nil }
+                let region = card(key)
+            else { return nil }
             return "Region: \(region.title)"
         }
         return ([summary] + links + notes).joined(separator: "\n")

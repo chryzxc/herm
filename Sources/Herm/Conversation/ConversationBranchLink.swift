@@ -16,7 +16,8 @@ struct ConversationBranchLink {
 
     @MainActor func goBack(from child: DockModel) {
         guard let id = parent.sessionID, let panes = Self.panes(for: child),
-            child.secondaryGatewaySettings?.id == parent.gatewayID else { return }
+            child.secondaryGatewaySettings?.id == parent.gatewayID
+        else { return }
         if let panel = panes.panels.first(where: { $0.tabs.contains(where: { $0.sessionKey == parent.sessionKey }) }),
             let key = parent.paneID
         {
@@ -30,7 +31,8 @@ struct ConversationBranchLink {
             return
         }
         Task { @MainActor in
-            let session = HermesSession(id: id, profileID: parent.profileID, title: parent.title, preview: "",
+            let session = HermesSession(
+                id: id, profileID: parent.profileID, title: parent.title, preview: "",
                 startedAt: nil, messageCount: 0, source: HermesFeatureIDs.sessionSource)
             _ = await child.resumeSession(session, reportFailure: true)
             await reveal(in: child)
@@ -54,8 +56,11 @@ struct ConversationBranchReturn: View {
     let model: DockModel
     var body: some View {
         if let id = model.navigationSessionID, let panes = ConversationBranchLink.panes(for: model),
-            let link = panes.branchLinks[QuickDestination(profileID: model.sessionProfileID ?? model.profileScopeID,
-                sessionID: id, gatewayID: model.secondaryGatewaySettings?.id).sessionKey]
+            let link = panes.branchLinks[
+                QuickDestination(
+                    profileID: model.sessionProfileID ?? model.profileScopeID,
+                    sessionID: id, gatewayID: model.secondaryGatewaySettings?.id
+                ).sessionKey]
         {
             Button("↩ Parent · \(link.parent.title) · \(link.excerpt)") { link.goBack(from: model) }
                 .buttonStyle(.dockLink).lineLimit(1).help("Return to the parent message")

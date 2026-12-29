@@ -1,7 +1,12 @@
 import SwiftUI
 
 struct DayTimelineEntry: Identifiable {
-    enum Kind: String { case scheduled = "Scheduled", projected = "Projected", actual = "Actual", decision = "Decision" }
+    enum Kind: String {
+        case scheduled = "Scheduled"
+        case projected = "Projected"
+        case actual = "Actual"
+        case decision = "Decision"
+    }
     let id: String
     let date: Date
     var end: Date? = nil
@@ -35,8 +40,10 @@ struct DayTimeline: View {
             ForEach(entries.sorted { $0.date < $1.date }) { item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(item.date, style: .time).monospacedDigit().frame(width: 72, alignment: .trailing)
-                    Image(systemName: item.kind == .actual ? "circle.fill" : item.kind == .decision ? "diamond" : "circle")
-                        .foregroundStyle(item.kind == .decision ? warning : accent).accessibilityHidden(true)
+                    Image(
+                        systemName: item.kind == .actual ? "circle.fill" : item.kind == .decision ? "diamond" : "circle"
+                    )
+                    .foregroundStyle(item.kind == .decision ? warning : accent).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.kind.rawValue + (overlaps.contains(item.id) ? " · Overlap" : ""))
                             .fontWeight(.semibold).foregroundStyle(overlaps.contains(item.id) ? warning : accent)

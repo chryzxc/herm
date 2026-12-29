@@ -8,11 +8,13 @@ struct ComposerRecall: Equatable {
         self.text = contexts.compactMap(\.inlineToken).reduce(text) { $0.replacingOccurrences(of: $1, with: "") }
         var snippets = contexts.compactMap { context -> ChatContext? in
             guard context.attachmentURL == nil, context.sharedBrowserTab == nil, context.browserReviewImages == nil,
-                context.kind != .capture, context.kind != .file, !context.body.isEmpty else { return nil }
+                context.kind != .capture, context.kind != .file, !context.body.isEmpty
+            else { return nil }
             return ChatContext(id: context.id, title: context.title, body: context.body)
         }
         if let quote {
-            snippets.append(ChatContext(id: UUID().uuidString, title: "Quote · " + quote.author, body: quote.composing("")))
+            snippets.append(
+                ChatContext(id: UUID().uuidString, title: "Quote · " + quote.author, body: quote.composing("")))
         }
         self.snippets = snippets
     }
@@ -43,7 +45,8 @@ struct ComposerRecallPreview: View {
                                     guard model.composerDraftKey == owner, model.draft == message.recallText,
                                         model.messages.contains(where: {
                                             $0.id == message.id && $0.recall?.snippets.contains(snippet) == true
-                                        }) else { return }
+                                        })
+                                    else { return }
                                     model.attachChatContext(snippet)
                                 }.buttonStyle(.dockSecondary)
                                     .disabled(model.attachedContexts.contains { $0.id == snippet.id })
@@ -54,7 +57,9 @@ struct ComposerRecallPreview: View {
                             Image(nsImage: image).resizable().scaledToFit().frame(width: 56, height: 44)
                             Button("Attach image \(offset + 1)") {
                                 guard model.composerDraftKey == owner, model.draft == message.recallText,
-                                    model.messages.contains(where: { $0.id == message.id && $0.images.contains { $0 === image } })
+                                    model.messages.contains(where: {
+                                        $0.id == message.id && $0.images.contains { $0 === image }
+                                    })
                                 else { return }
                                 _ = model.stageImage(image)
                             }.buttonStyle(.dockSecondary)
@@ -97,14 +102,16 @@ struct ComposerQuoteSource: View {
                     ScrollView { source.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(width: 360, height: 240).padding().dockMenuSurface()
                 }
-            TextField("Note for this reply", text: Binding(
-                get: { model.replyQuote?.note ?? "" },
-                set: { value in
-                    guard model.replyQuote?.sourceID == quote.sourceID else { return }
-                    var updated = quote
-                    updated.note = value
-                    model.replyQuote = updated
-                }))
+            TextField(
+                "Note for this reply",
+                text: Binding(
+                    get: { model.replyQuote?.note ?? "" },
+                    set: { value in
+                        guard model.replyQuote?.sourceID == quote.sourceID else { return }
+                        var updated = quote
+                        updated.note = value
+                        model.replyQuote = updated
+                    }))
         }
     }
 
@@ -115,7 +122,8 @@ struct ComposerQuoteSource: View {
         let text = GenerativeUIIntegration.readableText(message)
         let passage = quote.selection ?? String(text.prefix(140))
         guard !passage.isEmpty, let range = text.range(of: passage),
-            text[range.upperBound...].range(of: passage) == nil else {
+            text[range.upperBound...].range(of: passage) == nil
+        else {
             return Text("The passage changed or cannot be uniquely located.\n\n" + text)
         }
         return Text(String(text[..<range.lowerBound].suffix(240)))

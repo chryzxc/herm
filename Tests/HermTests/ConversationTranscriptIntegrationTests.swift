@@ -891,7 +891,8 @@ struct ConversationTranscriptIntegrationTests {
             if !cached, cycle == 1 {
                 // An intermediate visit can end before even the first transcript page arrives.
                 fixture.coordinator.reset(sessionID: sessionA, totalCount: 0, bubbleCount: 0)
-                fixture.coordinator.reset(sessionID: fixture.model.transcriptPresentationID, totalCount: 0, bubbleCount: 0)
+                fixture.coordinator.reset(
+                    sessionID: fixture.model.transcriptPresentationID, totalCount: 0, bubbleCount: 0)
             }
             let back = Task { await fixture.model.resumeSession(session("a"), reportFailure: true) }
             var frames: [String] = []

@@ -589,8 +589,10 @@ struct CalendarWorkspaceView: View, Equatable {
                     if displayed != nil {
                         DisclosureGroup("Timeline and briefing", isExpanded: $showTimeline) {
                             if showTimeline {
-                                CalendarBriefing(control: control, day: selected, items: dayItems,
-                                                 openAutomation: onOpenAutomations) { item in
+                                CalendarBriefing(
+                                    control: control, day: selected, items: dayItems,
+                                    openAutomation: onOpenAutomations
+                                ) { item in
                                     selectedItemID = item.id
                                     showTimeline = false
                                 }
@@ -916,9 +918,9 @@ private struct CalendarPrepSheet: View {
         _bindingGeneration = State(initialValue: control.clientBindingGeneration)
         _gatewayName = State(initialValue: control.dockModel?.gatewaySettings.name ?? "Current gateway")
         _prompt = State(
-            initialValue:
-                (item.isEvent ? "Prepare a short brief for this event. Do not contact attendees.\n\n"
-                              : "Prepare a draft for this reminder. Do not send it or modify the reminder.\n\n")
+            initialValue: (item.isEvent
+                ? "Prepare a short brief for this event. Do not contact attendees.\n\n"
+                : "Prepare a draft for this reminder. Do not send it or modify the reminder.\n\n")
                 + item.chatBody)
     }
 
@@ -926,8 +928,12 @@ private struct CalendarPrepSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(isSaving ? "Submitted · Awaiting confirmation" : (submitted ? "Schedule unconfirmed" : "Draft · Schedule prep"))
-                .dockFont(.pageTitle, weight: .semibold).foregroundStyle(Color.dockPrimaryText)
+            Text(
+                isSaving
+                    ? "Submitted · Awaiting confirmation"
+                    : (submitted ? "Schedule unconfirmed" : "Draft · Schedule prep")
+            )
+            .dockFont(.pageTitle, weight: .semibold).foregroundStyle(Color.dockPrimaryText)
             Text("Account: \(profile ?? "Launch profile") · \(gatewayName)")
             Text("Recipients: local output only · \(TimeZone.current.identifier)")
             Text(item.start.addingTimeInterval(-Double(lead) * 60).formatted())
@@ -959,7 +965,8 @@ private struct CalendarPrepSheet: View {
                     .buttonStyle(.dockPrimary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(
-                        schedule == nil || isSaving || submitted || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        schedule == nil || isSaving || submitted
+                            || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .dockPadding(16)
@@ -980,8 +987,9 @@ private struct CalendarPrepSheet: View {
                 error = "Destination changed. Nothing was submitted."
                 return
             }
-            let confirmed = await control.createCron(name: "Prep: \(item.title)", schedule: schedule, prompt: prompt,
-                                                     configuration: CronConfigurationDraft(), profileID: profile)
+            let confirmed = await control.createCron(
+                name: "Prep: \(item.title)", schedule: schedule, prompt: prompt,
+                configuration: CronConfigurationDraft(), profileID: profile)
             guard control.clientBindingGeneration == bindingGeneration, control.routineProfileID == profile else {
                 isSaving = false
                 submitted = true

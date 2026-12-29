@@ -2225,7 +2225,8 @@ final class EdgeNotchState: ObservableObject {
     func restoreQuickDraft(_ record: QuickDraftRecord) {
         guard !quickSending, quickPreparing == 0 else { return }
         guard record.destination.profileID == (quickTarget?.profileID ?? quickProfileID),
-            record.savedName != nil || record.destination.gatewayID == quickGatewayID else { return }
+            record.savedName != nil || record.destination.gatewayID == quickGatewayID
+        else { return }
         if record.savedName != nil {
             guard !quickNeedsReview else {
                 quickResult = "Review the interrupted draft before inserting a saved prompt."

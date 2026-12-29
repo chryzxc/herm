@@ -2,13 +2,20 @@ import SwiftUI
 
 struct GatewayHealthSummary: View {
     enum Health: String {
-        case failed = "Connection failed", offline = "Offline", connecting = "Connecting"
-        case reconciling = "Reconciling", online = "Online"
+        case failed = "Connection failed"
+        case offline = "Offline"
+        case connecting = "Connecting"
+        case reconciling = "Reconciling"
+        case online = "Online"
 
         init(failed: Bool, connected: Bool, offline: Bool, reconciling: Bool) {
-            if failed { self = .failed }
-            else if !connected { self = offline ? .offline : .connecting }
-            else { self = reconciling ? .reconciling : .online }
+            if failed {
+                self = .failed
+            } else if !connected {
+                self = offline ? .offline : .connecting
+            } else {
+                self = reconciling ? .reconciling : .online
+            }
         }
     }
 

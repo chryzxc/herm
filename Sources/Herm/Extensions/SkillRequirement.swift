@@ -2,7 +2,12 @@ import SwiftUI
 
 /// Only explicit dependency lists in a complete front matter block are machine-readable.
 struct SkillRequirement: Hashable, Identifiable {
-    enum Kind: String { case skill = "Skill", toolset = "Toolset", tool = "Tool", binary = "Command" }
+    enum Kind: String {
+        case skill = "Skill"
+        case toolset = "Toolset"
+        case tool = "Tool"
+        case binary = "Command"
+    }
     let kind: Kind
     let name: String
     var id: Self { self }
@@ -32,7 +37,10 @@ struct SkillRequirement: Hashable, Identifiable {
             guard field.count == 2 else { continue }
             let key = String(field[0])
             let value = field[1].trimmingCharacters(in: .whitespaces)
-            if key == "requires", value.isEmpty { requiresIndent = indent; continue }
+            if key == "requires", value.isEmpty {
+                requiresIndent = indent
+                continue
+            }
             guard let kind = fields[key], requiresIndent != nil || (indent == 0 && key.hasPrefix("required_")) else {
                 continue
             }

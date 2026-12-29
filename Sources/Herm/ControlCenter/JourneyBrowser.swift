@@ -32,8 +32,9 @@ struct JourneyTimeline: View {
         let review = KnowledgeReview(Array(history))
         let visible = history.reversed().filter { node in
             (!reviewing || flagged.contains(node.id) || !review.candidates(node).isEmpty)
-                && (search.isEmpty || [node.label, node.kind, node.category, node.createdBy].compactMap { $0 }
-                    .contains { $0.localizedCaseInsensitiveContains(search) })
+                && (search.isEmpty
+                    || [node.label, node.kind, node.category, node.createdBy].compactMap { $0 }
+                        .contains { $0.localizedCaseInsensitiveContains(search) })
         }
         let selected = visible.first { $0.id == selection }
         VStack(alignment: .leading, spacing: 12) {

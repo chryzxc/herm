@@ -1242,10 +1242,14 @@ struct TurnActivityView: View, Equatable {
                         .accessibilityValue(summary(outcomes, of: foldedCalls))
                     }
                     if !isExpanded && (foldedCalls.count > 1 || foldedCalls.contains(where: \.didFail)) {
-                        Button { expansionOverride = true } label: {
-                            RecentActivityRibbon(steps: foldedCalls.map {
-                                .init(name: $0.name, failed: $0.didFail, running: !$0.isComplete)
-                            })
+                        Button {
+                            expansionOverride = true
+                        } label: {
+                            RecentActivityRibbon(
+                                steps: foldedCalls.map {
+                                    .init(name: $0.name, failed: $0.didFail, running: !$0.isComplete)
+                                }
+                            )
                             .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                         }
                         .buttonStyle(.dockLink).accessibilityHint("Show the full trace")

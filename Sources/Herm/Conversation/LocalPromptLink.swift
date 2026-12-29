@@ -9,7 +9,8 @@ struct LocalPromptLink: Identifiable {
 
     init?(_ value: String) {
         guard value.hasPrefix(Self.prefix), value.count == Self.prefix.count + 36,
-            let id = UUID(uuidString: String(value.dropFirst(Self.prefix.count))) else { return nil }
+            let id = UUID(uuidString: String(value.dropFirst(Self.prefix.count)))
+        else { return nil }
         self.id = id
     }
 }

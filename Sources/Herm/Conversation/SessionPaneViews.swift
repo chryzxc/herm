@@ -47,7 +47,8 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
         }
         SessionPaneColumns(
             slots: columns, store: store, isEnabled: isEnabled, headerHeight: headerHeight,
-            inspector: visible.count > 1 && store.activePanel?.selected?.groupRoomID == nil ? inspector : nil)
+            inspector: visible.count > 1 && store.activePanel?.selected?.groupRoomID == nil ? inspector : nil
+        )
         .onChange(of: store.currentChat?.navigatorKey, initial: true) { store.recordVisit() }
         .onChange(of: store.panels.map { $0.tabs.map(\.navigatorKey) + [$0.selected?.navigatorKey] }) {
             store.rememberLayout()
@@ -186,7 +187,8 @@ private struct SessionPaneColumns<Content: View>: View {
                                 // takes a tab; the hovered one lights up.
                                 if target != nil {
                                     SessionPaneDropHint(
-                                        title: "Add as tab · Column \(index + 1)", icon: .plus, isActive: isTabTarget(slot)
+                                        title: "Add as tab · Column \(index + 1)", icon: .plus,
+                                        isActive: isTabTarget(slot)
                                     )
                                     .padding(.top, headerHeight)
                                     .frame(width: widths[index] * (isLast(index) ? 1 - zone : 1))
@@ -226,9 +228,10 @@ private struct SessionPaneColumns<Content: View>: View {
             .overlay(alignment: .trailing) {
                 if target != nil, zone > 0 {
                     SessionPaneDropHint(
-                        title: "New column \(slots.count + 1)", icon: .columnsPlusRight, isActive: isNewColumnTarget)
-                        .padding(.top, headerHeight)
-                        .frame(width: (widths.last ?? 0) * zone)
+                        title: "New column \(slots.count + 1)", icon: .columnsPlusRight, isActive: isNewColumnTarget
+                    )
+                    .padding(.top, headerHeight)
+                    .frame(width: (widths.last ?? 0) * zone)
                 }
             }
             .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.28), value: slots.map(\.id))

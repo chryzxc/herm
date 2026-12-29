@@ -12,8 +12,10 @@ struct AtlasBranch {
 
     static func record(gateway: String, profile: String?, parent: String, child: String, row: Int?, count: Int) {
         guard parent != child else { return }
-        recent.append(Self(gateway: gateway, parent: ProfileScopedID(profileID: profile, resourceID: parent),
-            child: ProfileScopedID(profileID: profile, resourceID: child), row: row, count: count))
+        recent.append(
+            Self(
+                gateway: gateway, parent: ProfileScopedID(profileID: profile, resourceID: parent),
+                child: ProfileScopedID(profileID: profile, resourceID: child), row: row, count: count))
         if recent.count > 128 { recent.removeFirst() }
     }
 }
@@ -30,7 +32,8 @@ struct AtlasAnswer: Identifiable, Sendable {
         let limit = pagination?["limit"] as? Int ?? 100
         let answers = rows.compactMap { row -> Self? in
             guard row["role"] as? String == "assistant", let id = ArtifactService.RowMarker.rowID(row),
-                let text = row["content"] as? String ?? row["text"] as? String, !text.isEmpty else { return nil }
+                let text = row["content"] as? String ?? row["text"] as? String, !text.isEmpty
+            else { return nil }
             return Self(id: id, text: String(text.prefix(24_000)) + (text.count > 24_000 ? "…" : ""))
         }
         return (Array(answers.reversed()), limit > 0 && rows.count >= limit ? rows.count : nil)
@@ -47,11 +50,13 @@ struct AtlasSources {
 
     mutating func chat(_ session: HermesSession, gateway: String) -> UUID {
         if let existing = sessions.first(where: { $0.value.scopedID == session.scopedID }) { return existing.key }
-        let id = board.add(.chat, title: session.displayTitle, excerpt: session.displayPreview ?? "", reference: session.id)
+        let id = board.add(
+            .chat, title: session.displayTitle, excerpt: session.displayPreview ?? "", reference: session.id)
         sessions[id] = session
         for fork in AtlasBranch.recent where fork.gateway == gateway {
             guard let parent = sessions.first(where: { $0.value.scopedID == fork.parent })?.key,
-                let child = sessions.first(where: { $0.value.scopedID == fork.child })?.key else { continue }
+                let child = sessions.first(where: { $0.value.scopedID == fork.child })?.key
+            else { continue }
             let detail = fork.row.map { "From message #\($0)" } ?? "Through stored turn \(fork.count)"
             board.record(.fork, from: parent, to: child, detail: detail)
         }
@@ -69,7 +74,9 @@ struct AtlasSources {
             reference = "\(session.id) / message \(message) / \(revision.surfaceID) / SHA256 \(revision.sourceDigest)"
             excerpt = String(generated.source.prefix(4_000)) + (generated.source.count > 4_000 ? "…" : "")
         } else {
-            let resource = record.value.hasPrefix("data:") ? "Inline data: \(RichArtifactReference.digest(record.value))" : record.value
+            let resource =
+                record.value.hasPrefix("data:")
+                ? "Inline data: \(RichArtifactReference.digest(record.value))" : record.value
             reference = "\(session.id) / \(record.timestamp.ISO8601Format()) / \(resource)"
             excerpt = "Live reference, not a saved copy"
         }
@@ -85,7 +92,8 @@ struct AtlasSources {
         if let existing = messages.first(where: { origins[$0.key] == parent && $0.value.id == answer.id }) {
             return existing.key
         }
-        let id = board.add(.answer, title: "\(session.displayTitle) · #\(answer.id)", excerpt: answer.text,
+        let id = board.add(
+            .answer, title: "\(session.displayTitle) · #\(answer.id)", excerpt: answer.text,
             reference: "\(session.id) / message #\(answer.id)")
         messages[id] = answer
         origins[id] = parent

@@ -717,7 +717,8 @@ struct NativeStreamingMarkdownView: NSViewRepresentable {
             guard change.after.length > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
             emphasized = tail
             emphasizedRange = change.after
-            tail.layoutManager?.addTemporaryAttribute(.backgroundColor,
+            tail.layoutManager?.addTemporaryAttribute(
+                .backgroundColor,
                 value: NSColor(Color.dockAccent).withAlphaComponent(0.14), forCharacterRange: change.after)
             clearEmphasis = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(450))
@@ -778,7 +779,8 @@ struct NativeStreamingMarkdownView: NSViewRepresentable {
                 sectionEnds.append(preparedSections.count)
             }
             previousChunks = chunks
-            let tail = previousView === view && view.window != nil
+            let tail =
+                previousView === view && view.window != nil
                 ? view.mountedSectionViews.last as? NativeMarkdownTextSectionView : nil
             let old = tail?.string
             let selection = tail?.selectedRange()

@@ -885,7 +885,6 @@ struct PullRequestDetailView: View {
             key: (contextRouter?.model.map { WorkspaceIdentity.session($0) } ?? "global") + ":pr:" + pr.id)
     }
 
-
     private func reviewNavigation(_ pr: PullRequestRecord) -> some View {
         let files = (center.filesByID[pr.id] ?? []).map(\.id)
         let count = reviewed.intersection(files).count

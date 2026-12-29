@@ -33,12 +33,18 @@ struct KnowledgeProvenance: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(node.label).textSelection(.enabled)
-            Text([node.kind, node.category, node.createdBy ?? "Unknown source", node.date?.formatted()]
-                .compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
+            Text(
+                [node.kind, node.category, node.createdBy ?? "Unknown source", node.date?.formatted()]
+                    .compactMap { $0 }.joined(separator: " · ")
+            ).foregroundStyle(.secondary)
             if !candidates.isEmpty {
                 Label("Possible conflict · same key, different values", systemImage: "exclamationmark.triangle")
                 ForEach(candidates.filter { $0.id != node.id }) { other in
-                    Button { visit(other.id) } label: { Label(other.label, systemImage: "arrow.up.left") }
+                    Button {
+                        visit(other.id)
+                    } label: {
+                        Label(other.label, systemImage: "arrow.up.left")
+                    }
                 }
             }
         }

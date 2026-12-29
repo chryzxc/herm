@@ -961,11 +961,14 @@ extension DockPopover {
                         return .handled
                     })
             } else if fullscreenSurface == .artifacts {
-                ArtifactsInspectorView(model: workspaceModel, presentation: .page, atlasProject: { session in
-                    guard session.profileID == controlCenter.projectProfileID else { return nil }
-                    return controlCenter.project(forSessionID: session.id)?.name
-                        ?? workspaceStore.projectPath(forSessionID: session.id)
-                }) { session in
+                ArtifactsInspectorView(
+                    model: workspaceModel, presentation: .page,
+                    atlasProject: { session in
+                        guard session.profileID == controlCenter.projectProfileID else { return nil }
+                        return controlCenter.project(forSessionID: session.id)?.name
+                            ?? workspaceStore.projectPath(forSessionID: session.id)
+                    }
+                ) { session in
                     sessionNavNavigation.openSession(session.id)
                     fullscreenSurface = .conversation
                     inspectorScope = .session

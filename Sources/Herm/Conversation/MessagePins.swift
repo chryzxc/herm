@@ -103,7 +103,9 @@ extension View {
         dockHoverTip(
             "Jump to pinned message", edge: .leading,
             preview: DockHoverTipPreview(
-                contentID: AnyHashable([pin.id, pin.role, pin.preview, pin.record.label ?? "", pin.record.tint?.rawValue ?? ""]),
+                contentID: AnyHashable([
+                    pin.id, pin.role, pin.preview, pin.record.label ?? "", pin.record.tint?.rawValue ?? "",
+                ]),
                 content: AnyView(MessagePinLabel(pin: pin, showsJump: false)))
         )
         .accessibilityHint("Jumps to this message in chat")

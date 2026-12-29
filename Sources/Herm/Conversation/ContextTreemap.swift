@@ -38,7 +38,9 @@ struct ContextTreemap: View {
                     ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                         let rect = tiles[index].insetBy(dx: 1, dy: 1)
                         if rect.width > 2, rect.height > 2, !rect.isNull {
-                            Button { selection = item.id } label: {
+                            Button {
+                                selection = item.id
+                            } label: {
                                 Rectangle().fill(tint(index).opacity(item.id == selected.id ? 0.4 : 0.16))
                                     .overlay {
                                         if rect.width > 46, rect.height > 24 {

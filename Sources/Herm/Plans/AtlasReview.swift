@@ -15,7 +15,11 @@ struct AtlasAnswers: View {
             if offset == nil {
                 Button("Browse answers") { offset = 0 }.buttonStyle(.dockSecondary)
             } else {
-                Button("Hide answers") { offset = nil; answers = []; status = "" }.buttonStyle(.dockSecondary)
+                Button("Hide answers") {
+                    offset = nil
+                    answers = []
+                    status = ""
+                }.buttonStyle(.dockSecondary)
                 if !status.isEmpty { Text(status) }
                 if !answers.isEmpty {
                     ScrollView {
@@ -145,7 +149,9 @@ extension AtlasWorkspace {
                             layer(selected[0])
                         } second: {
                             layer(selected[1])
-                        } mark: { mark($0) }
+                        } mark: {
+                            mark($0)
+                        }
                         .frame(width: width, height: height)
                         .scaleEffect(review.zoom, anchor: .topLeading)
                         .frame(width: width * review.zoom, height: height * review.zoom, alignment: .topLeading)
@@ -157,7 +163,8 @@ extension AtlasWorkspace {
                             HStack {
                                 Text("\(index + 1). \(pin.description)")
                                 Spacer()
-                                Button("Remove pin") { review.pins.removeAll { $0.id == pin.id } }.buttonStyle(.dockSecondary)
+                                Button("Remove pin") { review.pins.removeAll { $0.id == pin.id } }.buttonStyle(
+                                    .dockSecondary)
                             }
                         }
                     }.frame(maxHeight: 108)
@@ -188,7 +195,9 @@ extension AtlasWorkspace {
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: { height in
                     review.heights[card.id] = height
                 }
             }

@@ -253,7 +253,8 @@ struct GatewaySidebarRows: View {
         let expanded = expandedProjects.contains(project.id)
         let title = SessionNavSidebarSnapshot.projectDisplayName(project.name)
         let prompts = gateway.sidebarPrompts
-        let candidates = prompts.isEmpty ? [] : gateway.sessions(in: project).filter { gateway.sidebarBotChats.includes($0) }
+        let candidates =
+            prompts.isEmpty ? [] : gateway.sessions(in: project).filter { gateway.sidebarBotChats.includes($0) }
         let lead = SessionAttentionPolicy.projectLead(candidates) { prompts[$0.scopedID] ?? .none }
         let urgency = expanded ? nil : lead.map { "\($0.reason) · \(candidates.count)" }
         let toggle: () -> Void = {
@@ -265,7 +266,9 @@ struct GatewaySidebarRows: View {
             HStack(spacing: 6) {
                 HStack(spacing: 6) {
                     DockIcon(expanded ? .caretDown : .caretRight, size: 10, color: .dockSecondaryText)
-                    DockIcon(.folder, size: 14, color: projectAccents ? DockAccentColor.identity(for: title).color : .dockSecondaryText)
+                    DockIcon(
+                        .folder, size: 14,
+                        color: projectAccents ? DockAccentColor.identity(for: title).color : .dockSecondaryText)
                     Text(title)
                         .dockFont(.navigation, weight: .medium).lineLimit(1)
                     if showsGatewayBadge {
@@ -277,7 +280,8 @@ struct GatewaySidebarRows: View {
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .chatProjectDisclosure(title: urgency.map { "\(title), \($0)" } ?? title, expanded: expanded, toggle: toggle)
+                .chatProjectDisclosure(
+                    title: urgency.map { "\(title), \($0)" } ?? title, expanded: expanded, toggle: toggle)
                 if project.name.hasPrefix("/") {
                     DockIconButton(
                         icon: .notePencil, label: "New project chat on \(gateway.settings.name)", hasBackground: false,
@@ -296,7 +300,9 @@ struct GatewaySidebarRows: View {
             DockRetainedDisclosureContent(isExpanded: expanded) {
                 Group {
                     let botChats = gateway.sidebarBotChats
-                    let sessions = prompts.isEmpty ? gateway.sessions(in: project).filter { botChats.includes($0) }
+                    let sessions =
+                        prompts.isEmpty
+                        ? gateway.sessions(in: project).filter { botChats.includes($0) }
                         : SessionAttentionPolicy.revealing(lead?.index, in: candidates)
                     let visible = projectLimits[project.id] ?? SidebarPage.size
                     ForEach(sessions.prefix(visible), id: \.scopedID) { sessionRow($0) }

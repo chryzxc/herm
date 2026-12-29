@@ -201,7 +201,10 @@ struct QuickDraftTests {
         state.selectQuickTarget(nil)
         #expect(state.quickDraft.isEmpty)
         #expect(state.captureRecord().id != first)
-        guard let previous = state.recoverableDrafts.first else { Issue.record("Missing draft"); return }
+        guard let previous = state.recoverableDrafts.first else {
+            Issue.record("Missing draft")
+            return
+        }
         state.switchQuickProfile("builder")
         state.restoreQuickDraft(previous)
         #expect(state.quickDraft.isEmpty)

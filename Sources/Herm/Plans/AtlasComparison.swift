@@ -1,7 +1,9 @@
 import SwiftUI
 
 enum AtlasLayout: String, CaseIterable {
-    case columns = "Side by side", slide = "Slide", overlay = "Overlay"
+    case columns = "Side by side"
+    case slide = "Slide"
+    case overlay = "Overlay"
 }
 
 struct AtlasPin: Identifiable {

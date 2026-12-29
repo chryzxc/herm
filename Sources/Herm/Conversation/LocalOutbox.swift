@@ -31,7 +31,9 @@ extension DockModel {
         var prompt = queuedPrompts[index]
         if let bot = prompt.botRecipient,
             ComposerMentionPresentation.botRelayRequest(in: value, profileIDs: [bot.id]) == nil
-        { return false }
+        {
+            return false
+        }
         prompt.botMentions = ComposerBotMention.updating(prompt.botMentions, from: prompt.text, to: value)
         prompt.text = value
         queuedPrompts[index] = prompt
@@ -40,7 +42,8 @@ extension DockModel {
 
     func setLocalPause(_ paused: Bool) {
         var items = queuedPrompts
-        for index in items.indices where ownsLocalPrompt(session: items[index].sessionID, profile: items[index].profileID) {
+        for index in items.indices
+        where ownsLocalPrompt(session: items[index].sessionID, profile: items[index].profileID) {
             items[index].isLocallyPaused = paused
         }
         queuedPrompts = items
@@ -61,9 +64,12 @@ struct LocalPromptEditor: View {
             Text("Edit queued message").dockFont(.body, weight: .medium)
             TextField("Message", text: $value, axis: .vertical).lineLimit(2...8)
             if conflict {
-                Text(saveFailed ? "Could not save a new draft. Copy your text before closing."
-                    : "This item started, changed, or needs its original recipient. Save the text separately in Quick Drafts.")
-                    .dockFont(.metadata).fixedSize(horizontal: false, vertical: true)
+                Text(
+                    saveFailed
+                        ? "Could not save a new draft. Copy your text before closing."
+                        : "This item started, changed, or needs its original recipient. Save the text separately in Quick Drafts."
+                )
+                .dockFont(.metadata).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
@@ -75,8 +81,10 @@ struct LocalPromptEditor: View {
                         return
                     }
                     if conflict {
-                        let destination = QuickDestination(profileID: edit.profileID, sessionID: edit.sessionID,
-                            title: model.currentSessionTitle ?? "Session", gatewayID: model.secondaryGatewaySettings?.id)
+                        let destination = QuickDestination(
+                            profileID: edit.profileID, sessionID: edit.sessionID,
+                            title: model.currentSessionTitle ?? "Session", gatewayID: model.secondaryGatewaySettings?.id
+                        )
                         let draft = QuickDraftRecord(destination: destination, text: value)
                         QuickDraftStore.shared.save(draft)
                         guard QuickDraftStore.shared.records.contains(where: { $0.id == draft.id }) else {

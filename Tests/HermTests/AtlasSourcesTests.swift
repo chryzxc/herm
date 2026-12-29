@@ -1,9 +1,11 @@
 import XCTest
+
 @testable import Herm
 
 final class AtlasSourcesTests: XCTestCase {
     private func session(_ id: String, profile: String = "sample") -> HermesSession {
-        HermesSession(id: id, profileID: profile, title: "Same title", preview: "", startedAt: nil,
+        HermesSession(
+            id: id, profileID: profile, title: "Same title", preview: "", startedAt: nil,
             messageCount: 1, source: "branch")
     }
 
@@ -28,7 +30,8 @@ final class AtlasSourcesTests: XCTestCase {
     @MainActor
     func testOutputIsNotDuplicatedAndDoesNotClaimFileImmutability() {
         let chat = session("base")
-        let record = ArtifactRecord(value: "/workspace/report.md", sessionID: chat.id, sessionTitle: chat.title,
+        let record = ArtifactRecord(
+            value: "/workspace/report.md", sessionID: chat.id, sessionTitle: chat.title,
             timestamp: Date(timeIntervalSince1970: 0), profileID: chat.profileID)
         var sources = AtlasSources()
         let id = sources.output(record, session: chat, gateway: "local")

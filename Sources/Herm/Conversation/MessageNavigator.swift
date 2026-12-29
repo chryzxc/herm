@@ -125,7 +125,8 @@ enum MessageNavigator {
         }
         guard items.count == offset + messages.count else { return nil }
         return hasChanges
-            ? MessageNavigatorSnapshot(items: items, extending: previous, changed: changed.map { offset + $0 }) : previous
+            ? MessageNavigatorSnapshot(items: items, extending: previous, changed: changed.map { offset + $0 })
+            : previous
     }
 
     struct RowKey: Hashable, Sendable {
@@ -840,7 +841,9 @@ struct MessageNavigatorView: View {
                     )
                     .allowsHitTesting(false)
                     .accessibilityElement()
-                    .accessibilityLabel("Jump to message \(item.ordinal), \(item.roleLabel), \(item.event ?? "") \(item.preview)")
+                    .accessibilityLabel(
+                        "Jump to message \(item.ordinal), \(item.roleLabel), \(item.event ?? "") \(item.preview)"
+                    )
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction {
                         selectedTarget = item.target
@@ -872,9 +875,12 @@ struct MessageNavigatorView: View {
 
             if let previewItem {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(previewItem.ordinal) · \(previewItem.roleLabel)" + (previewItem.event.map { " · " + $0 } ?? ""))
-                        .dockFont(.compactStatus, weight: .semibold)
-                        .foregroundStyle(Color.dockPrimaryText)
+                    Text(
+                        "\(previewItem.ordinal) · \(previewItem.roleLabel)"
+                            + (previewItem.event.map { " · " + $0 } ?? "")
+                    )
+                    .dockFont(.compactStatus, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
                     Text(previewItem.preview.isEmpty ? "(empty message)" : previewItem.preview)
                         .dockFont(.metadata)
                         .foregroundStyle(Color.dockSecondaryText)
@@ -892,7 +898,6 @@ struct MessageNavigatorView: View {
         .animation(.dockEase(duration: 0.16), value: hoveredTarget)
         .animation(.dockEase(duration: 0.16), value: selectedTarget)
     }
-
 
     private func markerY(at index: Int, count: Int, in height: CGFloat) -> CGFloat {
         let trackHeight = markerTrackHeight(in: height)

@@ -234,7 +234,8 @@ struct HermCommandRegistration: NSViewRepresentable {
                     let command = HermCommand.all.first(where: {
                         $0.regionCommand && $0.key?.character == event.charactersIgnoringModifiers?.first
                     }), WorkspaceRegion.acceptsCommands(in: window),
-                    !WorkspaceRegion.visible(in: window).isEmpty else { return event }
+                    !WorkspaceRegion.visible(in: window).isEmpty
+                else { return event }
                 self.handlers?.perform(command.id)
                 return nil
             }

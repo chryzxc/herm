@@ -172,7 +172,8 @@ struct UsageHeatmap: View, Equatable {
                     .onTapGesture { point in
                         guard let index = UsageHeatmap.dayIndex(at: point, pitch: pitch, labelHeight: labelHeight),
                             let day = Calendar.current.date(byAdding: .day, value: index, to: start),
-                            day <= Date(), values[day] != nil else { return }
+                            day <= Date(), values[day] != nil
+                        else { return }
                         open?(day)
                     }
                     .onContinuousHover { phase in

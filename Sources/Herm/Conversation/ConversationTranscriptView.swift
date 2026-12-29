@@ -667,7 +667,8 @@ struct ConversationTranscriptView: View, Equatable {
                     && snapshot.context.streamingID == nil && !model.isSending
                 {
                     Button("Collapse chapter from here") {
-                        chapters.collapse(after: message.id, messages: model.messages, streaming: model.streamingMessageID)
+                        chapters.collapse(
+                            after: message.id, messages: model.messages, streaming: model.streamingMessageID)
                     }.disabled(model.messages.last?.id == message.id)
                 }
                 if !isStreaming && !snapshot.isPreview && message.role == .hermes && message.hasBodyText
@@ -682,7 +683,8 @@ struct ConversationTranscriptView: View, Equatable {
                         Button("Response outline") { outline = source.message(for: target) }
                     }
                     Button("Branch in split") {
-                        guard let current = source.message(for: target), generation == model.sessionResumeGeneration else { return }
+                        guard let current = source.message(for: target), generation == model.sessionResumeGeneration
+                        else { return }
                         Task { await model.branchConversation(from: current, inSplit: true) }
                     }.disabled(!model.sessionActionsReady)
                 }
