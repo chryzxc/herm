@@ -3886,6 +3886,8 @@ percentages or a sequence of stages. Click or drag to move the visible trace
 range and release Live. The map shares the playhead during replay. The trace
 keeps worker scope and the expandable tree in one `dockCard`. Its controls include
 search (⌘F focuses, Esc clears), Fit/Zoom, Next error within the current scope,
+Trace failure for a selected error (links back through unique parent rows;
+an earlier failed sibling is a possible link only when its end precedes the error),
 and a Live toggle (compact button
 with a success-colored dot when on). Live defaults on, keeps the last waterfall
 row (bottom-anchored) and the playhead in view, and turns off on any user wheel or trackpad
