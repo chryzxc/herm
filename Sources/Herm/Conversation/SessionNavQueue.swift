@@ -504,7 +504,7 @@ struct SessionNavQueue: View, Equatable {
                                 model.loadAllBotSessions(force: true)
                             }
                         }
-                    }.buttonStyle(.dockHover).dockPadding(8).background(style.background)
+                    }.buttonStyle(.dockSecondary).dockPadding(8).background(style.background)
                         .task(id: undo.id) {
                             do { try await Task.sleep(for: .seconds(8)) } catch { return }
                             if sidebarUndo?.id == undo.id { sidebarUndo = nil }
@@ -623,19 +623,6 @@ struct SessionNavQueue: View, Equatable {
         .frame(maxWidth: .infinity)
     }
 
-    private func completionAction(_ settings: GatewayConnectionSettings) -> some View {
-        let key = GatewayCompletionMute.key(settings.id)
-        let expiry = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: key))
-        let muted = expiry > Date()
-        let title = muted
-            ? "Unmute \(settings.name) · until \(SidebarReminderSchedule.label(expiry))"
-            : "Mute \(settings.name) for one hour"
-        return Button(title, icon: .bellRinging) {
-            if muted { UserDefaults.standard.removeObject(forKey: key) }
-            else { UserDefaults.standard.set(Date().addingTimeInterval(3600).timeIntervalSince1970, forKey: key) }
-        }
-    }
-
     private var chatViewMenu: some View {
         let selection = Binding(
             get: { chatLayout },
@@ -661,8 +648,8 @@ struct SessionNavQueue: View, Equatable {
                 }
             }
             DockMenu("Chat completions on this Mac", icon: .bellRinging) {
-                completionAction(model.gatewaySettings)
-                ForEach(gatewayWorkspaces.workspaces) { gateway in completionAction(gateway.settings) }
+                SidebarCompletionAction(model.gatewaySettings)
+                ForEach(gatewayWorkspaces.workspaces) { gateway in SidebarCompletionAction(gateway.settings) }
             }
         } label: {
             HStack(spacing: 6) {
@@ -2003,6 +1990,12 @@ struct SessionNavQueue: View, Equatable {
                                             let owner = "\(key.scope.profileID ?? "default") · \(session.id)"
                                             HStack {
                                                 SidebarWakeLabel(title: session.displayTitle, owner: owner, until: until)
+                                                    .dockContextMenu {
+                                                        Button("Snooze for one more hour", icon: .alarm) {
+                                                            guard reminders.markers[key]?.until == until else { return }
+                                                            reminderScope.schedule(key, until: until.addingTimeInterval(3600))
+                                                        }
+                                                    }
                                                 Spacer(minLength: 2)
                                                 Button("Wake now") { reminders.snooze(key, until: nil) }
                                                     .buttonStyle(.dockSecondary)

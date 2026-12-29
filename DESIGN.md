@@ -2696,7 +2696,7 @@ Use 14pt glyphs in 28pt square targets with 2pt spacing for trailing Chats view 
 In Inbox, show conversations directly without a Recents heading, count, or disclosure.
 Snooze a primary chat for an hour, a day, tomorrow at 9 AM local time, or a chosen future date and time.
 Show the deadline with Undo. In Snoozed, order by earliest deadline, include the profile, session ID and
-time left, and offer Wake now. Neither waking nor undoing changes the unread flag. Fresh decisions and
+time left, and offer Wake now. The reminder context menu can add another hour. Neither waking nor undoing changes the unread flag. Fresh decisions and
 failures wake their own chat; reconnect replay does not.
 Place Mark all as read and Refresh before the pin and layout controls in the Inbox toolbar.
 With an agent selected, show Main chat above the list and keep both actions in its context menu.

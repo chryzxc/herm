@@ -560,6 +560,8 @@ private struct SessionModelIcon: View {
 /// so it reads differently from the selected Bot's own conversations.
 struct SessionNavBotSessionRow: View, Equatable {
     @Environment(\.hidesChatPreviews) private var hidesChatPreviews
+    @Environment(\.sidebarPreview) private var sidebarPreview
+    @State private var hoveringPreview = false
     @Environment(\.sidebarPickerProfileID) private var pickerProfileID
     @FocusState private var rowFocused: Bool
     let session: HermesSession
@@ -642,6 +644,16 @@ struct SessionNavBotSessionRow: View, Equatable {
             return .handled
         }
         .sessionPaneDraggable(SessionPaneDrag(session: session))
+        .onHover { hoveringPreview = $0 }
+        .background {
+            if hoveringPreview, !hidesChatPreviews, let summary = sidebarPreview?(nil, session, sessionStatus) {
+                DockHoverTipAnchor(
+                    text: summary.lines.joined(separator: "\n"), edge: .trailing, gap: 8, hovering: true,
+                    preview: DockHoverTipPreview(contentID: AnyHashable(summary), content: AnyView(
+                        SessionRowHoverCard(session: session, ownerBot: bot, ownerAvatar: imageData,
+                            gatewayName: gatewayName, isLocalGateway: isLocalGateway, status: sessionStatus, summary: summary))))
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(gatewayName.map { "\(bot.name) agent chat, Gateway: \($0)" } ?? "\(bot.name) agent chat")
         .dockTapAction(perform: onOpen)
