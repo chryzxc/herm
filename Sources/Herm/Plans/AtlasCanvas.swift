@@ -21,7 +21,9 @@ struct AtlasCanvas: View {
                         RoundedRectangle(cornerRadius: 12)
                             .stroke(Color.dockSecondaryText, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                             .frame(width: rect.width, height: rect.height)
-                            .position(x: rect.midX + pan.width + panning.width, y: rect.midY + pan.height + panning.height)
+                            .position(
+                                x: rect.midX + pan.width + panning.width, y: rect.midY + pan.height + panning.height
+                            )
                             .allowsHitTesting(false).accessibilityLabel(region.title)
                     }
                 }
@@ -94,6 +96,7 @@ struct AtlasCanvas: View {
             .foregroundStyle(Color.dockPrimaryText)
             .frame(width: 192, height: 88, alignment: .topLeading)
             .dockCard(padding: 12, isActive: order != nil)
+            .background(Color.dockCanvas, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.dockHover)
         .accessibilityAddTraits(order == nil ? [] : .isSelected)
