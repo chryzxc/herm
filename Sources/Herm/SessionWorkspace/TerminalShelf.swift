@@ -1,3 +1,4 @@
+import SwiftTerm
 import SwiftUI
 
 struct TerminalEnvironment: Hashable {
@@ -5,9 +6,14 @@ struct TerminalEnvironment: Hashable {
     let transport: String
     let shell: String
     let directory: String
+    let branch: String
+    let runtime: String
     var title: String { host + " · " + directory }
 
-    init(settings: GatewayConnectionSettings, directory: String) {
+    init(settings: GatewayConnectionSettings, directory: String, workspace: HermesSessionWorkspace? = nil) {
+        let matching = workspace?.cwd == directory ? workspace : nil
+        branch = matching?.branch.map(HermesDiagnosticsService.safeSummary) ?? "Not reported"
+        runtime = matching?.terminalBackend.map(HermesDiagnosticsService.safeSummary) ?? "Not reported"
         transport = settings.mode.rawValue
         switch settings.mode {
         case .local:
@@ -20,12 +26,13 @@ struct TerminalEnvironment: Hashable {
             host = URLComponents(string: settings.remoteURL)?.host ?? "Gateway"
             shell = "Not reported"
         }
-        self.directory = directory.isEmpty ? "Remote home" : directory
+        self.directory = directory.isEmpty ? "Remote home" : HermesDiagnosticsService.safeSummary(directory)
     }
 
     func compared(to other: Self) -> [(String, String, String)] {
         [("Host", host, other.host), ("Transport", transport, other.transport),
-         ("Shell", shell, other.shell), ("Start folder", directory, other.directory)]
+         ("Shell", shell, other.shell), ("Backend", runtime, other.runtime),
+         ("Start folder", directory, other.directory), ("Branch", branch, other.branch)]
     }
 }
 
@@ -139,6 +146,8 @@ struct TerminalShelf: View {
         }
         .frame(width: 380).dockPadding(12).dockMenuSurface()
         .onAppear {
+            let selection = session.emulator.view.selection.getSelectedText()
+            if TerminalPin.allowed(selection) { command = selection }
             snapshot = UserDefaults.standard.string(forKey: scope + ".snapshot")
             if let data = UserDefaults.standard.data(forKey: scope + ".pins"),
                 let saved = try? JSONDecoder().decode([TerminalPin].self, from: data)

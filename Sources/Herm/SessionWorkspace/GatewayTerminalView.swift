@@ -212,7 +212,8 @@ struct GatewayTerminalView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
-            terminal.environment = TerminalEnvironment(settings: conversation.gatewaySettings, directory: terminal.cwd)
+            terminal.environment = TerminalEnvironment(settings: conversation.gatewaySettings, directory: terminal.cwd,
+                                                       workspace: conversation.sessionWorkspace)
             if terminal.issue == nil { terminal.start() }
         }
     }

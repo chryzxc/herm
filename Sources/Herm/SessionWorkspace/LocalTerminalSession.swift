@@ -84,6 +84,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     private(set) var blocks: [TerminalCommandBlock] = []
     private var recordingBlock = false
     var restoredLayout = false
+    var environmentSummary: TerminalEnvironment?
     @Published private(set) var state: State = .idle
     @Published private(set) var workingDirectory: String?
     @Published private(set) var commandHistory: [String] = []

@@ -6141,7 +6141,8 @@ Group the Copy hash and Open on GitHub icons beside the commit identifier.
   labeled, scoped to the terminal layout and insert only reviewed single-line
   commands without Return. Restored layouts say New shell. Optional snapshots
   keep line lengths and error positions only, never text or replayable input.
-- Compare open terminals by host, transport, shell and start folder. Never
+- Compare open terminals by host, transport, shell and start folder. Include
+  the reported backend and branch only for a matching workspace. Never
   enumerate environment variables, credentials or user profiles.
 - Previews lists reachable listeners from the active shell. Each endpoint
   opens its preview, refocuses the shell or reveals the bound repository.

@@ -11,7 +11,7 @@ final class TerminalWorkspaceStore {
     var environments: [TerminalEnvironment] {
         let local = workspaces.values.flatMap(\.sessions).compactMap { session -> TerminalEnvironment? in
             guard let directory = session.workingDirectory, session.shellProcessID > 0 else { return nil }
-            return TerminalEnvironment(settings: session.backend, directory: directory)
+            return session.environmentSummary ?? TerminalEnvironment(settings: session.backend, directory: directory)
         }
         let remote = gatewayTerminals.values.filter(\.isOpen).compactMap(\.environment)
         return Array(Set(local + remote)).sorted { $0.title < $1.title }

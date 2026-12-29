@@ -100,7 +100,9 @@ struct SessionTerminalView: View {
         .task(id: hostVisible ? terminal.id : nil) {
             guard hostVisible, !Task.isCancelled else { return }
             if terminal.workingDirectory == nil { terminal.start(directory: directory) }
+            terminal.environmentSummary = environment
         }
+        .onChange(of: conversation?.sessionWorkspace) { terminal.environmentSummary = environment }
     }
     private func pane(_ session: LocalTerminalSession) -> some View {
         SessionTerminalCanvas(
@@ -198,7 +200,8 @@ struct SessionTerminalView: View {
     }
 
     private var environment: TerminalEnvironment {
-        TerminalEnvironment(settings: backend, directory: terminal.workingDirectory ?? directory)
+        TerminalEnvironment(settings: backend, directory: terminal.workingDirectory ?? directory,
+                            workspace: conversation?.sessionWorkspace)
     }
 
     private func verificationRunBanner(_ run: VerificationRun) -> some View {

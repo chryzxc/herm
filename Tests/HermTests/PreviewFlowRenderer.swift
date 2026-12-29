@@ -11,7 +11,8 @@ struct PreviewFlowRenderer {
             output: "Checking navigation…\n12 checks passed", status: "Exit 0 · 1.4s")
         let comparison = TerminalEnvironmentSummary(entries: [
             ("Host", "This Mac", "build.example.org"), ("Transport", "local", "ssh"),
-            ("Shell", "zsh · login", "Host login shell"), ("Start folder", "/work/demo", "/srv/demo"),
+            ("Shell", "zsh · login", "Host login shell"), ("Backend", "local", "Not reported"),
+            ("Start folder", "/work/demo", "/srv/demo"), ("Branch", "main", "topic"),
         ])
         try render(TerminalReviewSummary(block: block), width: 360, at: directory, name: "command")
         try render(comparison, width: 420, at: directory, name: "comparison")

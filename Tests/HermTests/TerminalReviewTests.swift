@@ -5,6 +5,19 @@ import Testing
 
 struct TerminalReviewTests {
     @Test func literalHitsAndPrivacy() { checkTerminalReview() }
+
+    @Test func comparesOnlyTheMatchingWorkspaceAndNonCredentialFields() {
+        var settings = GatewayConnectionSettings()
+        settings.mode = .ssh
+        settings.sshHost = "example.org"
+        settings.sshKeyPath = "omitted-path"
+        settings.sshUser = "omitted-user"
+        let workspace = HermesSessionWorkspace(cwd: "/demo", branch: "topic", terminalBackend: "local")
+        let current = TerminalEnvironment(settings: settings, directory: "/demo", workspace: workspace)
+        let other = TerminalEnvironment(settings: settings, directory: "/other", workspace: workspace)
+        #expect(current.branch == "topic" && other.branch == "Not reported")
+        #expect(!String(describing: current.compared(to: other)).contains("omitted-"))
+    }
 }
 #else
 @main
@@ -28,6 +41,10 @@ private func checkTerminalReview() {
     precondition(index.position == 2)
     index.move(1)
     precondition(index.position == 0)
+    index.update("old\nhit\nhit", query: "hit", errors: false)
+    index.move(1)
+    index.update("hit\nhit\nnew", query: "hit", errors: false, offset: 4)
+    precondition(index.position == 1 && index.selected?.location == 4)
     index.update("ok\nerror: failed\n0 errors\nFatal: no\n", query: "", errors: true)
     precondition(index.matches.count == 2)
     precondition(TerminalPin.allowed("git status"))
