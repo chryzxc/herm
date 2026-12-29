@@ -94,13 +94,18 @@ struct RepositoryUniverse: View {
         let store = WorkspaceStore.shared
         let gateways = GatewayWorkspaces.shared
         let models = [gateways.paneRuntime(nil) ?? model] + gateways.workspaces.map(\.model)
-        return models.filter(\.sharesMacWorkspace).flatMap { runtime in
-            runtime.sessions.compactMap { session -> String? in
-                let id = runtime.workspaceIdentity(profileID: session.profileID, sessionID: session.id)
-                let folder = store.worktreePath(forSessionID: id) ?? store.projectPath(forSessionID: id)
-                guard folder == path else { return nil }
-                return runtime.gatewaySettings.name + " · " + session.displayTitle
-            }
+        let known = models.filter(\.sharesMacWorkspace).flatMap { runtime in
+            runtime.sessions.map { (runtime, $0) }
+        }
+        let grouped = Dictionary(grouping: known) { $0.1.id }
+        return known.compactMap { runtime, session in
+            let scoped = runtime.workspaceIdentity(profileID: session.profileID, sessionID: session.id)
+            let scopedPath = store.worktreePath(forSessionID: scoped) ?? store.projectPath(forSessionID: scoped)
+            let rawPath = grouped[session.id]?.count == 1 && runtime.secondaryGatewaySettings == nil
+                ? store.worktreePath(forSessionID: session.id) ?? store.projectPath(forSessionID: session.id) : nil
+            let activePath = runtime.navigationSessionID == session.id ? runtime.sessionWorkspace?.repositoryPath : nil
+            guard (activePath ?? scopedPath ?? rawPath) == path else { return nil }
+            return runtime.gatewaySettings.name + " · " + session.displayTitle
         }
     }
 }
