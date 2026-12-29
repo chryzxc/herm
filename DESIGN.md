@@ -3791,7 +3791,7 @@ the number it waits on. Titles are always the document's words, never generated:
 (`**Name:** rest`, punctuation inside or after the emphasis) is the title and the rest a
 one-line metadata summary; a hard-wrapped item joins its continuation lines; a title over
 72 characters breaks at its first clause (` — `, `: `, `. `, `; `) into title and summary.
-Selecting a row shows both in full. Rings and hollow status circles appear only where the
+Selecting a row shows both in full. Its Purpose section traces the document title, phase, and stated parent steps; parent links select and reveal that step without changing the document. Rings and hollow status circles appear only where the
 document states status, so a design spec reads as structure, not as unstarted work. A
 checklist plan maps as written; a reading without stated status must keep every
 phase-level section, or the parser falls back to an outline (sections as steps, their
@@ -6549,6 +6549,10 @@ Preview discovery is limited to
 Herm terminal process descendants and never opens a server automatically. Desktop
 capture stages one explicit window in a draft, with optional app text off by default.
 Capture failures retain the draft. Saved prompts restore for editing without sending.
+Goal tree expands one milestone at a time and traces its tasks to the goal.
+Decision tree compares alternatives, assumptions, cost and risk. Save draft plan records
+the comparison and only the chosen branch’s checklist as a new saved prompt. Neither
+editor changes the active composer or sends a message.
 
 PR watching stores stable references, respects notification preferences and quiet
 mode, and performs provider reads only. Changing window visibility adjusts the

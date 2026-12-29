@@ -8,6 +8,9 @@ struct SavedPromptLibrary: View {
     @State private var name = ""
     @State private var error: String?
     @State private var saving = false
+    @State private var planning = false
+    @State private var plan = BranchPlan()
+    @State private var planError: String?
     @Environment(\.dismiss) private var dismiss
     private var prompts: [QuickDraftRecord] {
         store.savedPrompts(for: model.profileScopeID)
@@ -52,10 +55,49 @@ struct SavedPromptLibrary: View {
             }
             if let error { Text(error).dockFont(.body).foregroundStyle(Color.dockWarning) }
         } footer: {
+            Button("Goal tree") { startPlan(decision: false) }.buttonStyle(.dockSecondary)
+            Button("Decision tree") { startPlan(decision: true) }.buttonStyle(.dockSecondary)
             Spacer()
             Button("Close") { dismiss() }.buttonStyle(.dockSecondary)
         }.dockFont(.body).foregroundStyle(Color.dockPrimaryText).frame(width: 560, height: 440)
             .interactiveDismissDisabled(saving).disabled(saving)
+            .dockSheet(isPresented: $planning) {
+                DockModal(title: plan.decision ? "Decision tree" : "Goal tree", width: 560) {
+                    ScrollView {
+                        BranchPlanEditor(plan: $plan).buttonStyle(.dockSecondary).textFieldStyle(.dockGlass)
+                            .dockPadding(4)
+                    }.frame(height: 396)
+                    if let planError { Text(planError).foregroundStyle(Color.dockWarning) }
+                } footer: {
+                    Button("Cancel") { planning = false }.buttonStyle(.dockSecondary)
+                    Spacer()
+                    Button("Save draft plan") { savePlan() }.buttonStyle(.dockPrimary)
+                        .disabled(plan.markdown == nil)
+                }
+            }
+            .onChange(of: model.profileScopeID) { planning = false; plan = BranchPlan() }
+    }
+
+    private func startPlan(decision: Bool) {
+        plan = BranchPlan(decision: decision)
+        if decision { plan.branches.append(PlanBranch()) }
+        plan.expanded = plan.branches.first?.id
+        planError = nil
+        planning = true
+    }
+
+    private func savePlan() {
+        guard let text = plan.markdown else { return }
+        var record = QuickDraftRecord(destination: QuickDestination(profileID: model.profileScopeID), text: text)
+        record.savedName = plan.goal
+        store.save(record)
+        store.flush()
+        if let failure = store.error {
+            store.remove(record)
+            planError = DockModel.safeUserDiagnostic(failure)
+        } else {
+            planning = false
+        }
     }
     private func save() {
         let text = model.draft

@@ -878,7 +878,18 @@ struct SpecMapView: View, Equatable {
             .accessibilityValue(node.subtasksTotal > 0 ? "\(node.subtasksDone) of \(node.subtasksTotal) subtasks" : "")
             .accessibilityAddTraits(isSelected || isPicked ? .isSelected : [])
             .accessibilityHint("Command-click to pick several steps")
-            if isSelected { expanded(node) }
+            if isSelected {
+                GoalPathView(
+                    goal: map.title, phase: map.lane(of: node.id)?.title,
+                    ancestors: GoalPath.ancestors(
+                        of: node.id,
+                        in: map.ordered.map { GoalPathItem(id: $0.id, title: $0.title, parentID: $0.parentID) }),
+                    select: select)
+                    .buttonStyle(.dockLink)
+                    .dockPadding(.horizontal, 12)
+                    .dockPadding(.bottom, 8)
+                expanded(node)
+            }
         }
         .dockCard(
             padding: 0, isActive: isSelected || isPicked, tint: isSelected || isPicked ? Color.dockAccent : nil,
