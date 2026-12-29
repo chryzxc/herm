@@ -865,6 +865,7 @@ struct ChatComposerView: View {
                 model.updateSessionModel(option)
             },
             effortModel: model,
+            quotaControl: controlCenter,
             effortSelection: reasoningVariantSelection
         )
         .disabled(!model.sessionActionsReady)
@@ -1502,7 +1503,7 @@ private struct QueuedPromptList: View {
             Text(
                 prompts.first?.requiresExplicitSend == true
                     ? "Queued (\(prompts.count)) · Paused"
-                    : "Queued (\(prompts.count)) · Sends when Herm finishes"
+                    : "Queued locally (\(prompts.count))"
             )
             .dockFont(.body, weight: .medium)
             .foregroundStyle(Color.dockMetadataText)
@@ -1522,6 +1523,9 @@ private struct QueuedPromptList: View {
                                 .foregroundStyle(Color.dockPrimaryText)
                                 .lineLimit(2)
                                 .truncationMode(.tail)
+                            if !prompt.requiresExplicitSend {
+                                Text(queueReason).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                            }
                             Spacer(minLength: 0)
                             rowButton(.pencilSimple, label: "Edit in composer") {
                                 model.editQueuedPrompt(prompt.id)
@@ -1595,8 +1599,15 @@ private struct QueuedPromptList: View {
             Publishers.MergeMany(
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionStorageID),
                 DockModel.change(model.$sessionTranscriptLoadState), DockModel.change(model.$status),
+                DockModel.change(model.$isHermesConnected), DockModel.change(model.$reconcilingGateway),
                 DockModel.change(model.$interruptState), DockModel.change(model.$redirectingPrompts))
         ) { _ in presentationRevision &+= 1 }
+    }
+
+    private var queueReason: String {
+        if model.status == .needsApproval { return "Waiting for approval" }
+        if !model.isHermesConnected || model.reconcilingGateway { return "Waiting for gateway" }
+        return model.isSending ? "Waiting for current turn" : "Queued locally"
     }
 
     private func rowButton(_ icon: Ph, label: String, action: @escaping () -> Void) -> some View {

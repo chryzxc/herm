@@ -54,7 +54,10 @@ struct ConversationPromptRows: View {
 
     private var canAnswerApproval: Bool {
         state.matchesApproval(in: model) && model.sessionActionsReady
-            && (conversationApproval == nil || model.currentConversationApproval?.id == conversationApproval?.id)
+            && (conversationApproval == nil || (model.currentConversationApproval?.id == conversationApproval?.id
+                && model.currentConversationApproval?.target == conversationApproval?.target
+                && model.currentConversationApproval?.approval == conversationApproval?.approval
+                && model.currentConversationApproval?.resolved == false))
     }
 
     var body: some View {
@@ -109,6 +112,8 @@ struct ConversationPromptRows: View {
             badge: resolved ? "Resolved" : badge
         ) {
             VStack(alignment: .leading, spacing: 10) {
+                Text("\(model.gatewaySettings.name) · \(conversationApproval?.profileID ?? model.sessionProfileID ?? "Launch profile") · \(approval.detailIsCommand ? "Command" : "Requested action")")
+                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 ScrollView(.vertical) {
                     Text(approval.detail)
                         .dockFont(.body, weight: .regular, design: approval.detailIsCommand ? .monospaced : .default)

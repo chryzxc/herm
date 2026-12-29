@@ -71,7 +71,7 @@ enum MessageDeliveryStatus: Equatable {
 
     var label: String {
         switch self {
-        case .sending: "Sending…"
+        case .sending: "Waiting for gateway"
         case .accepted: "Accepted"
         case .queued: "Queued"
         case .unconfirmed: "Delivery unconfirmed"
@@ -225,7 +225,11 @@ extension DockModel {
         else { return }
         guard await checkDeliveryStatus(owner: owner, generation: generation, resendID: original.id) else { return }
         guard owner == composerDraftKey, generation == sessionResumeGeneration, canResendPendingMessage,
-            let pending = pendingSessionSends.first(where: { $0.id == original.id && $0.phase == .uncertain })
+            let pending = pendingSessionSends.first(where: {
+                $0.id == original.id && $0.owner == owner && $0.phase == .uncertain
+                    && ($0.visibleMessageID ?? $0.message.id) == messageID
+                    && $0.recoveryAttemptID == original.recoveryAttemptID
+            })
         else { return }
         guard let directory = sendRecoveryDirectory(for: owner, id: pending.id),
             let attemptID = pending.recoveryAttemptID

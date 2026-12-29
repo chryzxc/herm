@@ -4986,6 +4986,8 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
+Image-only attachments offer editable prompts, never automatic analysis. Show the active provider’s rate-limit window and refresh time in the model menu, separate from context. Local queue rows explain gateway and approval waits. Bind approval previews to the original session, profile, request and generation. Recheck uncertain delivery before an explicit resend.
+
 The context ring and static percentage use the reported window. At 80% add a Near limit warning. Keep compaction thresholds separate. The popover maps category and file estimates separately, with a keyboard source picker and the last 24 observed changes or compactions in this pane. Never infer a compaction from a decrease alone.
 
 File delivery rows use a Download icon and keep Open and Open diff labeled.

@@ -3,6 +3,8 @@ import Foundation
 /// Value inputs keep prompt rows independent of unrelated model publications.
 struct ConversationPromptState: Equatable {
     let sessionID: String?
+    let owner: SessionComposerDraft.Key
+    let generation: Int
     let status: HermesStatus
     let approval: ApprovalPresentation?
     let approvalTitle: String?
@@ -21,6 +23,8 @@ struct ConversationPromptState: Equatable {
 
     @MainActor init(model: DockModel) {
         sessionID = model.sessionID
+        owner = model.composerDraftKey
+        generation = model.sessionResumeGeneration
         status = model.status
         approval = model.approvalDetails
         approvalTitle = model.approvalTitle
@@ -38,7 +42,8 @@ struct ConversationPromptState: Equatable {
         promptError = model.valuePromptError
     }
     @MainActor func matchesApproval(in model: DockModel) -> Bool {
-        sessionID == model.sessionID && approval == model.approvalDetails
+        owner == model.composerDraftKey && generation == model.sessionResumeGeneration
+            && sessionID == model.sessionID && approval == model.approvalDetails
             && approvalTitle == model.approvalTitle && approvalText == model.approvalText
             && !model.isRespondingToApproval
     }
