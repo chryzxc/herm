@@ -76,6 +76,7 @@ struct SessionNavQueue: View, Equatable {
 
         case overview = "Overview"
         case all = "All"
+        case done = "Done"
         case agents = "Agents only"
         case sessions = "Sessions only"
         case projects = "By project"
@@ -88,7 +89,7 @@ struct SessionNavQueue: View, Equatable {
             case .all: "Inbox"
             case .agents: "Agents & Groups"
             case .projects: "Projects only"
-            case .sessions, .automations: rawValue
+            case .sessions, .automations, .done: rawValue
             }
         }
 
@@ -96,6 +97,7 @@ struct SessionNavQueue: View, Equatable {
             switch self {
             case .overview: .chatsCircle
             case .all: .tray
+            case .done: .checks
             case .agents: .usersThree
             case .sessions: .chatCircleText
             case .projects: .folder
@@ -1906,9 +1908,9 @@ struct SessionNavQueue: View, Equatable {
 
         let listing = !pinnedOnly && !isSearchingSessions
         let overview = listing && chatLayout == .overview
-        let showsHistory = listing && (chatLayout == .all || chatLayout == .sessions || chatLayout == .overview)
+        let showsHistory = listing && [.all, .sessions, .overview, .done].contains(chatLayout)
         let showsRuns = listing && chatLayout == .automations
-        let checkSnoozed = showsHistory && !overview && includesPrimaryGateway && !reminders.markers.isEmpty
+        let checkSnoozed = showsHistory && !overview && chatLayout != .done && includesPrimaryGateway && !reminders.markers.isEmpty
         let needsConversations =
             chatLayout == .agents || (showsHistory && !overview)
             || (overview && !expandedSections.isDisjoint(with: [.recents, .agents]))
@@ -1930,7 +1932,7 @@ struct SessionNavQueue: View, Equatable {
         }
         let sleeping = checkSnoozed ? snoozed(conversations, automations) : []
         let inbox =
-            listing && chatLayout == .all && selectedGatewayIsReady
+            listing && (chatLayout == .all || chatLayout == .done) && selectedGatewayIsReady
             ? conversationList(conversations, type: .conversations, statuses: statuses) : nil
         let runs = showsRuns ? conversationList(automations, type: .automation, statuses: statuses) : nil
         return VStack(spacing: 0) {
@@ -2010,7 +2012,14 @@ struct SessionNavQueue: View, Equatable {
                                     }
                                 }.dockFont(.metadata).dockPadding(.horizontal, 8)
                             }
-                            if let inbox {
+                            if let inbox, chatLayout == .done {
+                                if inbox.count == 0 {
+                                    queueEmpty(inbox.refreshing ? "Loading sessions…" : "No read, finished chats",
+                                        style: style, loading: inbox.refreshing)
+                                } else {
+                                    conversationListRows(inbox, type: .conversations, statuses: statuses, style: style)
+                                }
+                            } else if let inbox {
                                 if selectedAgentID != nil {
                                     selectedMainChat(style: style)
                                         .dockContextMenu {
@@ -3140,20 +3149,47 @@ struct SessionNavQueue: View, Equatable {
         let refreshing: Bool
     }
 
+    private func doneRows(
+        _ rows: [HermesSession], gateway: SecondaryGatewayWorkspace?, statuses: [String: SidebarSessionStatus]
+    ) -> [HermesSession] {
+        guard chatLayout == .done else { return rows }
+        let runtime = gateway?.model ?? model
+        let seen = gateway?.model.sidebarSessionSeenStore.seenAtByKey ?? sidebarSnapshot.inputs.seenAtByKey
+        let prompts = gateway?.sidebarPrompts ?? sidebarSnapshot.inputs.pendingPrompts
+        let live = liveSidebarStatus(.needsYou, gatewayID: runtime.gatewaySettings.id, request: sidebarLiveRequest)
+        let markers = reminders.markers
+        let failures = Set((runtime.interruptionCoordinator?.failures ?? []).filter {
+            $0.gatewayID == gateway?.id
+        }.map { ProfileScopedID(profileID: $0.profileID, resourceID: $0.sourceID) })
+        return rows.filter { session in
+            let profile = session.profileID ?? runtime.profileScopeID
+            let owner = ProfileScopedID(profileID: profile ?? "default", resourceID: session.id)
+            let marker = markers[.init(gateway: runtime.gatewaySettings.id, scope: owner)]
+            let idle = !session.isWorking && !session.isHidden && prompts[owner] == nil
+                && live?.attention[owner] == nil && !failures.contains(owner)
+                && (gateway != nil || (statuses[session.id] ?? .none) == .none)
+            return SidebarDoneFilter.includes(
+                messages: session.messageCount, updated: session.lastUpdatedAt,
+                seen: seen[SidebarSessionSeenStore.key(profileID: profile, sessionID: session.id)], idle: idle,
+                unread: session.hasUnreadUpdate || marker?.unread == true
+                    || (gateway == nil && unreadSidebarSessions.contains(owner)), snoozed: marker?.until != nil)
+        }
+    }
+
     private func conversationList(
         _ conversations: [HermesSession], type: SessionRecentsType, statuses: [String: SidebarSessionStatus]
     ) -> ConversationList {
-        let primary = includesPrimaryGateway ? conversations : []
+        let primary = includesPrimaryGateway ? doneRows(conversations, gateway: nil, statuses: statuses) : []
         let additional = readySidebarGateways.map { gateway in
             let scope = profileScope(for: gateway)
             return (
                 gatewayID: gateway.id,
-                sessions: gateway.sidebarRecents(type, profileID: scope.profileID)
+                sessions: doneRows(gateway.sidebarRecents(type, profileID: scope.profileID), gateway: gateway, statuses: statuses)
             )
         }
         let count = primary.count + additional.reduce(0) { $0 + $1.sessions.count }
         let canMarkRead =
-            chatLayout != .sessions
+            chatLayout != .sessions && chatLayout != .done
             && ((includesPrimaryGateway && hasUnread(conversations, statuses, type: type))
                 || additional.contains { $0.sessions.contains(where: \.hasUnreadUpdate) })
         let markRead = {

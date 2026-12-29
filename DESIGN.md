@@ -2652,10 +2652,12 @@ its scroll position. Open chat columns reflow during the drag on separate ticks.
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
 
 Below search, group the sliders icon, current view name, and down caret into one compact, unboxed menu on the left. Keep 10pt of horizontal padding on each side inside the hover area. Align the view actions on the right.
-The menu defaults to All, restores the saved view, and offers All, Inbox, Agents & Groups, Sessions only,
+The menu defaults to All, restores the saved view, and offers All, Inbox, Done, Agents & Groups, Sessions only,
 Projects only, and Runs. Selecting a view clears search and exits
 Pinned. Use an icon-only pin with a tooltip and accessible name in Inbox, Sessions only, and Projects only.
 Use overlapping chat bubbles for All in the menu. Reserve the four-square grid for Chat tiles.
+Done filters loaded conversations to read, idle history with a seen time covering the last update. New
+activity removes the match. Switch to Inbox for the unfiltered list. Neither view archives chats or changes files.
 Anchor transient bot activity near the lower edge of search. Stack notices downward
 across gateways and clip the overlay to the session pane, clear of the window toolbar.
 In All, stack independently scrolling sections with sticky, draggable Pinned, Recents, Agents & Groups, Projects, and Automations headers. Keep each header outside its scroll viewport so Glass clips rows at the edge without fading a whole folder or directory. Omit gateway headings in All and show directory rows regardless of gateway collapse state in Agents & Groups. Start with Recents expanded and Automations collapsed. Keep actions in each expanded header. Drag the boundary below an expanded section to resize it (row-resize cursor); the next sections share what is left and always keep their headers. Double-click the boundary to return to the automatic split. Resized heights persist.
