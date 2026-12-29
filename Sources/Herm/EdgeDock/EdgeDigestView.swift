@@ -56,6 +56,35 @@ struct EdgeQuietMenu: View {
     }
 }
 
+struct EdgeDigestStack: Identifiable {
+    struct ID: Hashable {
+        let gateway: String?
+        let profile: String?
+        let board: String?
+        let source: String
+        let resource: String
+    }
+    let id: ID
+    let latest: HermNotice
+    var entries: [HermNotice]
+
+    static func grouped(_ entries: [HermNotice]) -> [Self] {
+        var stacks: [Self] = []
+        var indices: [ID: Int] = [:]
+        for entry in entries.reversed() {
+            let key = ID(gateway: entry.gatewayID, profile: entry.profileID, board: entry.boardSlug,
+                source: entry.source.rawValue, resource: entry.sourceID)
+            if let index = indices[key] {
+                stacks[index].entries.append(entry)
+            } else {
+                indices[key] = stacks.count
+                stacks.append(Self(id: key, latest: entry, entries: [entry]))
+            }
+        }
+        return stacks
+    }
+}
+
 struct EdgeDigestView: View {
     @ObservedObject var coordinator: HermInterruptionCoordinator
     let back: () -> Void
@@ -63,6 +92,7 @@ struct EdgeDigestView: View {
     let openActivity: () -> Void
     var sessions: (String?) -> [HermesSession] = { _ in [] }
     @State private var confirmsClear = false
+    @State private var expanded = Set<EdgeDigestStack.ID>()
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -79,11 +109,25 @@ struct EdgeDigestView: View {
                             title: "No activity waiting", detail: "Completions and quota changes will appear here.",
                             icon: .tray)
                     }
-                    ForEach(coordinator.entries.reversed()) { entry in
-                        if entry.id != coordinator.entries.last?.id {
+                    ForEach(EdgeDigestStack.grouped(coordinator.entries)) { stack in
+                        if stack.latest.id != coordinator.entries.last?.id {
                             Divider().overlay(Color.dockBorderLight).dockPadding(.leading, 28)
                         }
-                        row(entry)
+                        if stack.entries.count == 1 {
+                            row(stack.latest)
+                        } else {
+                            let item = EdgeDigestItem(stack.latest, sessions: sessions)
+                            DisclosureGroup(isExpanded: Binding(
+                                get: { expanded.contains(stack.id) },
+                                set: { if $0 { expanded.insert(stack.id) } else { expanded.remove(stack.id) } }
+                            )) {
+                                ForEach(stack.entries) { entry in row(entry) }
+                            } label: {
+                                EdgeDigestStackLabel(title: item.title, profile: item.detail, count: stack.entries.count)
+                                    .dockFont(.metadata).dockPadding(.vertical, 8)
+                                    .help(item.summary)
+                            }
+                        }
                     }
                     if coordinator.overflow > 0 {
                         Text("\(coordinator.overflow) earlier updates. Open activity to review their sources.")

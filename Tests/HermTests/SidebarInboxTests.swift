@@ -3,6 +3,20 @@ import Testing
 @testable import Herm
 
 struct SidebarInboxTests {
+    @MainActor @Test func stacksKeepGatewayAndProfileOwnershipWhenOneItemIsReviewed() {
+        let coordinator = HermInterruptionCoordinator()
+        coordinator.start()
+        for (event, gateway, profile) in [("1", "a", "p"), ("2", "b", "p"), ("3", "a", "q"), ("4", "a", "p")] {
+            coordinator.recordCompletion(HermNotice(kind: .completion, source: .session, profileID: profile,
+                sourceID: "same", eventID: event, gatewayID: gateway))
+        }
+        let stacks = EdgeDigestStack.grouped(coordinator.entries)
+        #expect(stacks.map { $0.entries.map(\.eventID) } == [["4", "1"], ["3"], ["2"]])
+        if let latest = stacks.first?.latest { coordinator.review(latest.id) }
+        #expect(coordinator.entries.map(\.eventID) == ["1", "2", "3"])
+        coordinator.end()
+    }
+
     @Test func nextDecisionUsesOnlyLiveScopedDestinations() {
         let owner = ProfileScopedID(profileID: "sample", resourceID: "session")
         let a = GatewaySessionReference(gatewayID: "first", session: owner)

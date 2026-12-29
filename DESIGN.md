@@ -2245,6 +2245,8 @@ The While quiet header pairs a back arrow with the retained count. Two-line rows
 show status, a gateway- and profile-matched chat title or short chat reference,
 profile and event detail, and the event time or date. Only actionable rows show
 a chevron. Keep the full reference in help and accessibility text.
+Stack repeated updates from the same gateway, profile, board and source. Show newest first. Expanding
+a stack changes no read state, and opening a child reviews only that event under its normal read rules.
 
 The digest replaces the preview body and keeps its surrounding slots. It holds
 at most 50 origin/event references and an overflow count, persisted with quiet
