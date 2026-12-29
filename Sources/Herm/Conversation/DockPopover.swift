@@ -410,17 +410,17 @@ struct DockPopover: View {
                         toggleSidebar: { isChatListCollapsed.toggle() },
                         toggleInspector: toggleInspectorPanel,
                         toggleActivity: toggleStatusActivity,
-                        showShortcutList: { isShowingShortcutList = true }
+                        showShortcutList: { paletteOrigin.capture(); isShowingShortcutList = true }
                     ))
             )
             .onChange(of: commandPalettePresentation.isPresented) { _, presented in
-                if presented { paletteOrigin.capture() } else { paletteOrigin.restore() }
+                if presented { paletteOrigin.capture() }
             }
             .dockSheet(
                 isPresented: Binding(
                     get: { commandPalettePresentation.isPresented },
                     set: { if !$0 { commandPalettePresentation.dismiss() } }
-                )
+                ), onDismiss: { paletteOrigin.restore() }
             ) {
                 DockActionPalette(
                     panes: commandPanes, repositoryAvailable: activeSessionRepositoryPath != nil,
@@ -468,7 +468,7 @@ struct DockPopover: View {
                     }
                 }
             }
-            .dockSheet(isPresented: $isShowingShortcutList) {
+            .dockSheet(isPresented: $isShowingShortcutList, onDismiss: { paletteOrigin.restore() }) {
                 HermShortcutList()
             }
             .environment(\.motionRecordingHost, recordingHost)

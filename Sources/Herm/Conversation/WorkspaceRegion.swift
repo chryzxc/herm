@@ -34,6 +34,7 @@ struct WorkspaceRegion: NSViewRepresentable {
             if window != nil {
                 setAccessibilityElement(true)
                 setAccessibilityRole(.group)
+                setAccessibilityRoleDescription("Pane heading")
                 Self.mounted.add(self)
             }
         }
@@ -93,7 +94,7 @@ struct WorkspaceRegion: NSViewRepresentable {
 final class WorkspaceFocusReturn {
     private weak var window: NSWindow?
     private weak var view: NSView?
-    private weak var editorOwner: NSView?
+
     private var selection: NSRange?
     private var kind: WorkspaceRegion.Kind?
 
@@ -102,7 +103,7 @@ final class WorkspaceFocusReturn {
         self.window = window
         view = window.firstResponder as? NSView
         let editor = view as? NSTextView
-        editorOwner = editor?.isFieldEditor == true ? editor?.delegate as? NSView : nil
+        if editor?.isFieldEditor == true { view = editor?.delegate as? NSView }
         selection = editor?.selectedRange()
         kind = WorkspaceRegion.current(in: window)?.region?.kind
     }
@@ -110,8 +111,7 @@ final class WorkspaceFocusReturn {
     func restore() {
         DispatchQueue.main.async { [self] in
             guard let window, window.isKeyWindow, window.attachedSheet == nil else { return }
-            let source = editorOwner ?? view
-            if let source, source.window === window, !source.isHiddenOrHasHiddenAncestor, !source.visibleRect.isEmpty,
+            if let source = view, source.window === window, !source.isHiddenOrHasHiddenAncestor, !source.visibleRect.isEmpty,
                 window.makeFirstResponder(source)
             {
                 if let selection, let editor = window.firstResponder as? NSTextView,
@@ -119,7 +119,8 @@ final class WorkspaceFocusReturn {
                 { editor.setSelectedRange(selection) }
             } else {
                 let regions = WorkspaceRegion.visible(in: window)
-                (regions.first { $0.region?.kind == kind } ?? regions.first { $0.region?.kind == .content })?.focus()
+                let fallback = regions.first { $0.region?.kind == .content } ?? regions.first
+                (regions.first { $0.region?.kind == kind } ?? fallback)?.focus()
             }
         }
     }
