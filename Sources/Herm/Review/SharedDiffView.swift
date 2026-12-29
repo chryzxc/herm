@@ -15,6 +15,7 @@ struct SharedDiffView: View {
     var projectPath: String?
     var reveal: DiffSearchMatch?
     @State private var hunkTarget: DiffSearchMatch?
+    @State private var workingHTML: String?
     @State private var expanded = false
     @State private var availableWidth: CGFloat = 0
     var comparison: DiffComparisonIdentity?
@@ -95,6 +96,7 @@ struct SharedDiffView: View {
             state.revisionNotes.register(path: path, identity: sourceIdentity)
         }
         .onChange(of: sourceIdentity) { _, value in
+            workingHTML = nil
             state.resetBlame()
             state.activeSourceIdentity = value
             state.contextPatch = nil
@@ -151,6 +153,12 @@ struct SharedDiffView: View {
                 canvas
                 if !hunks.isEmpty {
                     DiffOverviewRuler(lines: document.lines, notes: Set(noteMarks.flatMap(\.lineIndexes)), jump: jump)
+                }
+                if let workingHTML {
+                    VStack {
+                        Text("Working copy · scripts and network disabled").dockFont(.metadata)
+                        WorkingCopyPreview(html: workingHTML).id(workingHTML)
+                    }.frame(maxWidth: .infinity)
                 }
             }
                 .frame(
@@ -259,6 +267,9 @@ struct SharedDiffView: View {
         }
         DockIconButton(icon: .magnifyingGlass, label: "Find in diff", style: toolbarStyle) {
             state.findRequest += 1
+        }
+        if let projectPath, projectPath.hasPrefix("/"), ["html", "htm"].contains((path as NSString).pathExtension.lowercased()) {
+            WorkingCopyControl(root: projectPath, path: path, preview: $workingHTML).id(projectPath + "/" + path)
         }
         if let contextLoader {
             DockIconButton(
