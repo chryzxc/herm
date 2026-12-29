@@ -66,7 +66,9 @@ struct QuotaWorkspaceView: View {
             control.refreshProviderQuota(quiet: scheduled)
         }
     }
-    @AppStorage("dock.quota.autoRefreshMinutes") private var autoRefreshMinutes = 0
+    @AppStorage("dock.quota.autoRefreshMinutes") private var storedAutoRefreshMinutes = 0
+    private var autoRefreshMinutes: Int { QuotaPollSchedule.pageMinutes(storedAutoRefreshMinutes) }
+    @Environment(\.dockHostVisible) private var hostVisible
     @AppStorage(QuotaRailRing.preferenceKey) private var showsQuotaRings = QuotaRailRing.defaultShown
     @AppStorage(ChatQuotaSettingsKey.chip) private var showsQuotaChip = true
     @AppStorage(ChatQuotaSettingsKey.dropBanner) private var showsQuotaDropBanner = true
@@ -89,8 +91,6 @@ struct QuotaWorkspaceView: View {
     @State private var peakSyncError: String?
     @State private var peakSyncedAt = ProviderPeakSchedule.syncedAt
 
-    private static let autoRefreshChoices = [0, 1, 5, 15]
-
     private var refreshState: ProjectionRefreshState? { control.refreshState(for: "provider.quota") }
 
     /// The user's drag-and-drop order, shared with the notch Quota tab.
@@ -112,6 +112,7 @@ struct QuotaWorkspaceView: View {
     var body: some View {
         let connected = connectedSnapshots
         let available = availableDescriptors
+        let interval = QuotaPollSchedule.pageInterval(minutes: autoRefreshMinutes, visible: hostVisible)
 
         VStack(alignment: .leading, spacing: 16) {
             toolbar
@@ -216,7 +217,15 @@ struct QuotaWorkspaceView: View {
                 if !Task.isCancelled { legacyKeys = keys }
             } catch { if !Task.isCancelled { disconnectError = "Herm could not read saved quota keys." } }
         }
-        .task(id: autoRefreshMinutes) { await runAutoRefresh() }
+        .task(id: interval) {
+            guard let interval else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: interval, tolerance: .seconds(1)) } catch { return }
+                guard !Task.isCancelled else { return }
+                // Each gateway coalesces its own scheduled reads. A busy peer must not block the other reports.
+                refreshQuotas(scheduled: true)
+            }
+        }
         .onReceive(
             Publishers.MergeMany(
                 combinedSources.map { source in
@@ -442,8 +451,9 @@ struct QuotaWorkspaceView: View {
             }
             Divider()
             DockMenuSection("Auto-refresh") {
-                DockMenuChoices(selection: $autoRefreshMinutes) {
-                    ForEach(Self.autoRefreshChoices, id: \.self) { minutes in
+                DockMenuChoices(selection: Binding(get: { autoRefreshMinutes }, set: { storedAutoRefreshMinutes = $0 }))
+                {
+                    ForEach(QuotaPollSchedule.pageChoices, id: \.self) { minutes in
                         DockMenuOption(Self.autoRefreshTitle(minutes), value: minutes)
                     }
                 }
@@ -484,15 +494,6 @@ struct QuotaWorkspaceView: View {
         case 0: "Off"
         case 1: "Every minute"
         default: "Every \(minutes) minutes"
-        }
-    }
-
-    private func runAutoRefresh() async {
-        guard autoRefreshMinutes > 0 else { return }
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(autoRefreshMinutes * 60))
-            guard !Task.isCancelled else { return }
-            if !isRefreshing { refreshQuotas(scheduled: true) }
         }
     }
 

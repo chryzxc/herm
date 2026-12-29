@@ -545,6 +545,17 @@ struct ProviderQuotaTests {
 }
 
 struct QuotaPollScheduleTests {
+    @Test func pageRefreshOnlyRunsAtTheSelectedIntervalWhileVisible() {
+        for minutes in [0, -1, 2, Int.max] {
+            #expect(QuotaPollSchedule.pageMinutes(minutes) == 0)
+            #expect(QuotaPollSchedule.pageInterval(minutes: minutes, visible: true) == nil)
+        }
+        for minutes in [1, 5, 15] {
+            #expect(QuotaPollSchedule.pageInterval(minutes: minutes, visible: false) == nil)
+            #expect(QuotaPollSchedule.pageInterval(minutes: minutes, visible: true) == .seconds(minutes * 60))
+        }
+    }
+
     @Test func absentReadersRetryAndExplicitRefreshBypassesBackoff() {
         var schedule = QuotaPollSchedule()
         let scope = QuotaPollSchedule.Scope(binding: 1, client: nil, profile: "first", local: true)

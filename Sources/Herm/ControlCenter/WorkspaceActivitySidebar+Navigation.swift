@@ -735,14 +735,6 @@ extension WorkspaceActivitySidebar {
                         applyKanbanFilters(trigger: .background)
                     }
                 }
-                .task(id: selectedMode == .quota && hostVisible ? visibleReportSources.map(\.id) : []) {
-                    guard selectedMode == .quota, hostVisible else { return }
-                    while !Task.isCancelled {
-                        try? await Task.sleep(nanoseconds: 60_000_000_000)
-                        guard !Task.isCancelled, selectedMode == .quota else { return }
-                        for source in visibleReportSources { source.control.refreshProviderQuota() }
-                    }
-                }
         )
     }
 

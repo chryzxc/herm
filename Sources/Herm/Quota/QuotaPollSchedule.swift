@@ -2,6 +2,18 @@ import Foundation
 
 /// One per Control Center. Only absence and deadlines survive a refresh.
 struct QuotaPollSchedule {
+    static let pageChoices = [0, 1, 5, 15]
+
+    static func pageMinutes(_ stored: Int) -> Int {
+        pageChoices.contains(stored) ? stored : 0
+    }
+
+    static func pageInterval(minutes: Int, visible: Bool) -> Duration? {
+        let selected = pageMinutes(minutes)
+        guard visible, selected > 0 else { return nil }
+        return .seconds(selected * 60)
+    }
+
     struct Scope: Equatable {
         let binding: UInt64
         let client: ObjectIdentifier?

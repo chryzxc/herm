@@ -3440,8 +3440,9 @@ primary Add account. The options menu starts with Show in sidebar. A Quota in ch
 the Show quota beside the composer and Quota drop banner toggles. All three visibility
 options are on by default and honor saved choices. Dividers
 separate these groups from one another and from the Auto-refresh section listing Off/1/5/15 minutes as checkable
-choices (no submenu; refresh runs only while the page is open). In narrow
-windows the actions wrap below the status.
+choices. The visible page owns one timer at the selected interval. Off and a hidden
+host stop it. Opening the page, Refresh, post-turn checks and notch checks stay
+independent. In narrow windows the actions wrap below the status.
 
 - **Account rotation.** Quota options opens the same per-provider rotation
   controls as Account pooling in Settings → Providers. Show the pools reported

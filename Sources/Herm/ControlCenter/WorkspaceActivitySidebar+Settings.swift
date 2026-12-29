@@ -1369,13 +1369,15 @@ extension WorkspaceActivitySidebar {
 
     var quotaContent: some View {
         let sources = visibleReportSources
+        let reports = sources.map(\.reportID)
         let owner = sources.count == 1 ? sources[0].control : control
         return QuotaWorkspaceView(
             control: owner, combinedSources: sources.count > 1 ? sources : [],
             onSelectGateway: { reportGatewayID = $0 }
         )
-        .id(sources.map(\.id))
-        .task(id: sources.map(\.id)) {
+        .id(reports)
+        .task(id: reports) {
+            guard !Task.isCancelled else { return }
             for source in sources {
                 source.control.refreshSidebarCapabilities()
                 source.control.refreshProviderQuota()
