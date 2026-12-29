@@ -74,6 +74,17 @@ final class DiffReviewState: ObservableObject {
         notesSubscription = self.revisionNotes.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
     @Published private(set) var editingNoteID: UUID?
+    @Published private(set) var replacingAnchor = false
+
+    func replaceAnchor(of original: RevisionNote) {
+        guard var draft = pendingNote, draft.path == original.path, editingNoteID == nil else { return }
+        draft.id = original.id
+        draft.disposition = original.disposition
+        pendingNote = draft
+        editingNoteID = original.id
+        replacingAnchor = true
+        note = original.text
+    }
     /// Bumped per begin/edit so a closing popover only discards the draft it opened.
     private(set) var noteGeneration = 0
 
@@ -102,6 +113,7 @@ final class DiffReviewState: ObservableObject {
         if generation == noteGeneration { cancelNote() }
     }
     func cancelNote() {
+        replacingAnchor = false
         pendingNote = nil
         editingNoteID = nil
         note = ""
@@ -120,7 +132,16 @@ final class DiffReviewState: ObservableObject {
                 noteError = "This note was removed elsewhere. Your edited text is kept; copy it before closing."
                 return false
             }
-            notes[index].text = value.text
+            if replacingAnchor {
+                guard value.documentID == activeSourceIdentity else {
+                    noteError = "The source changed. Select the new location again."
+                    return false
+                }
+                value.disposition = notes[index].disposition
+                notes[index] = value
+            } else {
+                notes[index].text = value.text
+            }
         } else {
             guard notes.count < 100 else {
                 noteError = "You have 100 notes. Remove some before adding another."

@@ -308,7 +308,7 @@ struct SharedDiffView: View {
 
     private func jump(_ line: Int) {
         guard state.pendingNote == nil else { return }
-        hunkTarget = DiffSearchMatch(path: path, lineIndex: line, range: NSRange(location: 0, length: 0))
+        hunkTarget = DiffSearchMatch(path: path, lineIndex: line, range: NSRange(location: 0, length: 0), request: UUID())
         if let index = hunks.firstIndex(of: line) {
             AccessibilityNotification.Announcement("Change \(index + 1) of \(hunks.count)").post()
         }

@@ -4,7 +4,8 @@ struct DiffSearchMatch: Identifiable, Equatable, Sendable {
     let path: String
     let lineIndex: Int
     let range: NSRange
-    var id: String { "\(path):\(lineIndex):\(range.location):\(range.length)" }
+    var request: UUID?
+    var id: String { "\(path):\(lineIndex):\(range.location):\(range.length)" + (request?.uuidString ?? "") }
 }
 
 enum DiffSearch {
