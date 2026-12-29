@@ -10,7 +10,9 @@ struct ConversationChangesCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var saved: [String: URL] = [:]
     @State private var failures: [String: String] = [:]
+    @State private var downloading: Set<String> = []
     @Environment(\.chatSharesMacFiles) private var sharesMacFiles
+    @Environment(\.chatGatewayFiles) private var gatewayFiles
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
 
     var body: some View {
@@ -39,9 +41,10 @@ struct ConversationChangesCard: View {
                         }
                         if let path = file.delivery, let url = ArtifactOpener.url(path) {
                             let remoteFile = url.isFileURL && !sharesMacFiles
+                            let gatewayFile = remoteFile ? gatewayFiles?.file(path) : nil
                             let exists =
                                 !url.isFileURL || remoteFile || FileManager.default.fileExists(atPath: url.path)
-                            if url.isFileURL, sharesMacFiles {
+                            if url.isFileURL, sharesMacFiles || gatewayFile != nil {
                                 if let copy = savedFile(for: path) {
                                     Button {
                                         if let copy = savedFile(for: path) {
@@ -57,20 +60,12 @@ struct ConversationChangesCard: View {
                                     .accessibilityLabel("Show downloaded \(fileName) in Finder")
                                 } else {
                                     Button {
-                                        do {
-                                            let url = try ArtifactOpener.download(path)
-                                            saved[path] = url
-                                            failures[path] = nil
-                                            ExternalOpen.reveal([url])
-                                        } catch {
-                                            failures[path] =
-                                                "Download failed: \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
-                                        }
+                                        download(path, from: gatewayFile)
                                     } label: {
                                         actionLabel("Download", icon: .downloadSimple)
                                     }
                                     .buttonStyle(.dockSecondary)
-                                    .disabled(!exists)
+                                    .disabled(!exists || downloading.contains(path))
                                 }
                             }
                             Button {
@@ -178,6 +173,22 @@ struct ConversationChangesCard: View {
         .contentShape(Rectangle())
     }
 
+    private func download(_ path: String, from file: GatewayFile?) {
+        downloading.insert(path)
+        failures[path] = nil
+        Task {
+            defer { downloading.remove(path) }
+            do {
+                let url = if let file { try await file.download() } else { try ArtifactOpener.download(path) }
+                saved[path] = url
+                ExternalOpen.reveal([url])
+            } catch {
+                failures[path] =
+                    "Download failed: \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
+            }
+        }
+    }
+
     private func savedFile(for path: String) -> URL? {
         guard let url = saved[path], FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
@@ -188,11 +199,12 @@ struct ConversationChangesCard: View {
         guard let path else { return nil }
         if let failure = failures[path] { return (failure, .warningCircle, Color.dockDestructive) }
         if savedFile(for: path) != nil { return ("Saved to Downloads", .checkCircle, Color.dockSuccess) }
+        if downloading.contains(path) { return ("Downloading…", nil, Color.dockSecondaryText) }
         guard let url = ArtifactOpener.url(path), url.isFileURL else { return nil }
         if sharesMacFiles, !FileManager.default.fileExists(atPath: url.path) {
             return ("File not found", nil, Color.dockSecondaryText)
         }
-        if !sharesMacFiles, previewWorkspace == nil {
+        if !sharesMacFiles, previewWorkspace == nil, gatewayFiles == nil {
             return ("File unavailable on this Mac", nil, Color.dockSecondaryText)
         }
         return nil

@@ -7,6 +7,8 @@ enum VoiceReplyMedia {
         enum Kind { case image, video, file }
 
         let url: URL
+        /// As delivered; `url` expands `~` to this Mac's home, which is wrong for a gateway file.
+        let path: String
         let kind: Kind
         var id: URL { url }
         var label: String {
@@ -59,9 +61,9 @@ enum VoiceReplyMedia {
             url = RichResourcePolicy.url(path, image: isImage)
         }
         guard let url else { return nil }
-        if isImage { return Item(url: url, kind: .image) }
-        if ChatVideoPreview.supports(url) { return Item(url: url, kind: .video) }
-        if url.isFileURL, !url.hasDirectoryPath { return Item(url: url, kind: .file) }
+        if isImage { return Item(url: url, path: path, kind: .image) }
+        if ChatVideoPreview.supports(url) { return Item(url: url, path: path, kind: .video) }
+        if url.isFileURL, !url.hasDirectoryPath { return Item(url: url, path: path, kind: .file) }
         return nil
     }
 }
@@ -70,6 +72,7 @@ enum VoiceReplyMedia {
 struct VoiceReplyMediaView: View {
     let item: VoiceReplyMedia.Item
     let sharesMacFiles: Bool
+    var gatewayFiles: GatewayFiles? = nil
     @State private var playsRemoteVideo = false
     @State private var localImage: CGImage?
     @State private var imageUnavailable = false
@@ -78,7 +81,16 @@ struct VoiceReplyMediaView: View {
     var body: some View {
         Group {
             if item.url.isFileURL, !sharesMacFiles {
-                fileLabel
+                VStack(alignment: .leading, spacing: DockSpacing.tight) {
+                    if let file = gatewayFiles?.file(item.path) {
+                        switch item.kind {
+                        case .image: GatewayChatImage(file: file)
+                        case .video: GatewayChatVideo(file: file)
+                        case .file: EmptyView()
+                        }
+                    }
+                    fileLabel
+                }
             } else {
                 switch item.kind {
                 case .image:

@@ -144,6 +144,7 @@ struct ConversationReplyBody: View {
     let changes: [ConversationChangeSummary.File]
     var onImagePreview: ((NSImage) -> Void)?
     @Environment(\.chatSharesMacFiles) private var sharesMacFiles
+    @Environment(\.chatGatewayFiles) private var gatewayFiles
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
 
     var body: some View {
@@ -174,7 +175,7 @@ struct ConversationReplyBody: View {
 
     private func rendersInline(_ path: String) -> Bool {
         let url = ArtifactOpener.url(path)
-        if url?.isFileURL == true, !sharesMacFiles, previewWorkspace == nil { return false }
+        if url?.isFileURL == true, !sharesMacFiles, previewWorkspace == nil, gatewayFiles == nil { return false }
         return ArtifactService.kind(for: path) == .image || url.map(ChatVideoPreview.supports) == true
     }
 
@@ -286,6 +287,7 @@ struct ChatMediaAttachmentCard: View {
     @State private var detectedImageURL: URL?
     @State private var imagePreviewRequest: UUID?
     @Environment(\.chatSharesMacFiles) private var sharesMacFiles
+    @Environment(\.chatGatewayFiles) private var gatewayFiles
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
 
     private var url: URL? { ArtifactOpener.url(path) }
@@ -307,6 +309,12 @@ struct ChatMediaAttachmentCard: View {
         }
     }
 
+    /// Tabs hold file URLs, which would expand the gateway's `~` to this Mac's home folder.
+    private var openInTab: (() -> Void)? {
+        guard let url, let previewWorkspace, path.hasPrefix("/") || path.hasPrefix("file:///") else { return nil }
+        return { SessionMessageTabs.shared.open(.file(url), in: previewWorkspace) }
+    }
+
     static func openAttachment(_ path: String, workspace: String?, tabs: SessionMessageTabs = .shared) {
         if let url = ArtifactOpener.url(path), let workspace, FilePreviewKind(url: url) != nil {
             tabs.open(.file(url), in: workspace)
@@ -317,9 +325,31 @@ struct ChatMediaAttachmentCard: View {
 
     var body: some View {
         if !sharesMacFiles, isLocal {
-            if let url, let previewWorkspace, path.hasPrefix("/") || path.hasPrefix("file:///") {
-                Button(name) { SessionMessageTabs.shared.open(.file(url), in: previewWorkspace) }
-                    .buttonStyle(.dockLink)
+            let file = gatewayFiles?.file(path)
+            let open = openInTab
+            if file != nil || open != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let file {
+                        if isImage {
+                            GatewayChatImage(
+                                file: file,
+                                open: open.map { open in { _ in open() } }
+                                    ?? onImagePreview.map { preview in
+                                        { preview(NSImage(cgImage: $0, size: .zero)) }
+                                    })
+                        } else if url.map(ChatVideoPreview.supports) == true {
+                            GatewayChatVideo(file: file)
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        if let open {
+                            Button(name, action: open).buttonStyle(.dockLink)
+                        } else {
+                            Text(name).textSelection(.enabled)
+                        }
+                        if let file { GatewayDownloadButton(file: file) }
+                    }
+                }
             } else {
                 Text(path).textSelection(.enabled)
             }

@@ -743,7 +743,7 @@ private struct SessionPanelView<Header: View, Conversation: View>: View {
             GroupChatView(
                 store: bots.groupChats, botMode: bots, roomID: roomID, metrics: metrics,
                 quotaControl: control,
-                gatewaySharesMacFiles: router?.workspaceModel?.sharesMacWorkspace == true,
+                gatewayModel: router?.workspaceModel,
                 toolbar: { _, actions in
                     AnyView(
                         header(

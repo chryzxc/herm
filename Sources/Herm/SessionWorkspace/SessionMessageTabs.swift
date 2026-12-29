@@ -224,7 +224,17 @@ private struct ChatSharesMacFilesKey: EnvironmentKey {
     static let defaultValue = GatewayConnectionStore.isLocalBackend
 }
 
+private struct ChatGatewayFilesKey: EnvironmentKey {
+    static let defaultValue: GatewayFiles? = nil
+}
+
 extension EnvironmentValues {
+    /// Reads delivered files that are not on this Mac; nil when no gateway can serve them.
+    var chatGatewayFiles: GatewayFiles? {
+        get { self[ChatGatewayFilesKey.self] }
+        set { self[ChatGatewayFilesKey.self] = newValue }
+    }
+
     var chatSharesMacFiles: Bool {
         get { self[ChatSharesMacFilesKey.self] }
         set { self[ChatSharesMacFilesKey.self] = newValue }

@@ -192,8 +192,10 @@ Hermes Desktop (`inline-preview-directive.tsx`):
 
 - With Generative UI on, finished written replies render widget directives outside
   code fences. Local `.html`, `.htm` and `.xhtml` files up to 2 MiB render in place.
-  Remote files use the session's gateway and profile with the gateway text-preview
-  limit (256 KiB). Non-HTML targets and unreadable files fall back to the attachment
+  Remote files use the session's gateway and profile with the same 2 MiB
+  limit. Relative and absolute `<img src>` files beside the widget are embedded from the
+  same host, up to 12 images and 8 MiB in total. CSS `url()` and images added by scripts
+  are not embedded. Non-HTML targets and unreadable files fall back to the attachment
   treatment.
 - The frame is the generated-HTML sandbox (offline, no storage). Herm injects
   `--foreground`, `--muted-foreground`, `--accent`, `--border` and `--card` from the

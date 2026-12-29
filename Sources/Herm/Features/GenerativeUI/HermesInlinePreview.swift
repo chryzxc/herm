@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Hermes' inline widget contract (`::preview{file="path.html"}`): the agent writes an HTML file and the
 /// reply frames it live, offline and sandboxed. Matches Hermes Desktop's sizing and `hermes.send` channel.
@@ -37,7 +38,79 @@ enum HermesInlinePreview {
         let path = file.hasPrefix("file://") ? url.path : file
         guard let text = try? await rpc.gatewayTextFile(path: path, profileID: profileID), !text.isEmpty
         else { return nil }
-        return text
+        return await embedRemoteImages(text, file: path, rpc: rpc, profileID: profileID)
+    }
+
+    @MainActor
+    static func embedRemoteImages(
+        _ html: String, file: String, rpc: HermesControlRPC, profileID: String?
+    ) async -> String {
+        await embedImages(html, file: file) { try await rpc.gatewayFileData(path: $0, profileID: profileID) }
+    }
+
+    nonisolated static func readLocalImage(_ path: String) throws -> Data {
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values.isRegularFile == true, let size = values.fileSize, size <= maxImageBytes else {
+            throw CocoaError(.fileReadTooLarge)
+        }
+        return try Data(contentsOf: url)
+    }
+
+    static let maxImages = 12
+    static let maxImageBytes = 8 * 1_048_576
+
+    /// The frame is offline and cannot read files, so `<img>` files on the widget's own host are embedded.
+    /// ponytail: static `<img src>` only; CSS `url()` and script-built images still need data URLs.
+    static func embedImages(
+        _ html: String, file: String, read: @Sendable (String) async throws -> Data
+    ) async -> String {
+        let folder = (file as NSString).deletingLastPathComponent
+        let tag = #/(<img\b[^>]*?\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)')/#.ignoresCase()
+        var embedded: [String: String?] = [:]
+        var remaining = maxImageBytes
+        var output = ""
+        var end = html.startIndex
+        for match in html.matches(of: tag) {
+            guard let source = match.output.2 ?? match.output.3,
+                let image = imagePath(String(source), in: folder)
+            else { continue }
+            if embedded[image.path] == nil, embedded.count < maxImages {
+                let data = try? await read(image.path)
+                if let data, !data.isEmpty, data.count <= remaining {
+                    remaining -= data.count
+                    embedded[image.path] = .some("data:\(image.mime);base64,\(data.base64EncodedString())")
+                } else {
+                    embedded[image.path] = .some(nil)
+                }
+            }
+            guard let value = embedded[image.path] ?? nil else { continue }
+            output += html[end..<match.range.lowerBound] + match.output.1 + "\"\(value)\""
+            end = match.range.upperBound
+        }
+        return output + html[end...]
+    }
+
+    /// An image file named by an `src`, or nil for web, data and non-image sources.
+    static func imagePath(_ source: String, in folder: String) -> (path: String, mime: String)? {
+        let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "&amp;", with: "&")
+        let path: String
+        if source.lowercased().hasPrefix("file:///") {
+            guard let decoded = String(source.dropFirst(7)).removingPercentEncoding else { return nil }
+            path = decoded
+        } else if source.hasPrefix("//") || source.contains(#/^[A-Za-z][A-Za-z0-9+.\-]*:/#) {
+            return nil
+        } else {
+            let decoded = source.removingPercentEncoding ?? source
+            path =
+                decoded.hasPrefix("/") || decoded.hasPrefix("~/")
+                ? decoded : (folder as NSString).appendingPathComponent(decoded)
+        }
+        guard let mime = UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType,
+            mime.hasPrefix("image/")
+        else { return nil }
+        return (path, mime)
     }
 
     /// Hermes' frame defaults go first so the widget's own styles win; scripts run after its markup.
@@ -137,6 +210,7 @@ struct HermesInlinePreviewView: View {
     let file: String
     @Environment(\.richReplyContext) private var context
     @Environment(\.chatSharesMacFiles) private var sharesMacFiles
+    @Environment(\.chatGatewayFiles) private var gatewayFiles
     @State private var loadedRequest: [String]?
     @State private var html: String?
     @State private var contentHeight: CGFloat = 280
@@ -180,11 +254,21 @@ struct HermesInlinePreviewView: View {
 
     private func load(_ url: URL) async -> String? {
         if context?.model?.sharesMacWorkspace ?? sharesMacFiles {
-            return await Task.detached(priority: .utility) { HermesInlinePreview.load(url) }.value
+            return await Task.detached(priority: .utility) {
+                guard let html = HermesInlinePreview.load(url) else { return nil }
+                return await HermesInlinePreview.embedImages(html, file: url.path) {
+                    try HermesInlinePreview.readLocalImage($0)
+                }
+            }.value
         }
-        guard let context, let model = context.model else { return nil }
+        if let context, let model = context.model {
+            return await HermesInlinePreview.loadRemote(
+                file, rpc: HermesControlRPC(client: model.controlRPCClient), profileID: context.destination.profileID)
+        }
+        // Rooms have no session context; the member's gateway file still renders.
+        guard let remote = gatewayFiles?.file(file) else { return nil }
         return await HermesInlinePreview.loadRemote(
-            file, rpc: HermesControlRPC(client: model.controlRPCClient), profileID: context.destination.profileID)
+            file, rpc: HermesControlRPC(client: remote.client), profileID: remote.profileID)
     }
 
     private func bridge() -> HermesPreviewBridge {

@@ -107,7 +107,7 @@ final class ConversationWindowController: NSObject, NSWindowDelegate, Conversati
         if let roomID = destination.groupRoomID {
             ConversationPopoutRoomView(
                 header: header, bots: bots, roomID: roomID, control: control,
-                gatewaySharesMacFiles: runtime?.sharesMacWorkspace == true
+                gatewayModel: runtime
             ) { [weak self] in self?.close() }
         } else {
             ConversationPopoutView(

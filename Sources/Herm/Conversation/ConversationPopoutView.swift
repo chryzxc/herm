@@ -165,7 +165,7 @@ struct ConversationPopoutRoomView: View {
     let bots: BotModeModel
     let roomID: String
     let control: ControlCenterModel
-    let gatewaySharesMacFiles: Bool
+    let gatewayModel: DockModel?
     /// The room was disbanded, here or elsewhere; its window closes.
     let onDisbanded: () -> Void
 
@@ -174,7 +174,7 @@ struct ConversationPopoutRoomView: View {
             store: bots.groupChats, botMode: bots, roomID: roomID,
             metrics: ConversationWorkspaceMetrics.resolve(isFullscreen: false),
             quotaControl: control,
-            gatewaySharesMacFiles: gatewaySharesMacFiles,
+            gatewayModel: gatewayModel,
             toolbar: { [header] identity, actions in
                 AnyView(
                     HStack(spacing: 4) {

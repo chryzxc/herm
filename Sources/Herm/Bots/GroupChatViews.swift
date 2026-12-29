@@ -801,7 +801,8 @@ struct GroupChatView: View {
     /// The same reading and composer widths as the normal conversation.
     var metrics = ConversationWorkspaceMetrics.resolve(isFullscreen: true)
     var quotaControl: ControlCenterModel?
-    var gatewaySharesMacFiles = false
+    /// Reads files that members deliver on this room's gateway.
+    var gatewayModel: DockModel? = nil
     let toolbar: (AnyView, AnyView) -> AnyView
     let onDisbanded: () -> Void
     /// Opens a member bot's own chat from its hover card.
@@ -1432,7 +1433,11 @@ struct GroupChatView: View {
                         onImagePreview: { previewImage = ChatImagePreview(image: $0) }
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .environment(\.chatSharesMacFiles, gatewaySharesMacFiles && member?.isRemote == false)
+                    .environment(
+                        \.chatSharesMacFiles, gatewayModel?.sharesMacWorkspace == true && member?.isRemote == false
+                    )
+                    // A linked member's files are on a third host that this gateway cannot read.
+                    .environment(\.chatGatewayFiles, gatewayFiles(for: member))
                     .environment(\.sessionPreviewWorkspace, nil)
                     replyActions(for: event, author: member?.displayName ?? memberID)
                 }
@@ -1457,6 +1462,11 @@ struct GroupChatView: View {
         case .started:
             EmptyView()
         }
+    }
+
+    private func gatewayFiles(for member: GroupRoom.Member?) -> GatewayFiles? {
+        guard let gatewayModel, let member, !member.isRemote else { return nil }
+        return GatewayFiles(model: gatewayModel, memberProfileID: member.profile)
     }
 
     /// Copy / read aloud / timestamp under a member reply, matching the single-chat row.
