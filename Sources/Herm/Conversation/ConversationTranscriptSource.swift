@@ -398,6 +398,7 @@ final class ConversationTranscriptSource: ObservableObject {
         observe(model.conversationQueueChanges.prepend(()))
         observe(model.$queuedPrompts)
         observe(model.$isHermesConnected)
+        observe(model.$reconcilingGateway)
         observe(model.$messagePinsSupported)
         observe(model.$pinnedMessages)
         observe(model.$storedMessageReferences)
@@ -690,9 +691,10 @@ final class ConversationTranscriptSource: ObservableObject {
                 let id = messages[index].id
                 return storedReferences[id].map { (id, $0) }
             }, uniquingKeysWith: { first, _ in first })
+        let approvalPending = openApproval != nil && model.status == .needsApproval
         let deliveryPairs = pendingSends.compactMap { pending -> (UUID, MessageDeliveryStatus)? in
             guard let label = pending.deliveryStatus else { return nil }
-            return (pending.visibleMessageID ?? pending.message.id, label)
+            return (pending.visibleMessageID ?? pending.message.id, label.presented(approvalPending: approvalPending))
         }
         let deliveryStates = Dictionary(deliveryPairs, uniquingKeysWith: { first, _ in first })
         return ConversationTranscriptSnapshot(

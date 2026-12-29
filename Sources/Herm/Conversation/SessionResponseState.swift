@@ -66,19 +66,6 @@ struct SessionPendingSend {
     }
 }
 
-enum MessageDeliveryStatus: Equatable {
-    case sending, accepted, queued, unconfirmed
-
-    var label: String {
-        switch self {
-        case .sending: "Waiting for gateway"
-        case .accepted: "Accepted"
-        case .queued: "Queued"
-        case .unconfirmed: "Delivery unconfirmed"
-        }
-    }
-}
-
 struct SessionPendingSendReconciliation {
     struct Resolution {
         let sendID: UUID
@@ -208,7 +195,7 @@ extension DockModel {
     }
 
     var canResendPendingMessage: Bool {
-        !isGatewayNetworkOffline && (secondaryGatewaySettings == nil || isHermesConnected)
+        !reconcilingGateway && !isGatewayNetworkOffline && (secondaryGatewaySettings == nil || isHermesConnected)
             && sessionID != nil && sessionStorageID != nil && sessionActionsReady
             && !isRestoringSession && !isSending && !isUpdatingSessionModel && !isUpdatingSessionFast
             && !hasQueuedOrRedirectingPrompt && conversationQueue?.lostTurn == nil
@@ -223,8 +210,10 @@ extension DockModel {
                 $0.owner == owner && ($0.visibleMessageID ?? $0.message.id) == messageID && $0.phase == .uncertain
             })
         else { return }
+        let storageID = sessionStorageID
         guard await checkDeliveryStatus(owner: owner, generation: generation, resendID: original.id) else { return }
-        guard owner == composerDraftKey, generation == sessionResumeGeneration, canResendPendingMessage,
+        guard storageID == sessionStorageID, owner == composerDraftKey, generation == sessionResumeGeneration,
+            canResendPendingMessage,
             let pending = pendingSessionSends.first(where: {
                 $0.id == original.id && $0.owner == owner && $0.phase == .uncertain
                     && ($0.visibleMessageID ?? $0.message.id) == messageID
