@@ -15,6 +15,9 @@ final class GatewayTerminalSession: NSObject, ObservableObject, @preconcurrency 
     private var terminalID: String?
     private var connectionID = UUID()
     private var dimensions = (80, 24)
+    var environment: TerminalEnvironment?
+    private(set) var reviewOutput = LocalTerminalSession.OutputBuffer()
+    private var decoder = LocalTerminalSession.OutputDecoder()
 
     let owner: String
     private let gateway: HermesGateway
@@ -33,6 +36,8 @@ final class GatewayTerminalSession: NSObject, ObservableObject, @preconcurrency 
 
     func start() {
         guard connection == nil else { return }
+        reviewOutput.removeAll()
+        decoder = LocalTerminalSession.OutputDecoder()
         issue = nil
         let attempt = UUID()
         connectionID = attempt
@@ -100,6 +105,7 @@ final class GatewayTerminalSession: NSObject, ObservableObject, @preconcurrency 
     private func deliverOutput(_ bytes: [UInt8], for attempt: UUID) async {
         await TerminalOutputDelivery.shared.deliver(bytes) { [weak self] chunk in
             guard let self, self.connectionID == attempt, self.isOpen else { return false }
+            self.reviewOutput.append(LocalTerminalSession.cleanTerminalText(self.decoder.decode(Data(chunk))))
             self.view.receiveOutput(chunk)
             return true
         }
@@ -168,6 +174,9 @@ final class GatewayTerminalSession: NSObject, ObservableObject, @preconcurrency 
 }
 
 struct GatewayTerminalView: View {
+    @State private var finding = false
+    @State private var errors = false
+    @State private var comparing = false
     @ObservedObject var terminal: GatewayTerminalSession
     let conversation: DockModel
 
@@ -181,6 +190,27 @@ struct GatewayTerminalView: View {
             } else if !terminal.isOpen {
                 DockLoadingState(title: "Connecting to remote terminal…")
             } else {
+                HStack {
+                    Button("Find") {
+                        errors = false
+                        finding = true
+                    }.buttonStyle(.dockSecondary)
+                        .keyboardShortcut("f", modifiers: .command)
+                    Button("Errors") {
+                        errors = true
+                        finding = true
+                    }.buttonStyle(.dockSecondary)
+                    Button("Compare") { comparing = true }.buttonStyle(.dockSecondary)
+                        .dockPopover(isPresented: $comparing, arrowEdge: .bottom) {
+                            if let current = terminal.environment { TerminalEnvironmentComparison(current: current) }
+                        }
+                }
+                if finding {
+                    TerminalReviewBar(
+                        canvas: terminal.view,
+                        output: { (terminal.reviewOutput.text, terminal.reviewOutput.discarded) },
+                        errors: $errors, close: { finding = false })
+                }
                 SessionTerminalCanvas(
                     terminalView: terminal.view, conversation: conversation, sessionOwner: terminal.owner,
                     directory: terminal.cwd)
@@ -188,6 +218,9 @@ struct GatewayTerminalView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
+            terminal.environment = TerminalEnvironment(
+                settings: conversation.gatewaySettings, directory: terminal.cwd,
+                workspace: conversation.sessionWorkspace)
             if terminal.issue == nil { terminal.start() }
         }
     }

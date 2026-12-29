@@ -1489,6 +1489,21 @@ If the UI is busy, keep the newest waiting image at the same size and retain a
 fallback frame during viewport changes. Preserve browser event order, page state,
 and input while the preview catches up.
 
+Keep emulated CSS dimensions, recent widths and visual fit per browser tab.
+Changing visual scale keeps CSS dimensions fixed. Return to original restores
+the starting width and scale. An emulated preview is not a device test.
+The storyboard orders selected notes independently of their stable pin numbers.
+Preview exactly which notes, screenshots, viewport measurements and element
+details will enter the unsent draft. Note only excludes page data. Before leaving
+through browser controls or a same-tab link, offer Add to draft, Discard or Stay.
+Independent navigation detaches notes and disables their selectors and screenshots.
+Only an additional WebKit tab can record. Start explicitly and keep Stop visible.
+Review the short, local frame sequence, remove sensitive frames and add only
+selected steps as a PNG to the draft. Never capture a shared agent canvas.
+Hidden tab resources reports WebKit resource sizes and DOM counts, not CPU or
+live memory. Only an explicitly selected, rechecked idle static local preview
+can unload. Reopening it reloads the original file.
+
 The model chip shows the current thinking effort beside the model name and a lightning icon when Fast is enabled. The speed switch moves immediately and indicates a pending change; the chip reflects the confirmed setting, and a failed change restores the switch. The picker stays open for model selection and catalog refresh, with vertical insets around its contents. The model picker keeps provider marks beside a search field and compact model list. Matching leading circles mark model choices, with a check identifying the active model; available thinking effort choices wrap into a compact grid below the choices, with a check and contour identifying the selected effort, with fast and catalog actions separated by a divider.
 
 Ask for confirmation when Hermes warns that switching models would drop a large
@@ -6171,6 +6186,20 @@ Group the Copy hash and Open on GitHub icons beside the commit identifier.
   Interrupt discards a blocked paste and signals the foreground job. Verification
   waits for a complete exit receipt before reporting a result.
   User-entered commands never create verification evidence.
+- Find searches the active terminal’s bounded output literally. Error lines open
+  the same read-only excerpt without taking shell focus. Escape closes the
+  excerpt. Follow the selected occurrence as new output arrives.
+- Commands and snapshot groups known checks with their receipts. Do not infer
+  shell results from prompt text. Copy never runs a block. Local pins are
+  labeled, scoped to the terminal layout and insert only reviewed single-line
+  commands without Return. Restored layouts say New shell. Optional snapshots
+  keep line lengths and error positions only, never text or replayable input.
+- Compare open terminals by host, transport, shell and start folder. Include
+  the reported backend and branch only for a matching workspace. Never
+  enumerate environment variables, credentials or user profiles.
+- Previews lists reachable listeners from the active shell. Each endpoint
+  opens its preview, refocuses the shell or reveals the bound repository.
+  Failed refreshes mark retained entries stale and disable preview navigation.
 - **Attach to chat** adds only the selected terminal output to the owning chat’s
   draft. Local, SSH and gateway terminals share a 32 KiB excerpt limit and mark
   truncated output. In local terminals, **Open in Herm** sends an HTTP(S) link

@@ -9,7 +9,8 @@ struct BrowserReviewTray: View {
 
     var body: some View {
         if !pins.pins.isEmpty || pins.capturing, let owner = pins.owner, owner.key == session,
-            owner == host.reviewOwner, owner == BrowserReviewPins.Owner(model: model, url: owner.url)
+            owner == host.reviewOwner || pins.pins.allSatisfy(\.detached),
+            owner == BrowserReviewPins.Owner(model: model, url: owner.url)
         {
             DockFloatingToolbar {
                 if pins.capturing {
@@ -22,6 +23,25 @@ struct BrowserReviewTray: View {
                         BrowserReviewEditor(pins: pins, host: host, model: model)
                     }
             }
+            .alert(
+                "Leave this page?",
+                isPresented: Binding(
+                    get: { pins.pendingNavigation != nil }, set: { if !$0 { pins.pendingNavigation = nil } }),
+                presenting: pins.pendingNavigation
+            ) { proceed in
+                Button("Add to draft") {
+                    if host.stageReview(in: model) { proceed() } else { pins.reviewing = true }
+                }.disabled(pins.capturing || !pins.pins.contains(where: \.included))
+                Button("Discard", role: .destructive) {
+                    for pin in pins.pins { pins.remove(pin.id) }
+                    host.syncMarkers()
+                    proceed()
+                }.disabled(pins.capturing)
+                Button("Stay", role: .cancel) {}
+            } message: { _ in
+                Text("Add selected pins to the unsent draft, discard all pins, or stay to review them.")
+            }
+            .onDisappear { pins.pendingNavigation = nil }
         }
     }
 
@@ -33,12 +53,13 @@ struct BrowserReviewEditor: View {
     let host: any BrowserReviewHost
     let model: DockModel
     @State private var stagingFailed = false
+    @State private var preview = false
 
     var body: some View {
         let count = pins.pins.filter(\.included).count
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Review pins").dockFont(.body, weight: .semibold)
+                Text("Browser storyboard").dockFont(.body, weight: .semibold)
                 Spacer()
                 Text("\(count) selected").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
             }
@@ -55,10 +76,15 @@ struct BrowserReviewEditor: View {
             }
             if let pin = pins.pins.first(where: { $0.id == pins.selected }) {
                 HStack {
-                    Text("Note for pin \(pin.id)").dockFont(.body, weight: .medium)
+                    Text(pin.detached ? "Detached note \(pin.id)" : "Note for pin \(pin.id)").dockFont(
+                        .body, weight: .medium)
                     Spacer()
-                    Text(pin.image == nil ? "No screenshot" : "Screenshot included")
-                        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                    DockToolGroup {
+                        DockIconButton(icon: .arrowUp, label: "Move earlier") { pins.move(pin.id, by: -1) }
+                            .disabled(pins.pins.first?.id == pin.id)
+                        DockIconButton(icon: .arrowDown, label: "Move later") { pins.move(pin.id, by: 1) }
+                            .disabled(pins.pins.last?.id == pin.id)
+                    }
                 }
                 TextField(
                     "Describe the change…",
@@ -71,17 +97,53 @@ struct BrowserReviewEditor: View {
                 .lineLimit(2...4)
                 .textFieldStyle(DockGlassTextFieldStyle(compact: true))
                 .accessibilityLabel("Note for pin \(pin.id)")
+                HStack {
+                    Button("Note only") { pins.share(pin.id, screenshot: false, details: false) }
+                        .buttonStyle(.dockSecondary)
+                    Spacer()
+                    if let viewport = pin.viewport { Text(verbatim: viewport).dockFont(.metadata) }
+                }
+                Toggle(
+                    "Include screenshot",
+                    isOn: Binding(
+                        get: { pin.screenshot },
+                        set: {
+                            pins.share(pin.id, screenshot: $0, details: pin.details)
+                        })
+                ).toggleStyle(.dockSwitch).disabled(pin.image == nil)
+                Toggle(
+                    "Include element details",
+                    isOn: Binding(
+                        get: { pin.details },
+                        set: {
+                            pins.share(pin.id, screenshot: pin.screenshot, details: $0)
+                        })
+                ).toggleStyle(.dockSwitch).disabled(pin.detached || !pin.annotation.capture)
             }
             if stagingFailed {
                 Text("Couldn’t add these pins. Check the chat and try again.")
                     .dockFont(.body).foregroundStyle(Color.dockWarning)
             } else {
-                Text("Up to \(BrowserReviewPins.maximumCount) pins. Leaving the page clears unstaged pins.")
+                Text("Page changes detach notes. Detached selectors are never shared.")
                     .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Button("Close") { pins.reviewing = false }.buttonStyle(.dockSecondary)
+                Button("Preview") { preview = true }.buttonStyle(.dockSecondary).disabled(count == 0)
+                    .dockPopover(isPresented: $preview, arrowEdge: .bottom) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(verbatim: pins.previewText).dockFont(.body).textSelection(.enabled)
+                                ForEach(pins.pins.filter { $0.included && $0.screenshot }) { item in
+                                    if let image = item.image {
+                                        Text("Pin \(item.id) screenshot").dockFont(.metadata)
+                                        Image(decorative: image, scale: 1).resizable().scaledToFit()
+                                    }
+                                }
+                            }
+                        }.frame(width: 320, height: 340).dockPadding(12).dockMenuSurface()
+                    }
                 Spacer()
                 Button("Add \(count) pin\(count == 1 ? "" : "s") to draft") {
                     stagingFailed = !host.stageReview(in: model)
@@ -103,7 +165,7 @@ struct BrowserReviewEditor: View {
             } label: {
                 HStack(spacing: 8) {
                     Text("\(pin.id)").monospacedDigit().dockPill()
-                    if let image = pin.image {
+                    if pin.screenshot, let image = pin.image {
                         Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 30, height: 26)
                     }
                     VStack(alignment: .leading, spacing: 2) {

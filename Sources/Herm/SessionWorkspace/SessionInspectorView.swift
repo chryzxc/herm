@@ -121,6 +121,7 @@ struct SessionInspector: View {
     @State private var reopenMonitor: Any?
     @State private var closingExtra: ExtraTab?
     @State private var closingTerminal = false
+    @State private var closingReview: ClosingReview?
     @State private var recentClosed: [String] = []
     @State private var restoringPresentation = false
     @State private var restoredWorkspace: String?
@@ -176,9 +177,25 @@ struct SessionInspector: View {
         let number: Int
     }
 
+    private struct ClosingReview {
+        let tab: ExtraTab?
+        let key: SessionBrowserKey
+        let host: any BrowserReviewHost
+        let page: UUID
+        let recording: BrowserRecording?
+    }
+
     private var matchingTerminalRecipes: [VerificationRecipe] {
         guard let sessionRepositoryPath, workflow.repository.path == sessionRepositoryPath else { return [] }
         return VerificationRecipeBuilder.make(facts: control.projectFacts, repository: workflow.repository)
+    }
+
+    private var previewMenuActions: TerminalMenuActions {
+        var actions = terminalMenuActions
+        if matchingRepositoryID != nil, sessionProjectIsBound, model.sharesMacWorkspace {
+            actions.openRepository = { reopen(.changes) }
+        }
+        return actions
     }
 
     private var matchingRepositoryID: String? {
@@ -349,6 +366,23 @@ struct SessionInspector: View {
         } message: {
             Text("The foreground commands will stop. Other terminal groups stay open.")
         }
+        .confirmationDialog(
+            "Close this browser tab?",
+            isPresented: Binding(get: { closingReview != nil }, set: { if !$0 { closingReview = nil } }),
+            presenting: closingReview
+        ) { review in
+            if review.recording == nil {
+                Button("Add to draft") { finishReviewClose(review, stage: true) }
+                    .disabled(!review.host.reviewPins.pins.allSatisfy(\.included) || review.host.reviewPins.capturing)
+            }
+            Button("Discard", role: .destructive) { finishReviewClose(review, stage: false) }
+            Button("Stay", role: .cancel) {}
+        } message: { review in
+            Text(
+                review.recording == nil
+                    ? "This tab has unsent pins. Stay to edit the selection."
+                    : "Stay to review the local recording. Discard removes the recording and any unsent pins.")
+        }
         return observeInspector(content)
     }
 
@@ -399,6 +433,7 @@ struct SessionInspector: View {
             restoredBrowserKey = nil
             closingExtra = nil
             closingTerminal = false
+            closingReview = nil
             selectedExtraID = nil
             timelineFocus = nil
             let messageSelection = messageTabs.workspace(workspace).selection
@@ -591,7 +626,7 @@ struct SessionInspector: View {
                 workspaceKey: WorkspaceIdentity.terminalSession(model) + ":extra:" + extra.id.uuidString,
                 workspaceOwner: WorkspaceIdentity.terminalSession(model),
                 backend: model.gatewaySettings, conversation: model,
-                menuActions: terminalMenuActions
+                menuActions: previewMenuActions
             )
         }
     }
@@ -651,7 +686,43 @@ struct SessionInspector: View {
             $0.hasForegroundJob
         } == true
     }
+    private func protectReview(_ extra: ExtraTab?) -> Bool {
+        guard let workspace = browserWorkspace else { return false }
+        let host: any BrowserReviewHost
+        var recording: BrowserRecording?
+        if let extra {
+            guard let browser = workspace.extras.first(where: { $0.id == extra.id }) else { return false }
+            host = browser
+            browser.recording.stop()
+            if browser.recording.hasContent { recording = browser.recording }
+        } else if workspace.agent.isActive {
+            host = workspace.agent
+        } else {
+            host = workspace.primary
+        }
+        let pins = host.reviewPins
+        guard recording != nil || (pins.owner?.key == workspace.key && (pins.capturing || !pins.pins.isEmpty))
+        else { return false }
+        closingReview = ClosingReview(
+            tab: extra, key: workspace.key, host: host, page: pins.pageID, recording: recording)
+        return true
+    }
+
+    private func finishReviewClose(_ review: ClosingReview, stage: Bool) {
+        guard browserKey == review.key, review.host.reviewPins.pageID == review.page else { return }
+        if stage {
+            guard review.host.stageReview(in: model) else { return }
+        } else {
+            review.recording?.remove()
+            review.host.reviewPins.reset()
+            review.host.annotating = false
+            review.host.applyAnnotating()
+        }
+        if let tab = review.tab { finishClosingExtra(tab) } else { finishClose(.browser) }
+    }
+
     private func closeExtra(_ extra: ExtraTab) {
+        if extra.kind == .browser, protectReview(extra) { return }
         if extra.kind == .terminal, hasRunningCommand(extraTerminalKey(extra)) {
             closingExtra = extra
             return
@@ -780,6 +851,7 @@ struct SessionInspector: View {
     }
 
     private func close(_ section: Section) {
+        if section == .browser, protectReview(nil) { return }
         if section == .terminal, hasRunningCommand(baseTerminalKey) {
             closingTerminal = true
             return
@@ -1313,7 +1385,7 @@ struct SessionInspector: View {
                     workspaceKey: WorkspaceIdentity.terminalSession(model),
                     workspaceOwner: WorkspaceIdentity.terminalSession(model),
                     backend: model.gatewaySettings, conversation: model,
-                    menuActions: terminalMenuActions
+                    menuActions: previewMenuActions
                 )
             }
         case .browser:

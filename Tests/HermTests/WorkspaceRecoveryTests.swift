@@ -87,6 +87,8 @@ struct WorkspaceRecoveryTests {
         let restored = TerminalTabStore(persistenceKey: identity)
         defer { restored.closeAll() }
         #expect(restored.sessions.count == 2)
+        #expect(restored.sessions.allSatisfy { $0.restoredLayout })
+        #expect(restored.sessions.allSatisfy { $0.blocks.isEmpty && $0.commandHistory.isEmpty })
         #expect(restored.selectedID == restored.sessions[1].id)
         #expect(restored.splitIDs.count == 2)
         #expect(restored.splitAxis == 1)

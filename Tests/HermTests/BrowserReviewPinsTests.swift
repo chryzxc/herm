@@ -175,7 +175,7 @@ struct BrowserReviewPinsTests {
         #expect(local?.reviewAddress == "this page")
     }
 
-    @Test func chromiumMainFrameNavigationClearsPinsAndLockPublishesOnlyOnHandover() throws {
+    @Test func chromiumMainFrameNavigationDetachesPinsAndLockPublishesOnlyOnHandover() throws {
         let browser = AgentBrowser(profileID: nil)
         let model = DockModel(initialSessionID: "browser-owner", loadArchives: false)
         defer { model.shutdown() }
@@ -196,8 +196,56 @@ struct BrowserReviewPinsTests {
         browser.receiveNavigation("Page.frameNavigated", params: ["frame": ["id": "sub", "parentId": "main"]])
         #expect(pins.pins.count == 1)
         browser.receiveNavigation("Page.frameNavigated", params: ["frame": ["id": "main", "url": url]])
-        #expect(pins.pins.isEmpty && pins.pageID != page)
-        #expect(!browser.stageReview(in: model))
+        #expect(pins.pins.first?.detached == true && pins.pageID != page)
+        #expect(!pins.previewText.contains("#save"))
+        #expect(browser.stageReview(in: model))
+        #expect(model.attachedContexts.last?.body.contains("Detached note") == true)
+    }
+
+    @Test func tabSwitchDetachesPendingCaptureWithoutTransferringNotes() throws {
+        let model = DockModel(initialSessionID: "review", loadArchives: false)
+        defer { model.shutdown() }
+        let agent = AgentBrowser(profileID: nil)
+        agent.show(session: "review")
+        let pins = agent.reviewPins
+        let owner = try #require(BrowserReviewPins.Owner(model: model, url: url))
+        pins.bind(owner)
+        let page = pins.pageID
+        let note = try annotation(page: page)
+        #expect(pins.begin(note, current: owner))
+        agent.show(session: "other")
+        #expect(agent.reviewPins.pins.isEmpty)
+        #expect(pins.finish(note, image: nil, page: page, current: owner) == nil)
+        agent.show(session: "review")
+        #expect(agent.reviewPins.pins.first?.detached == true)
+        #expect(!agent.reviewPins.previewText.contains("#save"))
+        agent.forget(session: "review")
+        #expect(agent.reviewPins.pins.isEmpty)
+    }
+
+    @Test func storyboardSelectionPreservesAttachmentIdentityAndOmitsDetails() throws {
+        let model = DockModel(initialSessionID: "example", loadArchives: false)
+        defer {
+            model.clearPendingImages()
+            model.shutdown()
+        }
+        let owner = try #require(BrowserReviewPins.Owner(model: model, url: url))
+        let pins = BrowserReviewPins()
+        pins.bind(owner)
+        let note = try annotation(page: pins.pageID)
+        let image = try screenshot()
+        for id in 1...2 {
+            #expect(pins.begin(note, current: owner))
+            #expect(pins.finish(note, image: image, page: pins.pageID, current: owner) == id)
+            pins.share(id, screenshot: id == 2, details: false)
+        }
+        pins.move(2, by: -1)
+        let preview = pins.previewText
+        #expect(preview.contains("Step 1 · Pin 2") && !preview.contains("#save") && !preview.contains(url))
+        #expect(pins.stage(in: model, current: owner))
+        #expect(model.attachedContexts.last?.body == preview)
+        #expect(model.attachedContexts.last?.browserReviewImages?[2] == model.pendingImages.first?.id)
+        #expect(model.pendingImages.count == 1)
     }
 
     @Test func sameURLAcrossSessionsGatewaysAndResumesDoesNotTransferPins() throws {
