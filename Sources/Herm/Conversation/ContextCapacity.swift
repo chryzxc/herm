@@ -22,7 +22,7 @@ struct ContextCapacityLabel<Symbol: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 0) {
             ZStack {
                 Circle().stroke(track, lineWidth: 2)
                 Circle()
@@ -32,11 +32,13 @@ struct ContextCapacityLabel<Symbol: View>: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: capacity.fraction)
                 symbol()
             }.frame(width: diameter - 2, height: diameter - 2)
+                .frame(width: ComposerControlLabel.hitSize, height: ComposerControlLabel.hitSize).fixedSize()
             ViewThatFits(in: .horizontal) {
                 if capacity.nearLimit {
                     Text(capacity.remaining == 0 ? "Full · 100%" : "Near limit · \(capacity.percent)%").fixedSize()
                 }
                 Text("\(capacity.percent)%").fixedSize()
+                Color.clear.frame(width: 0, height: 0)
             }.monospacedDigit().foregroundStyle(tint)
         }
         .help("\(capacity.remaining.formatted()) tokens left in the model window. Show context details.")

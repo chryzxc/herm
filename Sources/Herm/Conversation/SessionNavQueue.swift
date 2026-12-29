@@ -3394,8 +3394,14 @@ struct SessionNavQueue: View, Equatable {
                         combinedRows(visible, statuses: statuses, style: style)
                     }
                 }
-                .animation(DockMotion.animation(reduceMotion: reduceMotion), value: visible.map(\.id))
-                .onHover { inside in pointerOrder[type] = inside ? visible.map(\.id) : nil }
+                .onHover { inside in
+                    guard hostVisible else { return }
+                    if inside {
+                        pointerOrder[type] = visible.map(\.id)
+                    } else {
+                        withAnimation(DockMotion.animation(reduceMotion: reduceMotion)) { pointerOrder[type] = nil }
+                    }
+                }
                 .onDisappear { pointerOrder[type] = nil }
             }
             if hasConversationOverflow(count) {
