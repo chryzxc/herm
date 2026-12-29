@@ -17,6 +17,15 @@
             ])
             try render(TerminalReviewSummary(block: block), width: 360, at: directory, name: "command")
             try render(comparison, width: 420, at: directory, name: "comparison")
+            let owned = LocalServerDiscovery.descendants(roots: [10], processTable: "10 1\n11 10\n20 1")
+            let servers = LocalServerDiscovery.parse("p11\ncnode\nn[::1]:5173\np20\nn*:8000", owned: owned)
+            precondition(servers.count == 1 && servers.first?.url.absoluteString == "http://[::1]:5173")
+            let service = TerminalServiceSummary(server: servers[0], stale: false).font(.system(size: 12))
+            try render(service, width: 280, at: directory, name: "service")
+            let resources = BrowserTabResources(nodes: 302, requests: 23, bytes: 820000, idle: false)
+            let resource = BrowserResourceSummary(title: "Products", resources: resources, suspendable: false)
+                .font(.system(size: 12))
+            try render(resource, width: 320, at: directory, name: "resources")
             guard let source = NSImage(contentsOf: directory.appendingPathComponent("frame.png")),
                 let image = source.cgImage(forProposedRect: nil, context: nil, hints: nil)
             else { throw CocoaError(.fileReadUnknown) }

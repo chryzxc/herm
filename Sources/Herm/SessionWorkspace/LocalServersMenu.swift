@@ -115,16 +115,8 @@ struct LocalPreviewsPanel: View {
                             } label: {
                                 HStack(spacing: DockSpacing.group) {
                                     DockIcon(.globe).foregroundStyle(Color.dockSecondaryText)
-                                    VStack(alignment: .leading, spacing: DockSpacing.micro) {
-                                        Text(server.processName ?? "Process \(server.pid)")
-                                            .dockFont(.body, weight: .semibold).lineLimit(1).truncationMode(
-                                                .middle)
-                                        Text((error == nil ? "Reachable · " : "Stale · ") + server.url.absoluteString)
-                                            .dockFont(.machineMetadata)
-                                            .foregroundStyle(Color.dockSecondaryText).lineLimit(1)
-                                    }
+                                    TerminalServiceSummary(server: server, stale: error != nil).dockFont(.body)
                                     Spacer(minLength: 0)
-                                    Text(verbatim: ":\(server.port)").monospacedDigit().dockPill()
                                     DockIcon(.arrowUpRight).foregroundStyle(Color.dockSecondaryText)
                                 }
                                 .dockListRow()
@@ -132,6 +124,7 @@ struct LocalPreviewsPanel: View {
                             .buttonStyle(.dockHover)
                             .help("Open \(server.url.absoluteString) in the session browser")
                             .accessibilityLabel("Open \(server.processName ?? "process") on port \(server.port)")
+                            .accessibilityValue(error == nil ? "Reachable on \(server.host)" : "Stale")
                             .disabled(error != nil)
                             HStack {
                                 if let focusTerminal {
