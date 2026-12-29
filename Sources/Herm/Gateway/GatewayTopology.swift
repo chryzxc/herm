@@ -3,6 +3,7 @@ import SwiftUI
 /// Read existing projections only while the connection inspector is expanded.
 struct GatewayTopology: View {
     let primary: DockModel
+    let control: ControlCenterModel
     let workspaces: [SecondaryGatewayWorkspace]
     let open: (SecondaryGatewayWorkspace?, HermesSession) -> Void
     @State private var expanded = false
@@ -12,10 +13,11 @@ struct GatewayTopology: View {
             if expanded {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        GatewayBranch(model: primary, workspace: nil, panes: .shared, open: open)
+                        GatewayBranch(model: primary, control: control, workspace: nil, panes: .shared, open: open)
                         ForEach(workspaces) { workspace in
                             Divider()
-                            GatewayBranch(model: workspace.model, workspace: workspace, panes: workspace.panes, open: open)
+                            GatewayBranch(model: workspace.model, control: workspace.control, workspace: workspace,
+                                          panes: workspace.panes, open: open)
                         }
                     }
                 }.frame(height: 208)
@@ -28,6 +30,7 @@ struct GatewayTopology: View {
 
 private struct GatewayBranch: View {
     @ObservedObject var model: DockModel
+    @ObservedObject var control: ControlCenterModel
     let workspace: SecondaryGatewayWorkspace?
     @ObservedObject var panes: SessionPaneStore
     let open: (SecondaryGatewayWorkspace?, HermesSession) -> Void
@@ -40,12 +43,18 @@ private struct GatewayBranch: View {
         }
     }
 
-    private var health: String {
-        if workspace?.reachability == .unavailable || model.hermesConnectionIssue != nil { return "Connection failed" }
-        guard model.isHermesConnected else { return model.status == .offline ? "Offline" : "Connecting" }
-        if model.reconcilingGateway || model.isRestoringSession || !model.deliveryChecksInFlight.isEmpty
-            || workspace.map({ $0.reachability != .connected }) == true { return "Reconciling" }
-        return "Online"
+    private var health: GatewayHealthSummary.Health {
+        .init(failed: workspace?.reachability == .unavailable || model.hermesConnectionIssue != nil,
+              connected: model.isHermesConnected, offline: model.status == .offline,
+              reconciling: model.reconcilingGateway || model.isRestoringSession || !model.deliveryChecksInFlight.isEmpty
+                  || workspace.map({ $0.reachability != .connected }) == true)
+    }
+
+    private var processOwner: String? {
+        guard let chat = control.conversationModel, let id = chat.sessionID, id == control.processSessionID,
+            id == control.verifiedProcessSessionID, chat.secondaryGatewaySettings?.id == model.secondaryGatewaySettings?.id
+        else { return nil }
+        return "\(chat.sessionProfileID ?? "Launch profile") → \(chat.currentSessionTitle ?? "Current chat")"
     }
 
     var body: some View {
@@ -53,19 +62,17 @@ private struct GatewayBranch: View {
         let active = sessions.filter { $0.isWorking || decision($0) != nil }
         let agents = model.isBotModeLoaded ? model.botMode.bots.map(\.name) : []
         VStack(alignment: .leading, spacing: 5) {
-            Text("\(machine) → \(model.gatewaySettings.name)").fontWeight(.semibold)
-            Text("Hermes Agent · \(health)").foregroundStyle(Color.dockSecondaryText)
-            if health != "Online" { Text("Last known activity. Delivery not verified.") }
-            if !agents.isEmpty { Text("Bots: " + agents.joined(separator: ", ")) }
+            GatewayHealthSummary(machine: machine, gateway: model.gatewaySettings.name, health: health,
+                                 agents: agents, processOwner: processOwner, processStates: control.processes.map(\.state))
             if active.isEmpty { Text("No active sessions reported.") }
             ForEach(active, id: \.scopedID) { session in
                 Button {
-                    guard health == "Online" else { return }
+                    guard health == .online else { return }
                     open(workspace, session)
                 } label: {
                     Text("\(session.profileID ?? "Launch profile") → \(session.displayTitle) · \(decision(session) ?? "Working")")
                         .lineLimit(2)
-                }.buttonStyle(.dockLink).disabled(health != "Online")
+                }.buttonStyle(.dockLink).disabled(health != .online)
             }
             GatewayPaneReport(model: model)
             ForEach(panes.panels) { panel in
