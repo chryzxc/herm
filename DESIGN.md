@@ -1343,7 +1343,7 @@ or inspector when it already handles the next step well.
 | --- | --- | --- |
 | What happened before this failed? | Scrub a timeline across aligned tracks. Pin a comparison point and inspect the selected event. | [Time Machine](docs/media/time-machine.webp), `ConversationTimeMachineTimeline.swift` |
 | What does this depend on? | Trace connected nodes. Highlight the selected path and show its evidence beside it. | [Knowledge graph](docs/media/knowledge-network.webp), `KnowledgeGraphView.swift` |
-| Which outputs belong together? | Arrange, zoom and select items on a canvas. Keep source links distinct from notes. | [Atlas](docs/media/artifact-canvas.webp), `AtlasCanvas.swift` |
+| Which outputs belong together? | Arrange, zoom and select items on a canvas. Keep source links distinct from notes. | [Artifact canvas](docs/media/artifact-canvas.webp), `ArtifactsInspectorView.swift` |
 | What changes if I move this step? | Edit a node or date and preview the consequence before applying it. | [Roadmap](docs/media/roadmap-schedule.webp), `ProjectRoadmapTrace.swift` |
 | Where is work concentrated? | Show relative size and exact counts. Select a category to filter or jump to its rows. | [Change map](docs/media/change-map.webp), `TaskCurrentWorkView.swift` |
 | Is this the right destination? | Preview the selected result without navigating. Confirm to open it. | [Command search](docs/media/command-preview.webp), `WorkspaceNavigator.swift` |
@@ -2716,6 +2716,8 @@ Command Center lists Open work from the current layout before actions. Match exa
 titles first. Arrows and hover change the scope preview only; Return activates the
 highlighted result. Do not index browser history, transcript text or closed tabs.
 
+**Connection paths.** In Gateway connections, expand Machines, agents and live panes to answer “Which machine owns this chat, and can I open it now?” Each path joins a machine to its named Hermes Agent gateway using existing connection and reconciliation state. Select a path by click, keyboard or VoiceOver to highlight it and reveal its reported bots, verified process owner, active chats, decisions and mounted visible transcripts below. Select it again to return or select another path to switch details without switching gateways. Long paths wrap onto two levels. For example, a reconciling remote gateway has a dashed link and shows last known activity with chat links disabled until online. Missing inventories stay unavailable. Opening a chat uses its original gateway; inspection never starts a refresh.
+
 Gateway connections expands by machine and gateway. List reported agents, active chats and decisions with their owners. Open a chat through its original gateway only. Separate reconciliation from transport health and message delivery. Count mounted visible transcripts on demand and explain what they follow without adding a poller or a performance mode.
 
 The desktop shell lays out the Chats list, current page, and session inspector in
@@ -3169,6 +3171,8 @@ Older Hermes runtimes must show support as unavailable, never local-only pins.
 
 ### Settings workspace
 
+**Preview before applying.** In Settings → Appearance → Density and Chat → Layout, answer “What will Chats look like if I change this?” with one shared layout miniature. Selecting Compact, for example, tightens the preview’s native insets without shrinking the text or changing Herm. The other setting follows its applied value: List shows Sessions beside Chat, while Tiles shows reply panes side by side. The preview uses the active skin and structural marks, never session content or invented activity. The applied value stays visible. Choose it again or leave the section to discard a preview. Only Apply writes the named preference; the chat default takes effect when opening Chats, not by switching the current view. Missing preferences use Herm’s existing Default and List fallbacks. At narrow widths the picker moves below the description. Keyboard and VoiceOver users can select the same options and read the preview’s layout and spacing without relying on motion or color.
+
 **Bot appearance** follows Density in the rail’s gear menu and in
 Settings → Appearance. The same picker appears in Agents & Groups and
 in the profile editor. Show Blink, Wave and Plush in one row, in that order.
@@ -3409,6 +3413,8 @@ opens at the top when the category changes.
 
 ### Quota workspace
 
+**Usage and provider comparisons.** Activity → Spend answers “When did consumption rise, and which provider accounted for more of the period’s usage?” In Cost & tokens, select a daily bar or drag across reported dates. From and Through offer the same selection by keyboard or VoiceOver; All days restores the report. The end markers, conversation totals and cumulative USD points follow the selected session-start days. For example, selecting June 8–10 with no June 9 record counts two days, not three. Baseline dots distinguish reported zeros from gaps. Providers compares two billing identities across the whole report, including background work. Each bar uses the provider total for its own row; no daily provider breakdown is inferred. In Quota, Compare providers shows two accounts’ latest windows, limits and resets under their gateway identities. A credit balance stays in its reported units, never on a percentage scale. Accounts returns to management. Both comparisons require two records, stack at narrow widths and use existing refresh and unavailable states. Selection never requests data or changes a provider.
+
 Quota’s All filter uses one toolbar, overview and account list. Each account
 uses the same gateway pill as Chats. Manage selects the gateway that owns that account and opens its
 quota controls. Only individual gateways report a count of available providers.
@@ -3546,6 +3552,8 @@ Healthy, warning, critical, and unknown states use `dockSuccess`,
 is never rendered as a fabricated meter or percentage.
 
 ### Automation
+
+**Run history.** Which run failed, and what did Hermes record? Run history plots all loaded executions for the selected owner and schedule in order, oldest first, not by elapsed time. Checks sit above the line, failures below it, and running or unconfirmed outcomes on it. Select a mark or row, or choose Latest failure and then Next failure to cycle through older failures. For example, select a failed upload to read its error, check the reported status and compare its output with the preceding run without leaving the timeline. The inspector shares Started, Reported status and Run error with the workflow’s Last run view. These are recorded facts, not inferred workflow steps. Missing reports and vanished runs stay unavailable. At narrow widths scroll the timeline horizontally above the output. Keyboard and VoiceOver users can activate the same buttons. Close returns to the highlighted history entry. Inspection never starts a run.
 
 Group Copy run output and Close as icon controls in the output header.
 
@@ -4276,6 +4284,8 @@ device privileges for them.
 
 ### Kanban
 
+**Card dependencies.** What does this card wait for, and what needs it next? Select a card with a click, Return or Space. The board uses the open inspector’s Hermes parent and child IDs, not counts or status guesses. Solid arrows lead from prerequisites into the selection; dashed arrows lead to dependent cards. For example, choose **Waits on** on a blocked publication to open its cover proof in Review. The two menus count links in the current view, including cards in collapsed or scrolled lanes. Choosing one reveals its lane and changes the same inspector without clearing filters. Cards outside the result stay in Dependencies; missing details draw no paths. Closing the inspector clears the trace. Narrow windows keep the inspector’s stacked map and Close returns to the board. VoiceOver names the relationships and selection; the connectors are static and stay out of drag gestures.
+
 A fixed search row below the board controls shows matches out of loaded tasks,
 a focus menu, reset, and a Board/List segmented track. Both layouts share
 local filters and the task inspector. Reset leaves server filters intact.
@@ -4735,6 +4745,8 @@ probe per sweep; a loaded board also enables them, so a slow probe cannot leave
 the menu bare.
 
 ### Bots
+
+**Shared workspaces.** In All agents, “Who shares this agent’s workspaces?” is answered by expanding a profile in its gateway roster. The highlighted row anchors the portrait and a branching map beside it, stacked below at narrow widths. A folder uses the reported section ID; a saved group uses local profile memberships from that gateway’s loaded rooms. For example, selecting Finch under Studio follows the branch to Finch’s profile without opening a chat. Select the expanded row to return to the compact roster; the chat button opens the agent’s main chat directly. Keyboard and VoiceOver use the same buttons. Neither shared membership nor gateway proximity implies delegation. Only visible peers appear. Without links, keep the profile, model, capability and recent-session evidence and point to Groups for updated membership. Stale rosters mark the portrait not current; empty rosters offer filter clearing or refresh without inventing counts.
 
 The Agents grid’s profile button opens a read-only portrait without switching chats.
 Keep identity, enabled capabilities and the recent session on the card’s gateway.
@@ -6457,6 +6469,8 @@ Group the Copy hash and Open on GitHub icons beside the commit identifier.
 
 ### Pull requests and Issues metadata
 
+**Review history.** What changed between a review request and approval? In PR Summary, Activity aligns the loaded pull request history, commits, reviews and comments in event order, one column per record rather than elapsed time. For example, scrub from Changes Requested to the following commit to inspect its message, then select the SHA to open its diff. Selecting a column only focuses the existing Activity feed on that record. View review threads opens the PR’s Reviews tab, not a guessed thread. Return to Summary and choose Show all, or press Escape on the timeline, to restore the feed. Left and Right, the step buttons and VoiceOver adjustments follow the same order. Narrow panes show fewer columns with the inspector below. A single record needs no ruler. Missing timestamps stay unknown, incomplete activity points to Refresh, and a missing selection restores the full feed. Inspection never refreshes, posts or changes the PR.
+
 The release train groups development, review, checks and release evidence for the
 selected PR. A merge alone does not verify a release. Show the published tag only
 when GitHub confirms ancestry. Show declared prerequisites separately from the
@@ -6981,6 +6995,8 @@ themes, including Monochrome and E-Ink. Description prose stays within an
 
 ### Calendar workspace
 
+**Weekly workload.** Where can I fit work this week? Week aligns seven local days on one ruler. A solid bar shows timed events from enabled calendars; a split bar marks concurrent time. Two events from 9–11 and 10–12 count as three hours of events, one overlapping. Reminders and projected runs are points, not durations. All-day items count toward the day only. Search and type filters narrow counts, points and inspector rows, never the underlying event time. Select a time band by mouse, keyboard or VoiceOver to see the longest gap between events and inspect matching items in the existing agenda. Expand a future event to review Schedule prep; selection never submits a request. Choose the date or Whole day to return. Plan in chat always includes the complete day. Narrow windows drop the title preview and stack the inspector below the tracks. Missing access or a pending range shows a notice and dashes, not a guarantee of availability.
+
 The daily timeline separates projected starts, timed events, recorded claims and decisions. Mark simultaneous starts and collisions with timed events, not inferred durations. Today’s briefing combines overnight claims, pending decisions and upcoming items. Review action uses a local-output, one-time automation draft bound to the shown gateway and profile. Confirmation applies to scheduling, not execution.
 
 Use the Attach to chat icon beside the labeled task and scheduling actions in the item inspector.
@@ -7229,6 +7245,10 @@ combinations of supported components. Simple answers still use Markdown.
 Timeline uses compact 36pt bot faces and shows bot context only after selection. Summary metrics and Steps controls wrap at narrow widths, placing search above the actions when needed. Steps offers Follow and Fit time actions and Next error navigation that wraps through failed steps. Replay is labeled, and bot/subagent sections remain separate.
 
 ### Integrations workspace
+
+**Skill requirements.** Skills → Installed asks “What does this skill need, and which capability is missing?” In the existing inspector, select a prerequisite to highlight its branch and read the declaring preview field alongside the selected profile’s inventory evidence. For example, a tool declared in `requires.tools` can appear in two toolsets: one disabled and one enabled but still needing setup. Inspect prerequisites follows a skill one level at a time; Back restores the parent and its selected evidence. Repeated skills stop the path. Narrow panes stack status below the name. Keyboard and VoiceOver use the same disclosure buttons. An unavailable or stale inventory cannot establish absence, and a command declaration does not establish installation. Discover uses the same read-only tree; inspection never changes a skill or toolset.
+
+**Memory sources.** Where did this memory come from, and what else connects to it? In Skills → Knowledge, select a topic to inspect its reported links. Choose a source such as Field notes to see that profile’s entries from the same source, newest first, with undated entries last. Selecting a date’s entry moves the graph selection; shared authorship never draws a link. Focus on connections keeps the topic centered while paging through its neighbors. Back restores the previous selection, page and search. The inspector moves below the map in narrow windows. Unknown sources have no link. Only Read memory requests a fingerprinted entry’s full text; changing entries clears it. Correction remains a separate confirmed action.
 
 Skills → Knowledge opens the selected profile’s learning graph. Keep connections
 inside that scope. Different values for the same explicit key are review hints,

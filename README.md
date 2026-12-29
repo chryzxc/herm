@@ -82,6 +82,53 @@ Select a file by change volume, then use the ruler beside the diff to jump betwe
 
 In **Plan actions**, open **Project roadmap** to switch between dependencies, schedule, board and milestones without losing the selected task. In chat, edit a queued message without moving it to the back, or pause the local queue while the current turn continues. Use **⌘K** to return to open work.
 
+<details>
+<summary>Explore ten existing screens: from task dependencies to settings previews</summary>
+
+**Card dependencies.** Select a Kanban card to follow its prerequisites and dependent work across columns.
+
+![Card dependencies](docs/media/kanban-board-trace.webp)
+
+**Weekly workload.** Compare seven days of events in Calendar. Overlaps count once toward occupied time.
+
+![Weekly workload](docs/media/calendar-workload.webp)
+
+**Usage and provider comparisons.** Drag across dates to inspect spend. Compare providers across the full report, not just those dates.
+
+![Usage and provider comparisons](docs/media/usage-comparison.webp)
+
+**Run history.** Jump to a failed run and inspect its recorded output without running it again.
+
+![Run history](docs/media/automation-history.webp)
+
+**Shared workspaces.** Expand an agent profile to see which other agents share its folders and groups.
+
+![Shared workspaces](docs/media/agent-connections.webp)
+
+**Skill requirements.** Choose a requirement to see where the skill declares it and what the selected profile reports.
+
+![Skill requirements](docs/media/skill-requirements.webp)
+
+**Connection paths.** Follow a machine to its gateway and open a chat on that connection.
+
+![Connection paths](docs/media/gateway-routes.webp)
+
+**Review history.** Scrub from a review to the next commit in the pull request summary.
+
+![Review history](docs/media/review-history.webp)
+
+**Memory sources.** Select a source to explore related memories, then return to the graph.
+
+![Memory sources](docs/media/memory-sources.webp)
+
+**Preview before applying.** Compare spacing and chat layouts before applying a change.
+
+![Preview before applying](docs/media/settings-preview.webp)
+
+*Native component examples use sample records. Some use simplified theme colors, icons or surrounding controls. These are not full application captures.*
+
+</details>
+
 ## Office
 
 Open **Office** and select a gateway to monitor its bots beside the 3D scene.
