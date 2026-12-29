@@ -456,13 +456,11 @@ struct ChatComposerView: View {
                     if !model.pendingImages.isEmpty {
                         if composer.text.isEmpty, model.pendingPDFURLs.isEmpty, model.attachedContexts.isEmpty,
                             model.replyQuote == nil, requiredContext == nil, !dictation.isRecording {
-                            DockChipFlow(spacing: 6) {
-                                ForEach(ImageDraftAction.allCases, id: \.self) { action in
-                                    Button(action.rawValue) {
-                                        if composer.text.isEmpty { composer.text = action.prompt }
-                                    }.buttonStyle(.dockSecondary)
-                                }
-                            }
+                            ImageDraftOptions { prompt in
+                                guard composer.text.isEmpty, !model.pendingImages.isEmpty else { return }
+                                composer.text = prompt
+                                isComposerFocused = true
+                            }.buttonStyle(.dockSecondary)
                         }
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {

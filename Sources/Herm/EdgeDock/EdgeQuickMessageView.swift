@@ -201,6 +201,14 @@ struct EdgeQuickMessageView: View {
 
     @ViewBuilder private var attachmentTray: some View {
         if hasAttachments {
+            if state.quickDraft.isEmpty, state.quickSources.isEmpty, state.quickFiles.allSatisfy({ $0.kind == .image }),
+                !state.quickSending, state.quickPreparing == 0, !state.quickNeedsReview {
+                ImageDraftOptions { prompt in
+                    guard state.quickDraft.isEmpty, !state.quickSending, !state.quickFiles.isEmpty else { return }
+                    state.quickDraft = prompt
+                    focused = true
+                }.buttonStyle(.dockSecondary)
+            }
             ScrollView {
                 attachments.frame(maxWidth: .infinity, alignment: .leading)
             }
