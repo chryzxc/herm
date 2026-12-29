@@ -10,6 +10,7 @@ struct ComposerInputEditor: NSViewRepresentable {
     let isFocused: Bool
     let onSubmit: () -> Void
     let onCompletionKey: (ComposerCompletionKey) -> Bool
+    var onInstallInput: ((ComposerInputTextView) -> Void)?
     var onEmptyReturn: (() -> Bool)? = nil
     var onFollowUpSuggestion: (() -> String?)? = nil
     var onFirstResponderChanged: ((Bool) -> Void)? = nil
@@ -39,6 +40,7 @@ struct ComposerInputEditor: NSViewRepresentable {
         scrollView.horizontalScrollElasticity = .none
 
         let textView = ComposerInputTextView()
+        onInstallInput?(textView)
         textView.delegate = context.coordinator
         textView.onPrepareForInput = { [weak coordinator = context.coordinator] textView in
             coordinator?.prepareForNativeInput(in: textView)

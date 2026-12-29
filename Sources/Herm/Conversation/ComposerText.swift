@@ -189,6 +189,14 @@ enum ComposerMentionPresentation {
 /// DockModel and would otherwise re-diff on each character).
 @MainActor
 final class ComposerText: ObservableObject {
+    weak var inputView: ComposerInputTextView?
+
+    var atQueueEditBoundary: Bool {
+        guard let inputView, !isCompletionOpen, inputView.isEditable, !inputView.hasMarkedText(),
+            inputView.selectedRanges.count == 1 else { return false }
+        return inputView.selectedRange() == NSRange(location: 0, length: 0)
+    }
+
     @Published var text = "" {
         didSet {
             if let edit = pendingEdit,

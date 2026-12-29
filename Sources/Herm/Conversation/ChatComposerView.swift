@@ -192,10 +192,9 @@ struct ChatComposerView: View {
                     historyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                         let editingModifiers: NSEvent.ModifierFlags = [.shift, .command, .option, .control]
                         if event.keyCode == 126, event.modifierFlags.intersection(editingModifiers) == [.command, .option],
-                            !event.isARepeat, dockModel.isComposerEditing, !composerText.isCompletionOpen,
-                            let editor = event.window?.firstResponder as? ComposerInputTextView,
-                            editor.isEditable, !editor.hasMarkedText(), editor.selectedRanges.count == 1,
-                            editor.selectedRange() == NSRange(location: 0, length: 0),
+                            !event.isARepeat, dockModel.isComposerEditing, composerText.atQueueEditBoundary,
+                            event.window?.firstResponder === composerText.inputView,
+                            !HermCommand.all.contains(where: { $0.key == .upArrow && $0.modifiers == [.command, .option] }),
                             let last = dockModel.currentSessionQueuedPrompts.last
                         {
                             queueEdit = LocalPromptEdit(last)
@@ -397,6 +396,7 @@ struct ChatComposerView: View {
                                 isFocused: isComposerFocused,
                                 onSubmit: submitComposerInput,
                                 onCompletionKey: completions.handleKey,
+                                onInstallInput: { composer.inputView = $0 },
                                 onEmptyReturn: {
                                     guard requiredContext == nil, let returnApprovalID else { return false }
                                     return model.allowOnceFromEmptyComposer(requestID: returnApprovalID)
@@ -743,6 +743,7 @@ struct ChatComposerView: View {
                                     }
                                     if let last = queuedPrompts.last {
                                         Button("Edit last queued (⌥⌘↑)") { queueEdit = LocalPromptEdit(last) }
+                                            .disabled(!composer.atQueueEditBoundary)
                                     }
                                 }
                                 .accessibilityLabel(
