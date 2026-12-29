@@ -449,7 +449,21 @@ struct ChatComposerView: View {
                         .clipped()
                     }
 
+                    if !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty || !model.attachedContexts.isEmpty {
+                        Text("Herm → \(model.gatewaySettings.name) · \(model.sessionProfileID ?? model.profileScopeID ?? "Launch profile")")
+                            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                    }
                     if !model.pendingImages.isEmpty {
+                        if composer.text.isEmpty, model.pendingPDFURLs.isEmpty, model.attachedContexts.isEmpty,
+                            model.replyQuote == nil, requiredContext == nil, !dictation.isRecording {
+                            DockChipFlow(spacing: 6) {
+                                ForEach(ImageDraftAction.allCases, id: \.self) { action in
+                                    Button(action.rawValue) {
+                                        if composer.text.isEmpty { composer.text = action.prompt }
+                                    }.buttonStyle(.dockSecondary)
+                                }
+                            }
+                        }
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(model.pendingImages) { image in
@@ -489,7 +503,7 @@ struct ChatComposerView: View {
                                         } label: {
                                             HStack(spacing: 7) {
                                                 DockIcon(.chatCircleText).foregroundStyle(Color.dockAccent)
-                                                Text(context.title).dockFont(.body)
+                                                Text("\(context.kind.rawValue.capitalized): \(context.title)").dockFont(.body)
                                                     .lineLimit(1).frame(maxWidth: 240, alignment: .leading)
                                             }
                                         }
@@ -597,8 +611,8 @@ struct ChatComposerView: View {
                                     .buttonStyle(.dockHover)
                                     .dockToggleIndicator(dictation.isRecording, ink: .dockDestructive)
                                     .disabled(model.isRestoringSession || dictation.isStarting)
-                                    .help(dictation.isRecording ? "Stop dictation" : "Dictate")
-                                    .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")
+                                    .help(dictation.isRecording ? "Stop dictation" : "Dictate into draft")
+                                    .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate into draft")
                                 }
 
                                 conversationRefreshButton

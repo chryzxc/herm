@@ -1624,6 +1624,8 @@ Older sections are migrated to the template when they are next changed.
 
 ### Side activity notch
 
+Talk to Herm names the live call. Dictate into draft names the editable transcription. Before a screen-aware voice turn leaves the Mac, identify the captured app, gateway and profile. Include only checked window metadata, text and screenshot sources. Sending speech alone omits all screen context.
+
 The macOS Focus notification filter uses notification metadata to identify
 approvals, failures, and routine notices. The filter affects system delivery.
 Pending approvals and routine activity stay accessible in Herm.
