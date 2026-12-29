@@ -3796,7 +3796,12 @@ the number it waits on. Titles are always the document's words, never generated:
 (`**Name:** rest`, punctuation inside or after the emphasis) is the title and the rest a
 one-line metadata summary; a hard-wrapped item joins its continuation lines; a title over
 72 characters breaks at its first clause (` — `, `: `, `. `, `; `) into title and summary.
-Selecting a row shows both in full. Its Purpose section traces the document title, phase, and stated parent steps; parent links select and reveal that step without changing the document. Rings and hollow status circles appear only where the
+Selecting a row shows both in full. Purpose traces the document title, phase and parent
+steps. Parent links reveal the selected step. Project roadmap in Plan actions shares
+selection across dependencies, proposed dates, status columns and phase milestones.
+Reject missing, duplicate, self and cyclic dependencies before adding a proposal.
+Copy proposals explicitly; neither dates nor links edit the document. Reload clears them.
+Rings and hollow status circles appear only where the
 document states status, so a design spec reads as structure, not as unstarted work. A
 checklist plan maps as written; a reading without stated status must keep every
 phase-level section, or the parser falls back to an outline (sections as steps, their
