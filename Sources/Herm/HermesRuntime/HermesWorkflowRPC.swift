@@ -110,6 +110,7 @@ struct WorkflowConnector: Identifiable, Equatable {
     /// Nil means the policy read was unavailable; only a verified member revision enables edits.
     var policyWritable: Bool? = nil
     var logoURL: URL? = nil
+    var access: IntegrationAccess?
 }
 struct WorkflowConnectorOperation: Equatable {
     let id: String
@@ -673,7 +674,7 @@ final class HermesWorkflowRPC {
                         id: id, label: $0["alias"] as? String ?? $0["label"] as? String ?? id,
                         status: $0["status"] as? String ?? "")
                 }, policyWritable: policyWritable,
-                logoURL: Self.connectorLogoURL(entry?["logo_url"] as? String))
+                logoURL: Self.connectorLogoURL(entry?["logo_url"] as? String), access: IntegrationAccess(row))
         }
     }
     nonisolated static func connectorLogoURL(_ raw: String?) -> URL? {

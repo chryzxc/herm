@@ -6979,6 +6979,10 @@ Inspect skills in both Installed and Discover before making changes. Follow
 declared prerequisites one level at a time. Missing previews or stale inventories
 are not evidence that a skill is self-contained. Inspection never installs it.
 
+Tools and Connectors → Map separates account access from profile toolsets and
+scheduled workflows. Join only explicit identifiers. Missing grant, health or
+dependency data remains unknown. Never show account IDs or credential values.
+
 The Models & tools settings link directly from the installed Skills and MCP
 inventories to their respective Integrations categories. The workspace’s
 gateway and profile selectors identify the configuration being managed.
