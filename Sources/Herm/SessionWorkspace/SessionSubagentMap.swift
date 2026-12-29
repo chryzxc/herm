@@ -59,6 +59,7 @@ struct SessionSubagentMap: View {
     let bots: [String: BotSummary]
     let avatars: [String: Data]
     let listHeight: CGFloat?
+    let activity: [AgentActivity]
     let select: (String) -> Void
     @State private var filter: Status?
     @State private var showsNetwork = false
@@ -120,13 +121,22 @@ struct SessionSubagentMap: View {
     }
 
     private var network: some View {
+        let handoffs = activity.reversed().lazy.compactMap { event -> SessionHandoff? in
+            guard let target = event.handoffTarget, DockModel.safeUserDiagnostic(target) == target,
+                let source = event.agentID, DockModel.safeUserDiagnostic(source) == source
+            else { return nil }
+            return SessionHandoff(
+                id: event.id, source: source, destination: target,
+                confirmed: event.traceOutcome == "Succeeded"
+                    || (event.kind == "subagent.complete" && event.traceOutcome == nil))
+        }.prefix(5)
         let nodes = workers.map { worker in
             SessionConstellation.Node(
                 id: worker.id, title: DockModel.safeUserDiagnostic(SessionSubagentJournalProjection.title(worker)),
                 status: status(worker).title, parent: worker.parentID, call: worker.spawnCallID)
         }
         return ScrollView {
-            SessionConstellation(nodes: nodes) { id in
+            SessionConstellation(nodes: nodes, handoffs: Array(handoffs)) { id in
                 filter = nil
                 select(id)
                 showsNetwork = false

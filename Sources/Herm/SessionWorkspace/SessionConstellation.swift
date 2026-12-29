@@ -1,5 +1,21 @@
 import SwiftUI
 
+struct SessionHandoff: Identifiable {
+    let id: UUID
+    let source: String
+    let destination: String
+
+    init?(id: UUID, source: String?, destination: String?, confirmed: Bool) {
+        guard confirmed, let source, let destination, source != destination,
+            !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            !destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        self.id = id
+        self.source = source
+        self.destination = destination
+    }
+}
+
 /// One hop at a time: cycles, missing parents and duplicate display names are harmless.
 struct SessionConstellation: View {
     struct Node: Identifiable {
@@ -43,6 +59,7 @@ struct SessionConstellation: View {
     }
 
     let nodes: [Node]
+    let handoffs: [SessionHandoff]
     let select: (String) -> Void
     @State private var folded = Set<Origin>()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -50,6 +67,18 @@ struct SessionConstellation: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Agent network").fontWeight(.semibold)
+            if !handoffs.isEmpty {
+                Text("Recent handoffs").foregroundStyle(.secondary)
+                ForEach(handoffs) { handoff in
+                    HStack(spacing: 8) {
+                        endpoint(handoff.source)
+                        SessionHandoffArrow()
+                        endpoint(handoff.destination)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("From \(handoff.source) to \(handoff.destination)")
+                }
+            }
             ForEach(Self.groups(nodes)) { cluster in
                 Divider()
                 DisclosureGroup(isExpanded: Binding(
@@ -59,7 +88,7 @@ struct SessionConstellation: View {
                     ForEach(cluster.nodes) { node in
                         Button { select(node.id) } label: {
                             HStack(spacing: 8) {
-                                if cluster.source != nil { SessionHandoffArrow() }
+                                if cluster.source != nil { Text("↳").accessibilityHidden(true) }
                                 Text(node.title).lineLimit(2)
                                 Spacer(minLength: 4)
                                 Text(node.status).foregroundStyle(.secondary)
@@ -77,6 +106,15 @@ struct SessionConstellation: View {
         }
         .transaction { if reduceMotion { $0.animation = nil } }
     }
+
+    @ViewBuilder private func endpoint(_ id: String) -> some View {
+        if let node = nodes.first(where: { $0.id == id }) {
+            Button { select(id) } label: { Text(node.title).underline().lineLimit(2) }
+                .help("Inspect \(node.title) (\(id))")
+        } else {
+            Text(id).lineLimit(2)
+        }
+    }
 }
 
 private struct SessionHandoffArrow: View {
@@ -84,7 +122,7 @@ private struct SessionHandoffArrow: View {
     @State private var arrived = false
 
     var body: some View {
-        Text("↳").accessibilityHidden(true)
+        Text("→").accessibilityHidden(true)
             .offset(x: reduceMotion || arrived ? 0 : -6)
             .onAppear {
                 guard !reduceMotion else { return }

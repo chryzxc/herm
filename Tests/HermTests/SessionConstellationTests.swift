@@ -1,9 +1,18 @@
+import Foundation
 import Testing
 
 @testable import Herm
 
 @MainActor
 struct SessionConstellationTests {
+    @Test func handoffNeedsAnOutcomeAndDistinctEndpoints() {
+        let id = UUID()
+        #expect(SessionHandoff(id: id, source: "a", destination: "b", confirmed: false) == nil)
+        #expect(SessionHandoff(id: id, source: nil, destination: "b", confirmed: true) == nil)
+        #expect(SessionHandoff(id: id, source: "a", destination: "a", confirmed: true) == nil)
+        #expect(SessionHandoff(id: id, source: "a", destination: "b", confirmed: true)?.id == id)
+    }
+
     @Test func reportedCancellationSurvivesProjectionAndLateProgress() {
         for raw in ["cancelled", "canceled"] {
             let status = DockModel.agentStatus(current: "running", eventType: "subagent.status", reportedStatus: raw)

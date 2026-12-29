@@ -495,7 +495,7 @@ struct SessionSubagentJournal: View {
     ) -> some View {
         SessionSubagentMap(
             workers: workers, selection: worker.id, connected: trace.connected, bots: bots, avatars: avatars,
-            listHeight: listHeight, select: select)
+            listHeight: listHeight, activity: trace.journalActivity, select: select)
     }
 
     private func overview(_ worker: HermesSubagent, history: SessionSubagentJournalProjection.History?) -> some View {
