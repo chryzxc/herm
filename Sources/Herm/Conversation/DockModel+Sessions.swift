@@ -904,6 +904,9 @@ extension DockModel {
             message.role == .hermes,
             message.hasBodyText
         else { return }
+        let parent = sessionStorageID ?? sessionID
+        let profile = sessionProfileID ?? profileScopeID
+        let gateway = gatewaySettings.id
         // Hermes has no message anchor: it keeps the first `count` visible
         // rows. Count them locally, with older paged history loaded first.
         await loadTranscriptHistory(through: nil)
@@ -928,6 +931,9 @@ extension DockModel {
         }
         guard let position else { return }
         let count = await storedBranchCount(through: message) ?? position + 1
+        guard self.sessionID == sessionID, navigationSessionID == parent, gatewaySettings.id == gateway,
+            (sessionProfileID ?? profileScopeID) == profile else { return }
+        let anchor = storedMessageReferences[message.id]?.rowID
         do {
             var params: [String: Any] = [
                 "session_id": sessionID,
@@ -950,6 +956,10 @@ extension DockModel {
                 ?? (result["branch_session_id"] as? String)
                 ?? (result["id"] as? String)
             guard let branchID, !branchID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard self.sessionID == sessionID, navigationSessionID == parent, gatewaySettings.id == gateway,
+                (sessionProfileID ?? profileScopeID) == profile else { return }
+            AtlasBranch.record(gateway: gateway, profile: profile, parent: parent, child: branchID,
+                row: anchor, count: count)
             _ = await resumeSession(
                 HermesSession(
                     id: branchID,
