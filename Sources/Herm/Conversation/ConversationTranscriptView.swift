@@ -147,6 +147,7 @@ struct ConversationTranscriptView: View, Equatable {
                                         minHeight: fitsTranscriptHeight ? 0 : max(300, viewport.size.height - 16))
                                 }
                                 let defaultBot = botMode.visibleBots.first(where: \.isDefault)
+                                ConversationBranchReturn(model: model)
                                 ForEach(snapshot.rows, id: \.message.id) { descriptor in
                                     let message = descriptor.message
                                     // The activity and reply share one measured row, including when hidden.
@@ -601,6 +602,16 @@ struct ConversationTranscriptView: View, Equatable {
             )
             .equatable()
             .generativeUIMessage(model: model, message: message)
+            .contextMenu {
+                if !isStreaming && !snapshot.isPreview && message.role == .hermes && message.hasBodyText
+                    && message.systemEvent == nil && message.kanbanNotice == nil && !message.isError
+                {
+                    Button("Branch in split") {
+                        guard let current = source.message(for: target), generation == model.sessionResumeGeneration else { return }
+                        Task { await model.branchConversation(from: current, inSplit: true) }
+                    }.disabled(!model.sessionActionsReady)
+                }
+            }
         }
         // Outside the row, so a Bot's step updates never re-evaluate the reply.
         if let turn, turn.isAttached {
