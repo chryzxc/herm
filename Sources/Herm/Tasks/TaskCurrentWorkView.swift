@@ -100,15 +100,15 @@ struct TaskCurrentWorkView: View {
         (try? JSONDecoder().decode([TaskWorkFilter].self, from: pinData)) ?? []
     }
 
-    private var matchingSections: [TaskStatusSection] {
-        let criteria = filter.normalized
+    private var scopedSections: [TaskStatusSection] {
+        let criteria = filter.statusScope
         return sections.compactMap { section in
             let tasks = section.tasks.filter {
                 criteria.matches(
                     title: $0.title, id: gatewayRows?[$0.id]?.original.id ?? $0.id, assignee: $0.assignee,
                     lane: section.lane.rawValue, rank: $0.priority)
             }
-            return tasks.isEmpty ? nil : TaskStatusSection(lane: section.lane, tasks: criteria.ordered(tasks))
+            return tasks.isEmpty ? nil : TaskStatusSection(lane: section.lane, tasks: tasks)
         }
     }
 
@@ -224,11 +224,20 @@ struct TaskCurrentWorkView: View {
     }
 
     private func resultList(wide: Bool, showUpdated: Bool, owners: KanbanBoardPresentation.Snapshot) -> some View {
-        let matches = matchingSections
+        let scope = scopedSections
+        let matches = scope.compactMap { section -> TaskStatusSection? in
+            guard filter.status == nil || filter.status == section.lane.rawValue else { return nil }
+            return TaskStatusSection(lane: section.lane, tasks: filter.ordered(section.tasks))
+        }
         let isFiltered = filter.normalized.hasFilters
         let hasOpenMatches = matches.contains { $0.lane != .done }
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                if scope.count > 1 || (!scope.isEmpty && filter.status != nil) {
+                    TaskStatusBreakdown(sections: scope, filter: $filter) { foldOverrides[$0] = false }
+                        .dockPadding(.horizontal, 8)
+                        .dockPadding(.bottom, 8)
+                }
                 if matches.isEmpty {
                     emptyState(isFiltered: isFiltered)
                         .dockPadding(.vertical, 24)
@@ -472,6 +481,46 @@ struct TaskCurrentWorkView: View {
             .dockFont(.metadata)
             .foregroundStyle(Color.dockSecondaryText)
             .lineLimit(1)
+    }
+}
+
+private struct TaskStatusBreakdown: View {
+    let sections: [TaskStatusSection]
+    @Binding var filter: TaskWorkFilter
+    let reveal: (KanbanLane) -> Void
+
+    var body: some View {
+        let total = sections.reduce(0) { $0 + $1.tasks.count }
+        VStack(alignment: .leading, spacing: 4) {
+            GeometryReader { geometry in
+                let width = max(0, geometry.size.width - CGFloat(sections.count - 1) * 2)
+                HStack(spacing: 2) {
+                    ForEach(sections) { section in
+                        Rectangle().fill(section.lane.color)
+                            .opacity(filter.status == nil || filter.status == section.lane.rawValue ? 1 : 0.35)
+                            .frame(width: width * CGFloat(section.tasks.count) / CGFloat(max(1, total)))
+                    }
+                }
+            }.frame(height: 6).accessibilityHidden(true)
+            DockChipFlow(spacing: 6) {
+                ForEach(sections) { section in
+                    let selected = filter.status == section.lane.rawValue
+                    Button {
+                        if !selected { reveal(section.lane) }
+                        filter.toggleStatus(section.lane.rawValue)
+                    } label: {
+                        HStack(spacing: 4) {
+                            DockIcon(section.lane.icon, size: 13, color: section.lane.color)
+                            Text(section.title).underline(selected)
+                            Text(section.tasks.count.formatted()).monospacedDigit().fontWeight(.semibold)
+                        }.dockFont(.body).fixedSize().frame(minHeight: 24).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.dockHover)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .help(selected ? "Show all statuses" : "Only show \(section.title)")
+                }
+            }
+        }
     }
 }
 

@@ -277,6 +277,8 @@ Hover over toolbar icons for their action names. In Issues, the paired bubbles o
 
 **Calendar** puts scheduled runs and active Kanban work beside optional Mac events and reminders. Select a day to plan it in chat.
 
+In **Tasks → Current work**, the bar shows how matching tasks are distributed. Select **Blocked** to see just the blockers. Select it again to return to the same search, owner, priority and sort order.
+
 | Tasks grouped by status | Calendar in Week view |
 | --- | --- |
 | ![Current work with the active step and its owner](docs/media/tasks.webp) | ![Scheduled agent runs and a day agenda](docs/media/workspace-week.webp) |
