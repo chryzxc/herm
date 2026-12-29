@@ -424,7 +424,8 @@ struct DockPopover: View {
             ) {
                 DockActionPalette(
                     panes: commandPanes, repositoryAvailable: activeSessionRepositoryPath != nil,
-                    custom: visibleActions, terminalAvailable: localActionsAllowed && richHostRouter.terminal != nil
+                    custom: visibleActions, terminalAvailable: localActionsAllowed && richHostRouter.terminal != nil,
+                    openWork: { navigatorCommands(in: $0) }
                 ) {
                     command in
                     runDockAction(command)

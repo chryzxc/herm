@@ -2644,6 +2644,10 @@ No percentages, invented timelines, or resource meters are shown.
 
 ### Navigation sidebar
 
+Command Center lists Open work from the current layout before actions. Match exact
+titles first. Arrows and hover change the scope preview only; Return activates the
+highlighted result. Do not index browser history, transcript text or closed tabs.
+
 The desktop shell lays out the Chats list, current page, and session inspector in
 the window's SwiftUI host. It commits final widths immediately when visibility
 changes. The narrow divider has a wider grab area and can be adjusted with VoiceOver.
