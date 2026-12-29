@@ -484,7 +484,10 @@ extension DockPopover {
                     DockWorkspaceSplit(
                         leading: desktopLeadingPanel.equatable().background(
                             WorkspaceRegion(kind: .list, visible: !isNarrowLayout && showsChatsPanel && !hidesChatList)),
-                        trailing: desktopTrailingWorkspace.background(WorkspaceRegion(kind: .content)),
+                        trailing: desktopTrailingWorkspace.background(
+                            WorkspaceRegion(
+                                kind: .content,
+                                visible: !isInspectorVisibleForDesktopWorkspace || (!isNarrowLayout && !isInspectorMaximizedForLayout))),
                         leadingFraction: DesktopWorkspaceFractions.queue,
                         minimumLeadingWidth: 300,
                         minimumTrailingWidth: desktopTrailingMinimumWidth,
@@ -558,6 +561,7 @@ extension DockPopover {
         AnyView(WorkspaceNavigator(
             panes: commandPanes, primary: workspaceModel, gateways: gatewayWorkspaces, projects: workspaceStore,
             canSplit: !isNarrowLayout, hideInspector: { if inspectorPanelIsVisible { toggleInspectorPanel() } },
+            revealTool: { showSessionRailInspector($0, conversation: commandPanes.commandConversation) },
             reveal: revealNavigatorPreview, close: close))
     }
 

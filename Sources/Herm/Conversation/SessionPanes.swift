@@ -42,7 +42,7 @@ extension SessionPaneDrag {
 extension QuickDestination {
     var navigatorKey: NavigatorLayout.Key? {
         guard groupRoomID == nil, let sessionID, !sessionID.isEmpty else { return nil }
-        return .init(gateway: gatewayID, profile: profileID, session: sessionID)
+        return .init(gateway: gatewayID, profile: profileID ?? "default", session: sessionID)
     }
 
     // ponytail: rooms ride the session-keyed tab model behind an id prefix; give tabs a

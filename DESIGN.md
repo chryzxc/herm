@@ -5302,7 +5302,8 @@ Workspace overview groups loaded chats by gateway identity. Filter by state,
 host, reported model or a mounted branch; follow the current project and chat
 back to its open preview. Recent destinations keep their original gateway.
 Drag one tile onto another to compare them without acknowledging unread replies,
-or select tiles in their menus and choose a fitting column diagram. Existing
+or select tiles in their menus and choose a fitting column diagram. Chat + tool
+pairs the focused session with Timeline or Artifacts when space permits. Existing
 splits offer numbered tab and column targets instead of replacing drafts.
 Restore last layout resolves saved identities against loaded chats only, skipping
 missing or detached chats. It restores no terminal and holds queued prompts.

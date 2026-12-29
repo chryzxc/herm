@@ -225,7 +225,8 @@ private struct SessionPaneColumns<Content: View>: View {
             }
             .overlay(alignment: .trailing) {
                 if target != nil, zone > 0 {
-                    SessionPaneDropHint(title: "New column \(slots.count + 1)", icon: .columnsPlusRight, isActive: isNewColumnTarget)
+                    SessionPaneDropHint(
+                        title: "New column \(slots.count + 1)", icon: .columnsPlusRight, isActive: isNewColumnTarget)
                         .padding(.top, headerHeight)
                         .frame(width: (widths.last ?? 0) * zone)
                 }
@@ -297,6 +298,8 @@ private struct SessionPaneColumns<Content: View>: View {
                         if locked != nil {
                             Button("Unlock width") {
                                 columnFractions = fractions
+                                store.columnShares = fractions
+                                store.rememberLayout()
                                 locked = nil
                             }
                         }

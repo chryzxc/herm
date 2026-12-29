@@ -7,6 +7,7 @@ struct WorkspaceNavigator: View {
     let projects: WorkspaceStore
     let canSplit: Bool
     let hideInspector: () -> Void
+    let revealTool: (SessionInspector.Section) -> Void
     let reveal: (UUID) -> Void
     let close: () -> Void
 
@@ -44,7 +45,7 @@ struct WorkspaceNavigator: View {
                 guard !session.isHidden, let key = drag.destination.navigatorKey, seen.insert(key).inserted else { return nil }
                 let workspace = live.first {
                     $0.secondaryGatewaySettings?.id == key.gateway && $0.navigationSessionID == key.session
-                        && $0.sessionProfileID == key.profile
+                        && ($0.sessionProfileID ?? "default") == key.profile
                 }?.sessionWorkspace
                 let path = workspace?.repositoryPath ?? (gateway == nil ? projects.projectPathsBySessionID[session.id] : nil)
                 let project = gateway?.project(for: session)?.name ?? path.map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -68,7 +69,7 @@ struct WorkspaceNavigator: View {
 
     var body: some View {
         let all = rows
-        let visible = all.filter(matches)
+        let visible = all.filter { matches($0) }
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Workspace overview").dockFont(.pageTitle, weight: .semibold)
@@ -84,7 +85,7 @@ struct WorkspaceNavigator: View {
                 DockSearchField(placeholder: "Search chats, projects or hosts", text: $query, onEscape: close)
                 filter("State", values: all.map(\.state), selection: $state)
                 hostFilter(all)
-                filter("Branch", values: all.filter { host == nil || hostID($0) == host }.compactMap(\.branch), selection: $branch)
+                branchFilter(all)
                 filter("Model", values: all.compactMap { $0.session.modelName }, selection: $model)
             }
             let recent = panes.recentChats.compactMap { key in all.first { $0.id == key } }
@@ -113,10 +114,17 @@ struct WorkspaceNavigator: View {
     }
 
     private func coverage(_ rows: [Row]) -> String {
-        let remote = rows.filter { $0.id.gateway != nil }.count
-        let total = primary.sessionHistoryLastTotal.map { String(max(rows.count, $0 + remote)) } ?? "unknown"
-        let branchCount = rows.filter { $0.branch != nil }.count
-        return "\(rows.count) loaded / \(total) total · \(branchCount) with branch"
+        let scoped = rows.filter { host == nil || hostID($0) == host }
+        let local = scoped.filter { $0.id.gateway == nil }.count
+        let remote = scoped.count - local
+        let includesPrimary = host == nil || host == primary.gatewaySettings.id
+        let partial = gateways.workspaces.contains { gateway in
+            (host == nil || host == gateway.id) && gateway.hasOlderSidebarSessions(profileID: nil)
+        }
+        let base: Int? = includesPrimary ? primary.sessionHistoryLastTotal : 0
+        let total = base.map { String(max(local, $0) + remote) + (partial ? "+" : "") } ?? "unknown"
+        let branchCount = scoped.filter { $0.branch != nil }.count
+        return "\(scoped.count) loaded / \(total) total · \(branchCount) with branch"
     }
 
     @ViewBuilder private func breadcrumbs(_ all: [Row]) -> some View {
@@ -129,7 +137,7 @@ struct WorkspaceNavigator: View {
                 }.buttonStyle(.dockLink)
                 if let name = current.project {
                     Text("/")
-                    Button(name) { host = hostID(current); project = name }.buttonStyle(.dockLink)
+                    Button(name) { host = hostID(current); branch = nil; project = name }.buttonStyle(.dockLink)
                 }
                 Text("/")
                 Button(current.drag.title) { open(current) }.buttonStyle(.dockLink)
@@ -157,8 +165,25 @@ struct WorkspaceNavigator: View {
         }
     }
 
+    @ViewBuilder private func branchFilter(_ all: [Row]) -> some View {
+        let reported = all.filter { $0.branch?.isEmpty == false }
+        if let host {
+            filter("Branch", values: reported.filter { hostID($0) == host }.compactMap(\.branch), selection: $branch)
+        } else if !reported.isEmpty {
+            let hosts = Dictionary(grouping: reported) { hostID($0) }
+            DockMenu {
+                ForEach(hosts.keys.sorted(), id: \.self) { id in
+                    let rows = hosts[id] ?? []
+                    ForEach(Set(rows.compactMap(\.branch)).sorted(), id: \.self) { name in
+                        Button("\(rows.first?.host ?? id) · \(name)") { host = id; branch = name }
+                    }
+                }
+            } label: { Text("Branch").dockFont(.body) }
+        }
+    }
+
     @ViewBuilder private func hostFilter(_ all: [Row]) -> some View {
-        let hosts = Dictionary(grouping: all, by: hostID)
+        let hosts = Dictionary(grouping: all) { hostID($0) }
         if let host {
             Button("\(hosts[host]?.first?.host ?? "Host") ×") { self.host = nil; project = nil; branch = nil }
                 .buttonStyle(.dockSecondary).accessibilityLabel("Remove host filter")
@@ -228,6 +253,14 @@ struct WorkspaceNavigator: View {
             }
             Spacer()
             if !selected.isEmpty { Button("Clear selection") { selected = [] }.buttonStyle(.dockSecondary) }
+            else if fits(2), panes.commandConversation?.navigationSessionID != nil {
+                DockMenu {
+                    Button("Chat + Timeline") { revealTool(.timeline); close() }
+                    Button("Chat + Artifacts") { revealTool(.artifacts); close() }
+                } label: {
+                    HStack { NavigatorLayoutGlyph(shares: [0.6, 0.4]); Text("Chat + tool") }
+                }
+            }
         }.dockFont(.metadata)
     }
 
@@ -239,6 +272,10 @@ struct WorkspaceNavigator: View {
     private func install(_ layout: NavigatorLayout, from all: [Row]) {
         let inventory = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.drag.destination) })
         let expected = layout.columns.joined().count
+        guard !layout.resolved(available: Set(inventory.keys)).columns.isEmpty else {
+            notice = "Saved chats are not loaded. Load their gateways or older history and try again."
+            return
+        }
         hideInspector()
         let count = panes.install(layout, inventory: inventory)
         if count == expected && count > 0 { close() }
