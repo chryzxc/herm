@@ -93,7 +93,11 @@ struct SavedPromptLibrary: View {
                         .disabled(plan.markdown == nil)
                 }
             }
-            .onChange(of: model.profileScopeID) { planning = false; plan = BranchPlan() }
+            .onChange(of: model.profileScopeID) {
+                planning = false
+                playground = false
+                plan = BranchPlan()
+            }
     }
 
     private var textTemplates: [PromptTemplateText] {

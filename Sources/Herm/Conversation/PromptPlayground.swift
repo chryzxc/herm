@@ -28,7 +28,7 @@ struct PromptPlayground: View {
     let runs: [PromptRun]
     @State private var templateID: UUID?
     @State private var context = ""
-    @State private var exact = false
+    @State private var exact = true
     @State private var left: UUID?
     @State private var right: UUID?
     @State private var leftModel = ""
@@ -62,10 +62,14 @@ struct PromptPlayground: View {
                 }
             }
         }
-        .onChange(of: exact ? preview : nil) { left = nil; right = nil }
+        .onChange(of: exact ? preview : nil) {
+            left = nil
+            right = nil
+        }
     }
 
-    private func slot(_ name: String, model: Binding<String>, selection: Binding<UUID?>, excluding: UUID?) -> some View {
+    private func slot(_ name: String, model: Binding<String>, selection: Binding<UUID?>, excluding: UUID?) -> some View
+    {
         let choices = PromptRun.matches(runs, input: exact ? preview : nil, model: model.wrappedValue)
         return VStack(alignment: .leading, spacing: 8) {
             Picker("Model \(name)", selection: model) {
