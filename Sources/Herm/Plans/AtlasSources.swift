@@ -98,10 +98,19 @@ struct AtlasSources {
     }
 
     mutating func remove(_ id: UUID) {
+        // Keep the underlying session reference for any cards that still link back to it.
+        if let session = sessions[id] {
+            for (child, parent) in origins where parent == id {
+                sourceChats[child] = session
+            }
+        }
         board.remove(id)
+        sourceChats[id] = nil
         sessions[id] = nil
         outputs[id] = nil
         messages[id] = nil
         origins[id] = nil
     }
+
+    private(set) var sourceChats: [UUID: HermesSession] = [:]
 }
