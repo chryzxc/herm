@@ -68,7 +68,9 @@ struct ChatComposerView: View {
         let suggestion = followUp?.request == request ? followUp : nil
         composerContent(suggestion: suggestion)
             .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: model.pendingImages.map(\.id))
-            .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: model.currentSessionQueuedPrompts.map(\.id))
+            .animation(
+                DockMotion.disclosure(reduceMotion: reduceMotion), value: model.currentSessionQueuedPrompts.map(\.id)
+            )
             .popover(item: $queueEdit) { LocalPromptEditor(model: model, edit: $0) }
             .onChange(of: model.composerDraftKey) { _, _ in
                 lostTurnConfirmation = nil
@@ -191,10 +193,13 @@ struct ChatComposerView: View {
                     let composerText = composer
                     historyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                         let editingModifiers: NSEvent.ModifierFlags = [.shift, .command, .option, .control]
-                        if event.keyCode == 126, event.modifierFlags.intersection(editingModifiers) == [.command, .option],
+                        if event.keyCode == 126,
+                            event.modifierFlags.intersection(editingModifiers) == [.command, .option],
                             !event.isARepeat, dockModel.isComposerEditing, composerText.atQueueEditBoundary,
                             event.window?.firstResponder === composerText.inputView,
-                            !HermCommand.all.contains(where: { $0.key == .upArrow && $0.modifiers == [.command, .option] }),
+                            !HermCommand.all.contains(where: {
+                                $0.key == .upArrow && $0.modifiers == [.command, .option]
+                            }),
                             let last = dockModel.currentSessionQueuedPrompts.last
                         {
                             queueEdit = LocalPromptEdit(last)
@@ -416,11 +421,15 @@ struct ChatComposerView: View {
                                         promptLink = link
                                         return true
                                     }
-                                    if !NSEvent.modifierFlags.contains(.shift), model.stageLargePaste(onConvert: { id, text in
-                                        convertedPaste = ComposerPasteRecovery(
-                                            id: id, text: String(text.prefix(131073)), draft: composer.text,
-                                            caret: composer.inputView?.selectedRange().location ?? contextCaret)
-                                    }) { return true }
+                                    if !NSEvent.modifierFlags.contains(.shift),
+                                        model.stageLargePaste(onConvert: { id, text in
+                                            convertedPaste = ComposerPasteRecovery(
+                                                id: id, text: String(text.prefix(131073)), draft: composer.text,
+                                                caret: composer.inputView?.selectedRange().location ?? contextCaret)
+                                        })
+                                    {
+                                        return true
+                                    }
                                     return model.pasteImageFromPasteboard()
                                 },
                                 onFocusChanged: { focused in
@@ -487,10 +496,13 @@ struct ChatComposerView: View {
                     }
 
                     if let index = composer.historyIndex { ComposerRecallPreview(model: model, index: index) }
-                    if let paste = convertedPaste, let context = model.attachedContexts.first(where: { $0.id == paste.id }) {
+                    if let paste = convertedPaste,
+                        let context = model.attachedContexts.first(where: { $0.id == paste.id })
+                    {
                         ConvertedPastePreview(paste: paste, unchanged: paste.draft == composer.text) {
                             guard composer.text == paste.draft, let insertion = paste.insertion,
-                                model.attachedContexts.contains(where: { $0.id == paste.id }) else { return }
+                                model.attachedContexts.contains(where: { $0.id == paste.id })
+                            else { return }
                             composer.pendingCaret = insertion.caret
                             composer.text = insertion.text
                             model.removeAttachedContext(context)
@@ -502,7 +514,9 @@ struct ChatComposerView: View {
                     if model.pendingImages.count > 1 {
                         HStack {
                             Button(galleryOpen ? "Collapse images" : "Gallery (\(model.pendingImages.count))") {
-                                withAnimation(DockMotion.disclosure(reduceMotion: reduceMotion)) { galleryOpen.toggle() }
+                                withAnimation(DockMotion.disclosure(reduceMotion: reduceMotion)) {
+                                    galleryOpen.toggle()
+                                }
                             }.buttonStyle(.dockSecondary)
                             if !galleryOpen {
                                 HStack(spacing: -12) {
@@ -514,13 +528,17 @@ struct ChatComposerView: View {
                             }
                         }
                     }
-                    if !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty || !model.attachedContexts.isEmpty {
-                        Text("Herm → \(model.gatewaySettings.name) · \(model.sessionProfileID ?? model.profileScopeID ?? "Launch profile")")
-                            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                    if !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty || !model.attachedContexts.isEmpty
+                    {
+                        Text(
+                            "Herm → \(model.gatewaySettings.name) · \(model.sessionProfileID ?? model.profileScopeID ?? "Launch profile")"
+                        )
+                        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     }
                     if !model.pendingImages.isEmpty {
                         if composer.text.isEmpty, model.pendingPDFURLs.isEmpty, model.attachedContexts.isEmpty,
-                            model.replyQuote == nil, requiredContext == nil, !dictation.isRecording {
+                            model.replyQuote == nil, requiredContext == nil, !dictation.isRecording
+                        {
                             ImageDraftOptions { prompt in
                                 guard composer.text.isEmpty, !model.pendingImages.isEmpty else { return }
                                 composer.text = prompt
@@ -570,8 +588,10 @@ struct ChatComposerView: View {
                                         } label: {
                                             HStack(spacing: 7) {
                                                 DockIcon(.chatCircleText).foregroundStyle(Color.dockAccent)
-                                                Text("\(context.kind.rawValue.capitalized): \(context.title)").dockFont(.body)
-                                                    .lineLimit(1).frame(maxWidth: 240, alignment: .leading)
+                                                Text("\(context.kind.rawValue.capitalized): \(context.title)").dockFont(
+                                                    .body
+                                                )
+                                                .lineLimit(1).frame(maxWidth: 240, alignment: .leading)
                                             }
                                         }
                                         .buttonStyle(.dockCompact)
@@ -1007,17 +1027,21 @@ struct ChatComposerView: View {
         let recipients = selected.isEmpty ? botMode.bots.filter { !$0.isHidden } : selected
         if requiredContext == nil, model.attachedContexts.isEmpty, model.pendingImages.isEmpty,
             model.pendingPDFURLs.isEmpty, selected.count <= 1,
-            let request = ComposerMentionPresentation.botRelayRequest(in: composer.text, profileIDs: recipients.map(\.id)),
+            let request = ComposerMentionPresentation.botRelayRequest(
+                in: composer.text, profileIDs: recipients.map(\.id)),
             let bot = recipients.first(where: { $0.id == request.profileID })
         {
             if !model.hasQueuedOrRedirectingPrompt { return "Send to \(bot.name)" }
-        } else if !selected.isEmpty { return "Review Bot message" }
+        } else if !selected.isEmpty {
+            return "Review Bot message"
+        }
         if model.status == .needsClarification { return "Answer clarification" }
         let count = model.currentSessionQueuedPrompts.count
         if !hasContent && count > 0 { return "Resume" }
         if model.hasQueuedOrRedirectingPrompt || queuesAttachments
-            || (isSteering && (model.status != .working
-                || ComposerSlashCommand(composer.text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil))
+            || (isSteering
+                && (model.status != .working
+                    || ComposerSlashCommand(composer.text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil))
         {
             return count > 0 ? "Queue after \(count)" : "Queue message"
         }
@@ -1214,7 +1238,8 @@ private struct SessionContextRing: View {
         Group {
             if let context = model.sessionContextUsage, context.sessionID == model.sessionID,
                 let capacity = ContextCapacity(used: context.used, window: context.max),
-                model.contextObservations.last.map({ $0.owner == owner }) ?? true {
+                model.contextObservations.last.map({ $0.owner == owner }) ?? true
+            {
                 let trigger = triggerTokens(window: context.max)
                 let percent = capacity.percent
                 let compacting = model.compactingSessionID == model.sessionID
@@ -1322,10 +1347,12 @@ private struct SessionContextRing: View {
             if let details {
                 if details.categories.contains(where: { $0.tokens > 0 }) {
                     usageBar(details, scale: window)
-                    ContextTreemap(contributions: details.categories.map {
-                        ContextContribution(id: $0.id, label: $0.label, tokens: $0.tokens,
-                                            source: "Hermes category: \($0.label) · \($0.id)")
-                    }, tint: segmentColor)
+                    ContextTreemap(
+                        contributions: details.categories.map {
+                            ContextContribution(
+                                id: $0.id, label: $0.label, tokens: $0.tokens,
+                                source: "Hermes category: \($0.label) · \($0.id)")
+                        }, tint: segmentColor)
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(details.categories.enumerated()), id: \.element.id) { index, category in
                             if category.tokens > 0 {
@@ -1352,10 +1379,12 @@ private struct SessionContextRing: View {
             Divider().overlay(Color.dockBorderLight)
             if let files = details?.files, !files.isEmpty {
                 DisclosureGroup("Context files") {
-                    ContextTreemap(contributions: files.filter(\.loaded).map {
-                        ContextContribution(id: $0.id, label: $0.label, tokens: $0.estimatedTokens,
-                                            source: [$0.path, $0.note].compactMap { $0 }.joined(separator: " · "))
-                    }, tint: segmentColor)
+                    ContextTreemap(
+                        contributions: files.filter(\.loaded).map {
+                            ContextContribution(
+                                id: $0.id, label: $0.label, tokens: $0.estimatedTokens,
+                                source: [$0.path, $0.note].compactMap { $0 }.joined(separator: " · "))
+                        }, tint: segmentColor)
                     ForEach(files.filter { !$0.loaded || $0.estimatedTokens <= 0 }) { file in
                         Text("\(file.path) · \(file.note ?? file.status)").textSelection(.enabled)
                     }
@@ -1366,8 +1395,9 @@ private struct SessionContextRing: View {
                 let history = model.contextObservations.filter { $0.owner == owner }
                 if history.isEmpty { Text("No changes observed in this pane.") }
                 ForEach(Array(history.reversed()), id: \.date) { entry in
-                    LabeledContent(entry.date.formatted(date: .abbreviated, time: .standard),
-                                   value: entry.compacted ? "Compacted" : "\(entry.tokens) tokens")
+                    LabeledContent(
+                        entry.date.formatted(date: .abbreviated, time: .standard),
+                        value: entry.compacted ? "Compacted" : "\(entry.tokens) tokens")
                 }
             }
             compactionSection(used: used, window: window, trigger: trigger)
@@ -1588,9 +1618,13 @@ private struct QueuedPromptList: View {
             HStack {
                 LocalOutboxHeading(
                     count: prompts.count, paused: paused, held: prompts.first?.requiresExplicitSend == true,
-                    accepted: model.queuedPromptSessionID.flatMap { model.redirectingPrompts[$0] }?.isQueuedByHermes == true
-                        || model.pendingSessionSends.contains { $0.owner == model.composerDraftKey && $0.isQueuedAtGateway })
-                    .dockFont(.body, weight: .medium).foregroundStyle(Color.dockMetadataText)
+                    accepted: model.queuedPromptSessionID.flatMap { model.redirectingPrompts[$0] }?.isQueuedByHermes
+                        == true
+                        || model.pendingSessionSends.contains {
+                            $0.owner == model.composerDraftKey && $0.isQueuedAtGateway
+                        }
+                )
+                .dockFont(.body, weight: .medium).foregroundStyle(Color.dockMetadataText)
                 Spacer()
                 Button(paused ? "Resume" : "Pause") { model.setLocalPause(!paused) }
                     .buttonStyle(.dockSecondary)
@@ -1690,7 +1724,8 @@ private struct QueuedPromptList: View {
             Publishers.MergeMany(
                 DockModel.change(model.$sessionID), DockModel.change(model.$sessionStorageID),
                 DockModel.change(model.$sessionTranscriptLoadState), DockModel.change(model.$status),
-                DockModel.change(model.$isHermesConnected), DockModel.change(model.$reconcilingGateway),
+                DockModel.changed(model.$isHermesConnected), model.conversationQueueChanges.eraseToAnyPublisher(),
+                DockModel.changed(model.$isSending),
                 DockModel.change(model.$interruptState), DockModel.change(model.$redirectingPrompts),
                 DockModel.change(model.$pendingSessionSends))
         ) { _ in presentationRevision &+= 1 }

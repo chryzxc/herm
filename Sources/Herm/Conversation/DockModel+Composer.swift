@@ -889,7 +889,8 @@ extension DockModel {
     private func drainQueuedPrompt(owner: String, runtimeID: String, resumePausedQueue: Bool = false) {
         guard !hasShutDown, queuedSubmissions[owner] == nil, redirectingPrompts[owner] == nil,
             let index = queuedPrompts.firstIndex(where: {
-                $0.sessionID == owner && (runtimeID != sessionID || ownsLocalPrompt(session: owner, profile: $0.profileID))
+                $0.sessionID == owner
+                    && (runtimeID != sessionID || ownsLocalPrompt(session: owner, profile: $0.profileID))
             })
         else { return }
         guard !isGatewayNetworkOffline else {
@@ -899,7 +900,8 @@ extension DockModel {
         guard secondaryGatewaySettings == nil || isHermesConnected else { return }
         let prompt = queuedPrompts[index]
         guard !prompt.isLocallyPaused,
-            resumePausedQueue || !prompt.requiresExplicitSend else { return }
+            resumePausedQueue || !prompt.requiresExplicitSend
+        else { return }
         let usesSelectedConversation =
             prompt.botRecipient != nil
             || (prompt.images.isEmpty && prompt.pdfURLs.isEmpty && prompt.contexts.isEmpty

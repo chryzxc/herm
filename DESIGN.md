@@ -6101,7 +6101,7 @@ badges reuse the same ancestor status index until the working-tree snapshot chan
 
 ### Artifacts
 
-Open Atlas in the fullscreen header for a temporary board of the active profile's
+Choose Open Map in the fullscreen header for a temporary board of the active profile's
 indexed chats and outputs. The project picker filters the library, not existing
 cards. Drag the background to pan or a card to move it. Ordered selection drives
 clusters, region notes, links, comparison and draft attachments. Solid arrows

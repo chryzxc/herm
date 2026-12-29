@@ -1,7 +1,9 @@
+import Combine
 import SwiftUI
 
 struct SelectedAccountLimit: View {
-    @ObservedObject var control: ControlCenterModel
+    let control: ControlCenterModel
+    @State private var presentationRevision = 0
     let provider: String
 
     private var account: ProviderQuotaSnapshot? {
@@ -14,6 +16,7 @@ struct SelectedAccountLimit: View {
     }
 
     var body: some View {
+        let _ = presentationRevision
         VStack(alignment: .leading, spacing: 2) {
             if let account {
                 Text("Rate limit · \(account.displayName)")
@@ -28,5 +31,10 @@ struct SelectedAccountLimit: View {
                 Text("Rate limit · Reset and last refresh unknown")
             }
         }.dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            .onReceive(
+                Publishers.Merge(
+                    DockModel.changed(control.$providerQuotas), DockModel.changed(control.$hermesActiveCredentialKeys)
+                )
+            ) { presentationRevision &+= 1 }
     }
 }

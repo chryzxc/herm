@@ -1,8 +1,9 @@
+import Combine
 import SwiftUI
 
 struct WorkspaceNavigator: View {
     @ObservedObject var panes: SessionPaneStore
-    @ObservedObject var primary: DockModel
+    let primary: DockModel
     @ObservedObject var gateways: GatewayWorkspaces
     let projects: WorkspaceStore
     let canSplit: Bool
@@ -34,22 +35,48 @@ struct WorkspaceNavigator: View {
     @State private var target: NavigatorLayout.Key?
     @State private var notice = ""
 
+    @State private var presentationRevision = 0
+
+    private var liveConversations: [DockModel] {
+        let mounted = panes.panels.compactMap { panes.workspaceConversation(for: $0) ?? $0.chat.conversation }
+        return mounted.isEmpty ? [panes.runtime ?? primary] : mounted
+    }
+
+    private var navigatorChanges: AnyPublisher<Void, Never> {
+        var changes = [
+            DockModel.changed(primary.$sessions), DockModel.changed(primary.$pinnedSessions),
+            primary.sessionHistoryTotalChanges.eraseToAnyPublisher(), DockModel.changed(projects.$tasks),
+        ]
+        for chat in liveConversations {
+            changes += [
+                DockModel.changed(chat.$sessionID), DockModel.changed(chat.$sessionStorageID),
+                DockModel.changed(chat.$sessionProfileID), DockModel.changed(chat.$profileScopeID),
+                DockModel.changed(chat.$sessionWorkspace),
+            ]
+        }
+        return Publishers.MergeMany(changes).eraseToAnyPublisher()
+    }
+
     private var rows: [Row] {
         var seen = Set<NavigatorLayout.Key>()
-        let mounted = panes.panels.compactMap { panes.workspaceConversation(for: $0) ?? $0.chat.conversation }
-        let live = mounted.isEmpty ? [panes.runtime ?? primary] : mounted
+        let live = liveConversations
         func collect(_ sessions: [HermesSession], gateway: SecondaryGatewayWorkspace?) -> [Row] {
             let name = gateway?.settings.name ?? primary.gatewaySettings.name
             return sessions.compactMap { session in
                 let drag = SessionPaneDrag(session: session, gatewayID: gateway?.id)
-                guard !session.isHidden, let key = drag.destination.navigatorKey, seen.insert(key).inserted else { return nil }
+                guard !session.isHidden, let key = drag.destination.navigatorKey, seen.insert(key).inserted else {
+                    return nil
+                }
                 let workspace = live.first {
                     $0.secondaryGatewaySettings?.id == key.gateway && $0.navigationSessionID == key.session
                         && ($0.sessionProfileID ?? "default") == key.profile
                 }?.sessionWorkspace
-                let path = workspace?.repositoryPath ?? (gateway == nil ? projects.projectPathsBySessionID[session.id] : nil)
-                let project = gateway?.project(for: session)?.name ?? path.map { URL(fileURLWithPath: $0).lastPathComponent }
-                return Row(id: key, drag: drag, host: name, session: session, project: project, branch: workspace?.branch)
+                let path =
+                    workspace?.repositoryPath ?? (gateway == nil ? projects.projectPathsBySessionID[session.id] : nil)
+                let project =
+                    gateway?.project(for: session)?.name ?? path.map { URL(fileURLWithPath: $0).lastPathComponent }
+                return Row(
+                    id: key, drag: drag, host: name, session: session, project: project, branch: workspace?.branch)
             }
         }
         var result = collect(primary.sessions + primary.pinnedSessions, gateway: nil)
@@ -63,11 +90,13 @@ struct WorkspaceNavigator: View {
         (state == nil || state == row.state) && (host == nil || host == hostID(row))
             && (branch == nil || branch == row.branch) && (project == nil || project == row.project)
             && (model == nil || model == row.session.modelName)
-            && (query.isEmpty || [row.host, row.project, row.drag.title, row.branch, row.session.modelName]
-                .compactMap { $0 }.contains { $0.localizedCaseInsensitiveContains(query) })
+            && (query.isEmpty
+                || [row.host, row.project, row.drag.title, row.branch, row.session.modelName]
+                    .compactMap { $0 }.contains { $0.localizedCaseInsensitiveContains(query) })
     }
 
     var body: some View {
+        let _ = presentationRevision
         let all = rows
         let visible = all.filter { matches($0) }
         VStack(alignment: .leading, spacing: 10) {
@@ -111,6 +140,7 @@ struct WorkspaceNavigator: View {
         .dockPadding(14)
         .frame(width: min(730, max(360, (NSScreen.main?.visibleFrame.width ?? 780) - 120)), height: 510)
         .onExitCommand(perform: close)
+        .onReceive(navigatorChanges) { presentationRevision &+= 1 }
     }
 
     private func coverage(_ rows: [Row]) -> String {
@@ -137,15 +167,24 @@ struct WorkspaceNavigator: View {
                 }.buttonStyle(.dockLink)
                 if let name = current.project {
                     Text("/")
-                    Button(name) { host = hostID(current); branch = nil; project = name }.buttonStyle(.dockLink)
+                    Button(name) {
+                        host = hostID(current)
+                        branch = nil
+                        project = name
+                    }.buttonStyle(.dockLink)
                 }
                 Text("/")
                 Button(current.drag.title) { open(current) }.buttonStyle(.dockLink)
                 if let conversation = panes.commandConversation {
                     let workspace = SessionMessageTabs.shared.workspace(WorkspaceIdentity.session(conversation))
-                    if let tab = workspace.tabs.first(where: { $0.id == workspace.selection }), let name = tab.content.navigatorTitle {
+                    if let tab = workspace.tabs.first(where: { $0.id == workspace.selection }),
+                        let name = tab.content.navigatorTitle
+                    {
                         Text("/")
-                        Button(name) { reveal(tab.id); close() }.buttonStyle(.dockLink)
+                        Button(name) {
+                            reveal(tab.id)
+                            close()
+                        }.buttonStyle(.dockLink)
                     }
                 }
                 if project != nil { Button("Clear project") { project = nil }.buttonStyle(.dockSecondary) }
@@ -161,7 +200,9 @@ struct WorkspaceNavigator: View {
         } else if !options.isEmpty {
             DockMenu {
                 ForEach(options, id: \.self) { value in Button(value) { selection.wrappedValue = value } }
-            } label: { Text(title).dockFont(.body) }
+            } label: {
+                Text(title).dockFont(.body)
+            }
         }
     }
 
@@ -175,48 +216,72 @@ struct WorkspaceNavigator: View {
                 ForEach(hosts.keys.sorted(), id: \.self) { id in
                     let rows = hosts[id] ?? []
                     ForEach(Set(rows.compactMap(\.branch)).sorted(), id: \.self) { name in
-                        Button("\(rows.first?.host ?? id) · \(name)") { host = id; branch = name }
+                        Button("\(rows.first?.host ?? id) · \(name)") {
+                            host = id
+                            branch = name
+                        }
                     }
                 }
-            } label: { Text("Branch").dockFont(.body) }
+            } label: {
+                Text("Branch").dockFont(.body)
+            }
         }
     }
 
     @ViewBuilder private func hostFilter(_ all: [Row]) -> some View {
         let hosts = Dictionary(grouping: all) { hostID($0) }
         if let host {
-            Button("\(hosts[host]?.first?.host ?? "Host") ×") { self.host = nil; project = nil; branch = nil }
-                .buttonStyle(.dockSecondary).accessibilityLabel("Remove host filter")
+            Button("\(hosts[host]?.first?.host ?? "Host") ×") {
+                self.host = nil
+                project = nil
+                branch = nil
+            }
+            .buttonStyle(.dockSecondary).accessibilityLabel("Remove host filter")
         } else {
             DockMenu {
                 ForEach(hosts.keys.sorted(), id: \.self) { id in
-                    Button(hosts[id]?.first?.host ?? id) { host = id; branch = nil }
+                    Button(hosts[id]?.first?.host ?? id) {
+                        host = id
+                        branch = nil
+                    }
                 }
-            } label: { Text("Host").dockFont(.body) }
+            } label: {
+                Text("Host").dockFont(.body)
+            }
         }
     }
 
     private func card(_ row: Row, all: [Row]) -> some View {
-        Button { open(row) } label: {
+        Button {
+            open(row)
+        } label: {
             NavigatorTile(
                 title: row.drag.title, host: row.host, project: row.project,
                 status: target == row.id ? "Split beside" : row.state,
                 metadata: row.metadata, preview: row.session.displayPreview
-            ).dockCard(padding: 0, isActive: target == row.id || selected.contains(row.id) || row.id == panes.currentChat?.navigatorKey)
+            ).dockCard(
+                padding: 0,
+                isActive: target == row.id || selected.contains(row.id) || row.id == panes.currentChat?.navigatorKey)
         }
         .buttonStyle(.dockHover)
         .draggable(row.drag)
         .dropDestination(for: SessionPaneDrag.self) { items, _ in
             guard let drag = items.first, let source = all.first(where: { $0.drag == drag }),
-                source.id != row.id, fits(2), panes.panels.isEmpty else { return false }
+                source.id != row.id, fits(2), panes.panels.isEmpty
+            else { return false }
             split([row.id, source.id], shares: [0.5, 0.5], all: all)
             return true
-        } isTargeted: { inside in target = inside && fits(2) && panes.panels.isEmpty ? row.id : nil }
+        } isTargeted: { inside in
+            target = inside && fits(2) && panes.panels.isEmpty ? row.id : nil
+        }
         .contextMenu {
             if panes.panels.isEmpty, fits(2) {
                 Button(selected.contains(row.id) ? "Remove from split" : "Select for split") {
-                    if selected.contains(row.id) { selected.removeAll { $0 == row.id } }
-                    else if selected.count < 3 { selected.append(row.id) }
+                    if selected.contains(row.id) {
+                        selected.removeAll { $0 == row.id }
+                    } else if selected.count < 3 {
+                        selected.append(row.id)
+                    }
                 }
             }
             if !panes.projectedSessionIDs.contains(row.drag.destination.paneID ?? "") {
@@ -231,34 +296,51 @@ struct WorkspaceNavigator: View {
 
     private func fits(_ count: Int) -> Bool {
         canSplit && count <= SessionPaneStore.maxColumns
-            && panes.rowWidth >= CGFloat(count) * SessionPaneStore.minColumnWidth + CGFloat(count - 1) * DockLayout.paneDivider
+            && panes.rowWidth >= CGFloat(count) * SessionPaneStore.minColumnWidth + CGFloat(count - 1)
+                * DockLayout.paneDivider
     }
 
     private func layoutPicker(_ all: [Row]) -> some View {
         HStack {
-            if !panes.panels.isEmpty { Text("Open a chat or use its menu to dock it in a column.") }
-            else if !fits(2) { Text("Widen the chat area to split conversations.") }
-            else if selected.count < 2 { Text("Drag a chat onto another to split, or select chats from their menus.") }
-            else {
+            if !panes.panels.isEmpty {
+                Text("Open a chat or use its menu to dock it in a column.")
+            } else if !fits(2) {
+                Text("Widen the chat area to split conversations.")
+            } else if selected.count < 2 {
+                Text("Drag a chat onto another to split, or select chats from their menus.")
+            } else {
                 Text("\(selected.count) selected")
                 let equal = Array(repeating: CGFloat(1) / CGFloat(selected.count), count: selected.count)
-                let options: [[CGFloat]] = selected.count == 2 && panes.rowWidth >= 701
+                let options: [[CGFloat]] =
+                    selected.count == 2 && panes.rowWidth >= 701
                     ? [equal, [0.4, 0.6], [0.6, 0.4]] : [equal]
                 ForEach(options.indices, id: \.self) { i in
-                    Button { split(selected, shares: options[i], all: all) } label: {
+                    Button {
+                        split(selected, shares: options[i], all: all)
+                    } label: {
                         NavigatorLayoutGlyph(shares: options[i])
                     }.buttonStyle(.dockSecondary).disabled(!fits(selected.count))
                         .accessibilityLabel(["Equal columns", "Wider right column", "Wider left column"][i])
                 }
             }
             Spacer()
-            if !selected.isEmpty { Button("Clear selection") { selected = [] }.buttonStyle(.dockSecondary) }
-            else if fits(2), panes.commandConversation?.navigationSessionID != nil {
+            if !selected.isEmpty {
+                Button("Clear selection") { selected = [] }.buttonStyle(.dockSecondary)
+            } else if fits(2), panes.commandConversation?.navigationSessionID != nil {
                 DockMenu {
-                    Button("Chat + Timeline") { revealTool(.timeline); close() }
-                    Button("Chat + Artifacts") { revealTool(.artifacts); close() }
+                    Button("Chat + Timeline") {
+                        revealTool(.timeline)
+                        close()
+                    }
+                    Button("Chat + Artifacts") {
+                        revealTool(.artifacts)
+                        close()
+                    }
                 } label: {
-                    HStack { NavigatorLayoutGlyph(shares: [0.6, 0.4]); Text("Chat + tool") }
+                    HStack {
+                        NavigatorLayoutGlyph(shares: [0.6, 0.4])
+                        Text("Chat + tool")
+                    }
                 }
             }
         }.dockFont(.metadata)
@@ -278,8 +360,11 @@ struct WorkspaceNavigator: View {
         }
         hideInspector()
         let count = panes.install(layout, inventory: inventory)
-        if count == expected && count > 0 { close() }
-        else { notice = "Skipped \(expected - count) chats: not loaded, unavailable or open in another window." }
+        if count == expected && count > 0 {
+            close()
+        } else {
+            notice = "Skipped \(expected - count) chats: not loaded, unavailable or open in another window."
+        }
     }
 
     private func dock(_ row: Row, _ target: SessionPaneTarget) {

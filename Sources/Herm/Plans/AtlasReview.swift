@@ -171,7 +171,7 @@ extension AtlasWorkspace {
                 }
             }.padding(12)
         } else {
-            Text("Select two cards on the Atlas or Shelf to compare them in order.")
+            Text("Select two cards on the map or shelf to compare them in order.")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

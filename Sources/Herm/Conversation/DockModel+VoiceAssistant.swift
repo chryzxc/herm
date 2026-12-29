@@ -27,8 +27,9 @@ extension DockModel {
         alert.addButton(withTitle: "Send speech without screen context")
         alert.addButton(withTitle: "Include selected sources")
         let title = NSButton(checkboxWithTitle: "Window title", target: nil, action: nil)
-        let body = NSButton(checkboxWithTitle: context.selection?.isEmpty == false ? "Selected text" : "Visible text",
-                            target: nil, action: nil)
+        let body = NSButton(
+            checkboxWithTitle: context.selection?.isEmpty == false ? "Selected text" : "Visible text",
+            target: nil, action: nil)
         let image = NSButton(checkboxWithTitle: "Window screenshot", target: nil, action: nil)
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -44,7 +45,10 @@ extension DockModel {
         }
         var shared = context
         if title.state != .on { shared.windowTitle = nil }
-        if body.state != .on { shared.selection = nil; shared.visibleText = nil }
+        if body.state != .on {
+            shared.selection = nil
+            shared.visibleText = nil
+        }
         return (extras, shared, image.state == .on ? jpeg : nil)
     }
 

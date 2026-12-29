@@ -399,7 +399,6 @@ final class ConversationTranscriptSource: ObservableObject {
         observe(model.conversationQueueChanges.prepend(()))
         observe(model.$queuedPrompts)
         observe(model.$isHermesConnected)
-        observe(model.$reconcilingGateway)
         observe(model.$messagePinsSupported)
         observe(model.$pinnedMessages)
         observe(model.$storedMessageReferences)
@@ -494,6 +493,7 @@ final class ConversationTranscriptSource: ObservableObject {
     func resume() {
         isActive = true
         model.visibleTranscriptCoordinators.add(coordinator)
+        model.paneVisibilityChanges.send()
         if model.streamingText.presentationSuspended {
             model.streamingText.presentationSuspended = false
             if !model.streamingMessagePendingPresentationDelta.isEmpty { model.flushStreamingMessage() }
@@ -515,6 +515,7 @@ final class ConversationTranscriptSource: ObservableObject {
     func suspend() {
         isActive = false
         model.visibleTranscriptCoordinators.remove(coordinator)
+        model.paneVisibilityChanges.send()
         if model.visibleTranscriptCoordinators.allObjects.isEmpty {
             model.streamingText.presentationSuspended = true
         }

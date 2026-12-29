@@ -398,8 +398,11 @@ extension DockModel {
     }
 
     var recallableMessages: [ChatMessage] {
-        messages.filter { $0.role == .user && (!$0.recallText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || $0.hasImages || !$0.attachmentURLs.isEmpty || $0.recall != nil) }
+        messages.filter {
+            $0.role == .user
+                && (!$0.recallText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || $0.hasImages || !$0.attachmentURLs.isEmpty || $0.recall != nil)
+        }
     }
 
     var userPromptHistory: [String] { recallableMessages.map(\.recallText) }

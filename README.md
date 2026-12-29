@@ -37,7 +37,7 @@ Herm keeps visible workspace and notch animations moving on battery and while yo
 
 ## Follow work across chats, plans and files
 
-Open **Artifacts** in full screen and choose **Open Atlas**. Arrange conversations, outputs and sources on a temporary board. Select a quote and a finding in order to link them, or compare two revisions before drafting feedback. Solid links show recorded relationships; dashed links are yours.
+Open **Artifacts** in full screen and choose **Open Map**. Arrange conversations, outputs and sources on a temporary board. Select a quote and a finding in order to link them, or compare two revisions before drafting feedback. Solid links show recorded relationships; dashed links are yours.
 
 ![A field guide conversation branches into a habitat study and a second revision of the field notes. A dashed link connects a survey quote to a finding.](docs/media/artifact-map.webp)
 

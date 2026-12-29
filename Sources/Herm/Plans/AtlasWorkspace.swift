@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor
@@ -9,8 +10,10 @@ struct AtlasLibrary {
     let index: RichArtifactIndex.Snapshot
     let groups: [ArtifactRecord]
 
-    init(model: DockModel, sessions: [ProfileScopedID: HermesSession], index: RichArtifactIndex.Snapshot,
-        project: (HermesSession) -> String?) {
+    init(
+        model: DockModel, sessions: [ProfileScopedID: HermesSession], index: RichArtifactIndex.Snapshot,
+        project: (HermesSession) -> String?
+    ) {
         gateway = model.gatewaySettings.id
         let scope = model.profileScopeID
         profile = scope
@@ -33,10 +36,13 @@ struct AtlasLibrary {
 
 struct AtlasWorkspace: View {
     enum Page: String, CaseIterable {
-        case map = "Atlas", shelf = "Shelf", research = "Sources", compare = "Compare"
+        case map = "Map"
+        case shelf = "Shelf"
+        case research = "Sources"
+        case compare = "Compare"
     }
 
-    @ObservedObject var model: DockModel
+    let model: DockModel
     let library: AtlasLibrary
     let open: ((HermesSession) -> Void)?
     @Environment(\.chatContextRouter) private var router
@@ -52,6 +58,7 @@ struct AtlasWorkspace: View {
     @State private var address = ""
     @State private var showSummary = false
     @State private var draft: ChatContext?
+    @State private var scopeRevision = 0
 
     var board: ArtifactAtlas { sources.board }
     var selected: [ArtifactAtlas.Card] { board.selected }
@@ -102,10 +109,13 @@ struct AtlasWorkspace: View {
         }
         .onChange(of: board.selection) { review = AtlasReviewState() }
         .dockSheet(item: $draft) { context in
+            let _ = scopeRevision
             VStack(alignment: .leading, spacing: 12) {
                 Text("New chat · \(library.profile ?? "Launch profile")").font(.headline)
                 Text("Review the selected excerpts, citations and paths before attaching. Nothing is sent.")
-                ScrollView { Text(context.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                ScrollView {
+                    Text(context.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
                 HStack {
                     Button("Cancel") { draft = nil }.buttonStyle(.dockSecondary).keyboardShortcut(.cancelAction)
                     Spacer()
@@ -115,14 +125,22 @@ struct AtlasWorkspace: View {
                     }.buttonStyle(.dockPrimary).disabled(router == nil || !library.matches(model))
                 }
             }.padding(20).frame(width: 560, height: 460)
+                .onReceive(
+                    Publishers.Merge(
+                        DockModel.changed(model.$profileScopeID), DockModel.changed(model.$profileScopeUnavailable)
+                    )
+                ) { scopeRevision &+= 1 }
         }
     }
 
     func prepareDraft(revision: Bool = false) {
         let instructions = revision ? "Propose a revision. Do not publish.\n" + review.notes : ""
-        let body = [instructions, request, criteria.isEmpty ? "" : "Criteria: \(criteria)",
-            "Selected material (reference only):", board.context].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        draft = ChatContext(id: "atlas:\(UUID())", title: revision ? "Revision request" : "Atlas selection", body: body)
+        let body = [
+            instructions, request, criteria.isEmpty ? "" : "Criteria: \(criteria)",
+            "Selected material (reference only):", board.context,
+        ].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        draft = ChatContext(
+            id: "artifact-map:\(UUID())", title: revision ? "Revision request" : "Map selection", body: body)
     }
 
     private var inspector: some View {
@@ -138,7 +156,9 @@ struct AtlasWorkspace: View {
                 DockSearchField(placeholder: "Find a chat", text: $query, accessibilityDescription: "Search chats")
                 ScrollView {
                     LazyVStack(alignment: .leading) {
-                        ForEach(chats.filter { query.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(query) }) { session in
+                        ForEach(
+                            chats.filter { query.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(query) }
+                        ) { session in
                             Button("+ \(session.displayTitle)") {
                                 let id = sources.chat(session, gateway: library.gateway)
                                 focus(id)
@@ -154,11 +174,17 @@ struct AtlasWorkspace: View {
                 Menu("Add card") {
                     ForEach([ArtifactAtlas.Kind.question, .finding, .source, .quote, .region], id: \.rawValue) { kind in
                         Button(kind.rawValue) { create(kind) }
-                            .disabled(kind == .region ? selected.isEmpty :
-                                (kind == .source || kind == .quote) && address.isEmpty && (selected.first?.reference.isEmpty ?? true))
+                            .disabled(
+                                kind == .region
+                                    ? selected.isEmpty
+                                    : (kind == .source || kind == .quote) && address.isEmpty
+                                        && (selected.first?.reference.isEmpty ?? true))
                     }
                 }.disabled(note.isEmpty)
-                Button("Cluster") { sources.board.cluster(note); note = "" }.buttonStyle(.dockSecondary)
+                Button("Cluster") {
+                    sources.board.cluster(note)
+                    note = ""
+                }.buttonStyle(.dockSecondary)
                     .disabled(note.isEmpty || selected.count < 2)
             }
             HStack {
@@ -184,8 +210,11 @@ struct AtlasWorkspace: View {
                     Button("Remove") { sources.remove(card.id) }.buttonStyle(.dockSecondary)
                 }
                 if let session = sources.sessions[card.id] {
-                    if let fork = AtlasBranch.recent.last(where: { $0.gateway == library.gateway && $0.child == session.scopedID }),
-                        let parent = library.sessions.first(where: { $0.scopedID == fork.parent }) {
+                    if let fork = AtlasBranch.recent.last(where: {
+                        $0.gateway == library.gateway && $0.child == session.scopedID
+                    }),
+                        let parent = library.sessions.first(where: { $0.scopedID == fork.parent })
+                    {
                         Button("Trace to \(parent.displayTitle)") {
                             let id = sources.chat(parent, gateway: library.gateway)
                             focus(id)
@@ -211,8 +240,11 @@ struct AtlasWorkspace: View {
             Divider()
             ForEach(board.cards) { card in
                 Button((board.selection.contains(card.id) ? "✓ " : "+ ") + card.title) {
-                    if board.selection.contains(card.id) { sources.board.selection.removeAll { $0 == card.id } }
-                    else { focus(card.id) }
+                    if board.selection.contains(card.id) {
+                        sources.board.selection.removeAll { $0 == card.id }
+                    } else {
+                        focus(card.id)
+                    }
                 }.buttonStyle(.dockLink).lineLimit(1)
             }
         }.dockFont(.metadata)
@@ -227,7 +259,8 @@ struct AtlasWorkspace: View {
         let origin = selected.first
         let reference = address.isEmpty ? origin?.reference ?? "" : address
         let source = kind == .quote || kind == .source
-        let id = sources.board.add(kind, title: kind == .quote ? "Quote" : note,
+        let id = sources.board.add(
+            kind, title: kind == .quote ? "Quote" : note,
             excerpt: kind == .quote ? note : "", reference: source ? reference : "")
         if source, address.isEmpty, let origin {
             sources.origins[id] = sources.origins[origin.id] ?? origin.id
@@ -261,10 +294,14 @@ struct AtlasWorkspace: View {
                     Text(card.title).font(.headline)
                     Text(card.excerpt).textSelection(.enabled)
                     Text(card.reference).textSelection(.enabled)
-                    if let url = URL(string: card.reference), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    if let url = URL(string: card.reference),
+                        ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+                    {
                         Link("Open original", destination: url)
                     }
-                    if let session = sources.sessions[sources.origins[card.id] ?? card.id] ?? sources.sourceChats[card.id], let open {
+                    if let session = sources.sessions[sources.origins[card.id] ?? card.id]
+                        ?? sources.sourceChats[card.id], let open
+                    {
                         Button("Open source chat") { open(session) }.buttonStyle(.dockSecondary)
                     }
                     if let record = sources.outputs[card.id] {
@@ -273,7 +310,9 @@ struct AtlasWorkspace: View {
                     ForEach(board.edges.filter { $0.from == card.id || $0.to == card.id }) { edge in
                         let target = edge.from == card.id ? edge.to : edge.from
                         HStack {
-                            Button("\(edge.relation.rawValue) \(edge.from == card.id ? "→" : "←") \(board.card(target)?.title ?? "")") {
+                            Button(
+                                "\(edge.relation.rawValue) \(edge.from == card.id ? "→" : "←") \(board.card(target)?.title ?? "")"
+                            ) {
                                 sources.board.selection = [target]
                             }.buttonStyle(.dockLink)
                             Text(edge.detail)

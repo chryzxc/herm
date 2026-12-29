@@ -276,14 +276,14 @@ struct ArtifactsInspectorView: View {
         VStack(alignment: .leading, spacing: 0) {
             if sessionScope == nil {
                 DockPageHeader(
-                    title: atlas == nil ? "Artifacts" : "Conversation Atlas",
+                    title: atlas == nil ? "Artifacts" : "Conversation Map",
                     subtitle: pageSummaryText,
                     onRefresh: atlas == nil ? { refreshID += 1 } : nil,
                     isRefreshing: isLoading,
                     horizontalPadding: contentHorizontalPadding
                 ) {
                     if let atlasProject {
-                        Button(atlas == nil ? "Open Atlas" : "Close Atlas") {
+                        Button(atlas == nil ? "Open Map" : "Close Map") {
                             if atlas != nil {
                                 atlas = nil
                             } else {

@@ -245,9 +245,11 @@ extension DockModel {
             }
             return
         }
-        let approvalID = type == "approval.request" ? eventSessionID.flatMap {
-            pendingApprovalsBySessionID[$0]?.presentation.requestID
-        } : nil
+        let approvalID =
+            type == "approval.request"
+            ? eventSessionID.flatMap {
+                pendingApprovalsBySessionID[$0]?.presentation.requestID
+            } : nil
         if type == "approval.request", !capturePendingApproval(event) { return }
         if settlesTurn, matchesSelection == true {
             currentTurnRuntimeID = nil

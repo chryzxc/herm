@@ -66,7 +66,7 @@
             guard let image = renderer.cgImage,
                 let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
             else { throw CocoaError(.fileWriteUnknown) }
-            let url = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("atlas-\(name).png")
+            let url = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("artifact-map-\(name).png")
             try png.write(to: url)
             print(url.path, image.width, image.height)
         }
