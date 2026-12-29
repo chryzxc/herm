@@ -326,6 +326,26 @@ struct AttentionAnswerTests {
         #expect(controller.state.showingDigest)
     }
 
+    @Test func clarificationCardLeavesTheUnrelatedDraftAlone() async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        defer { model.shutdown() }
+        model.restoreOpenConversationPrompts(
+            from: canonicalSnapshot(kind: "clarify", id: "question"), for: "current")
+        model.draft = "Next request"
+        let url = URL(fileURLWithPath: "/example/other.pdf")
+        model.pendingPDFURLs = [url]
+        #expect(model.respondToClarification("Staging", fromCard: true))
+        try await waitUntil { rpc.pending != nil }
+        let answer = try #require(rpc.requests.first { $0.0 == "clarify.respond" })
+        #expect(answer.1["answer"] as? String == "Staging")
+        rpc.pending?.resume(returning: ["status": "resolved", "prompt_id": "question"])
+        rpc.pending = nil
+        try await waitUntil { !model.isRespondingToClarification }
+        #expect(model.draft == "Next request")
+        #expect(model.pendingPDFURLs == [url])
+    }
+
     @Test func remoteCanonicalSnapshotRestoresAnAnswerableClarification() async throws {
         let rpc = AttentionAnswerRPC()
         let model = makeModel(rpc)
