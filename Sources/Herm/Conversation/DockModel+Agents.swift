@@ -79,7 +79,8 @@ extension DockModel {
         switch type {
         case "subagent.spawn_requested", "subagent.start",
             "subagent.complete", "subagent.completed", "subagent.done", "subagent.finished", "subagent.finish",
-            "subagent.error", "subagent.failed", "subagent.fail", "subagent.interrupt", "subagent.interrupted":
+            "subagent.error", "subagent.failed", "subagent.fail", "subagent.interrupt", "subagent.interrupted",
+            "subagent.cancelled", "subagent.canceled":
             true
         default:
             false
@@ -209,10 +210,10 @@ extension DockModel {
     nonisolated static func isTerminalAgentStatus(_ status: String) -> Bool {
         switch status {
         case "running", "queued", "blocked", "unknown": return false
-        case "complete", "error", "interrupted": return true
+        case "complete", "error", "interrupted", "cancelled": return true
         default:
             switch canonicalAgentStatus(status) {
-            case "complete", "error", "interrupted": return true
+            case "complete", "error", "interrupted", "cancelled": return true
             default: return false
             }
         }
@@ -260,6 +261,7 @@ extension DockModel {
                 "complete"
             case "subagent.error", "subagent.failed", "subagent.fail": "error"
             case "subagent.interrupt", "subagent.interrupted": "interrupted"
+            case "subagent.cancelled", "subagent.canceled": "cancelled"
             default: nil
             }
         let nextStatus = reportedStatus ?? eventStatus
@@ -275,6 +277,7 @@ extension DockModel {
         guard let raw else { return nil }
         let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalized.isEmpty else { return nil }
+        if normalized == "cancelled" || normalized == "canceled" { return "cancelled" }
         if normalized.contains("complete") || normalized.contains("done") || normalized.contains("finish")
             || normalized.contains("success")
         {

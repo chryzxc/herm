@@ -2,6 +2,18 @@ import AppKit
 import Combine
 import SwiftUI
 
+extension ConversationTurnReceipt {
+    init(_ message: ChatMessage, changes: [ConversationChangeSummary.File]) {
+        let tools = message.activity.filter {
+            $0.name != ActiveToolCall.thinkingName && $0.name != ActiveToolCall.compactionName
+        }
+        self.init(
+            duration: message.durationLabel, model: message.responseRoute?.model ?? message.modelName,
+            tools: tools.map(\.name), files: changes.map { DockModel.safeUserDiagnostic($0.path) },
+            tests: TurnOutcomes(tools).tests?.label, tokens: message.tokenCount)
+    }
+}
+
 enum ConversationMessageActionKind: String, CaseIterable, Identifiable {
     case copy
     case readAloud
@@ -471,6 +483,16 @@ struct ConversationMessageRow: View, Equatable {
                         )
                     } else if message.isError {
                         messageMetadata
+                    }
+                    if !isStreamingMessage, message.systemEvent == nil, message.kanbanNotice == nil,
+                        hasMessageMetadata || !changes.isEmpty || !message.activity.isEmpty
+                    {
+                        let receipt = ConversationTurnReceipt(message, changes: changes)
+                        if !receipt.facts.isEmpty {
+                            DisclosureGroup("Turn summary") { receipt.dockPadding(.vertical, 6) }
+                                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                                .transaction { if reduceMotion { $0.animation = nil } }
+                        }
                     }
                 }
                 .onHover { hoverPresentation.isHovering = $0 }

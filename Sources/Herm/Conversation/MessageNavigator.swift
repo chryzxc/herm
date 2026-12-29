@@ -477,6 +477,7 @@ struct MessageNavigatorView: View {
     var showsMap = true
     var isLoadingHistory = false
     var searchHistory: ((MessageNavigatorSearchRequest) async throws -> [MessageNavigatorItem])?
+    var reviewHistory: (() -> Void)?
     let onSelect: (MessageNavigatorItem) -> Void
 
     @State private var selectedTarget: MessageNavigatorTarget?
@@ -631,6 +632,14 @@ struct MessageNavigatorView: View {
                     .onSubmit(selectFirstSearchResult)
                     .onExitCommand { isSearchPresented = false }
                     .accessibilityLabel("Find a message")
+                if let reviewHistory {
+                    Button(action: reviewHistory) {
+                        DockIcon(.clock, size: 14, color: .dockSecondaryText)
+                            .frame(width: 24, height: 24).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.dockHover).help("Time Machine · Browse loaded messages")
+                    .accessibilityLabel("Open Time Machine")
+                }
                 if hasSearchQuery, !searchResults.isEmpty {
                     Text("\(searchResults.count)")
                         .dockFont(.metadata, weight: .medium).monospacedDigit()

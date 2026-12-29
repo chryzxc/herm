@@ -3896,6 +3896,8 @@ percentages or a sequence of stages. Click or drag to move the visible trace
 range and release Live. The map shares the playhead during replay. The trace
 keeps worker scope and the expandable tree in one `dockCard`. Its controls include
 search (⌘F focuses, Esc clears), Fit/Zoom, Next error within the current scope,
+Trace failure for a selected error (links back through unique parent rows;
+an earlier failed sibling is a possible link only when its end precedes the error),
 and a Live toggle (compact button
 with a success-colored dot when on). Live defaults on, keeps the last waterfall
 row (bottom-anchored) and the playhead in view, and turns off on any user wheel or trackpad
@@ -3927,6 +3929,14 @@ speed (0.5–4×), the coverage slot, and the legend. Unnamed delegates are titl
 their goal's first line. Bots and temporary subagents get separate Activity lanes. Bots use `SessionBotParticipants` to include explicitly attributed replies and direct Bot calls across the selected requests; All activity shows unique profile identities from all loaded requests. Chat uses the same author lookup. Plain-text mentions do not establish participation. Transcript-only appearances carry unavailable timing; no inferred delegation links or execution intervals are drawn. Direct dispatches retain exact job/profile/session references.
 
 The on-demand Subagents tab uses one continuous canvas across skins. Separate roster and details with a single hairline. The tab supplies the title. Place the status filter and clock above workers, and Timeline and Expand beside Overview and Activity. Worker rows use the shared list selection treatment, with each worker’s stable identity accent confined to its icon. A worker with a matching profile in the session gateway’s Bot roster uses that Bot’s display name and avatar. The shared Overview and Activity header pairs the selected worker’s title with the matching Bot’s 36pt avatar. Wrap reported profile, model, route and role beneath the title. Use the shared provider mark for recognized model families and a CPU glyph otherwise. Each field exposes its label and full value on hover and to VoiceOver. Pair status glyphs with labels and a one-line result, activity or assignment preview. Run bars share a clock range across all workers, including filtered rows. Omit bars for missing or invalid intervals. Only connected running workers extend to the current time. At 720pt and above, show a scrolling roster beside the selected worker. Narrow layouts stack up to three rows above details. Overview leads with the assignment, followed by the result or latest action and up to three recent events. Align disclosure titles and body text on the same edge. Omit repeated assignment titles and keep worker metadata together. Activity search matches event titles, tools, context, inputs, results and outcomes. Activity shows the full event history along a vertical line with tool and file markers. Expand uses `DockExpandedPage` with a sheet fallback.
+Agent network groups the session’s workers by reported parent or launch call.
+Show up to five recent handoffs with a persistent source and destination only
+when a successful event reports both. The arrow moves once unless Reduce Motion
+is on. Leave unlinked workers separate. Selecting a node opens its
+overview. Keep blocked, failed, cancelled and interrupted distinct. A chat worker
+opens a read-only preview anchored to its step. Its journal can show the recorded
+child conversation only for the exact archive key. Neither preview sends input.
+
 Files in the Subagents journal replaces the roster and detail with a session-wide
 map. Use solid lines for reported writes and dashed lines for reads alone.
 Place shared writes first and keep exact paths distinct. Selection highlights
@@ -4616,6 +4626,10 @@ the menu bare.
 
 ### Bots
 
+The Agents grid’s profile button opens a read-only portrait without switching chats.
+Keep identity, enabled capabilities and the recent session on the card’s gateway.
+Only a current live-session report establishes busy or idle, never a recent timestamp.
+
 Chats owns the only conversation sidebar. Under search, show **Needs you** only for actionable sessions across agents in the current gateway scope. Use the warning token only for the count. Keep the disclosure and All agents scope muted. Align request titles with session titles and show the reason before the small agent avatar and name on the second line. Open the exact owning session. The roster is separate from the scope picker: All agents shows **Agents**, while a single profile keeps its main chat shortcut. The plus action starts a separate session. Keep folders and picker ordering on their owning gateway. Show group chats alongside agents and match scoped rooms by local membership, not remote handles. Never auto-open an agent when the roster refreshes.
 
 In Groups, All gateways shows a collapsible heading for every gateway, including
@@ -4989,6 +5003,18 @@ or bottom of the avatar list during a drag to reach offscreen bots.
 New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
+
+Below a finished reply, Turn summary discloses the reported duration, model,
+tools, changed paths, last test result and token delta. Omit unknown fields and
+the entire disclosure when there is no receipt. Do not infer tests from prose.
+
+The clock in Find a message opens Time Machine. Scrub loaded, finished messages
+in transcript order. The filmstrip uses recorded images or text and output excerpts.
+Compare from here holds one message beside the selected chat, agents, tools, files
+and outputs. Missing fields mean not recorded, not unchanged. Go to turn jumps by
+the original message ID within its owning workspace. Failure traces distinguish
+reported errors and explicit launch dependencies from possible explanations.
+The review never runs commands, reloads file contents or reconstructs snapshots.
 
 File delivery rows use a Download icon and keep Open and Open diff labeled.
 
