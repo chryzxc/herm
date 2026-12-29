@@ -16,7 +16,11 @@ struct WorkflowEdge: Hashable, Sendable {
             let indent = line.prefix(while: { $0 == " " }).count
             let key = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if key.isEmpty { continue }
-            if indent == 0 { jobs = key == "jobs:"; job = nil; continue }
+            if indent == 0 {
+                jobs = key == "jobs:"
+                job = nil
+                continue
+            }
             guard jobs else { continue }
             if indent == 2 {
                 job = key.hasSuffix(":") ? String(key.dropLast()) : nil
@@ -30,7 +34,9 @@ struct WorkflowEdge: Hashable, Sendable {
                 value = String(key.dropFirst(6))
             } else if indent == 6, sequence, key.hasPrefix("- ") {
                 value = String(key.dropFirst(2))
-            } else { continue }
+            } else {
+                continue
+            }
             for token in value.split(separator: ",") {
                 let need = token.trimmingCharacters(in: CharacterSet(charactersIn: " []\"'"))
                 if valid(need) { edges.append(Self(source: source, job: job, needs: need)) }

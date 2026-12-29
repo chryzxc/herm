@@ -15,7 +15,8 @@ extension PullRequestCenterAPI {
             let release = try GitHubRepositoryRelease.parse(row, repository: record.repository)
             guard !Task.isCancelled, !release.tag.contains(".."),
                 release.tag.allSatisfy({ $0.isLetter || $0.isNumber || ".-_".contains($0) }),
-                let comparison = try await client.request(base + "/compare/\(revision)...\(release.tag)") as? [String: Any],
+                let comparison = try await client.request(base + "/compare/\(revision)...\(release.tag)")
+                    as? [String: Any],
                 let status = comparison["status"] as? String, ["ahead", "identical"].contains(status)
             else { return nil }
             return release
@@ -26,15 +27,20 @@ extension PullRequestCenterAPI {
 enum ReviewWorkflowRead {
     static func edges(for record: PullRequestRecord) async -> [WorkflowEdge] {
         guard record.localPath.hasPrefix("/"), let head = record.headRevision,
-            head.count == 40, head.allSatisfy(\.isHexDigit) else { return [] }
-        let listing = await RepositoryService.runGit(path: record.localPath,
+            head.count == 40, head.allSatisfy(\.isHexDigit)
+        else { return [] }
+        let listing = await RepositoryService.runGit(
+            path: record.localPath,
             arguments: ["ls-tree", "--name-only", head + ":.github/workflows"])
         guard listing.exitCode == 0 else { return [] }
         var found: [WorkflowEdge] = []
-        for file in listing.output.split(separator: "\n").prefix(12) where file.hasSuffix(".yaml") || file.hasSuffix(".yml") {
+        for file in listing.output.split(separator: "\n").prefix(12)
+        where file.hasSuffix(".yaml") || file.hasSuffix(".yml") {
             guard !Task.isCancelled, !file.contains("/") else { return [] }
-            let blob = await RepositoryService.runGit(path: record.localPath,
-                arguments: ["show", head + ":.github/workflows/" + String(file)], trimOutput: false, maxOutputBytes: 128_000)
+            let blob = await RepositoryService.runGit(
+                path: record.localPath,
+                arguments: ["show", head + ":.github/workflows/" + String(file)], trimOutput: false,
+                maxOutputBytes: 128_000)
             if blob.exitCode == 0, blob.output.utf8.count < 128_000 {
                 found += WorkflowEdge.parse(blob.output, source: String(file))
             }
@@ -47,7 +53,8 @@ extension GitHubCheckSummary {
     var investigationReference: String {
         let label = String(name.filter { !$0.isNewline }.prefix(240))
         guard let url = detailsURL, url.scheme == "https", url.user == nil, url.password == nil,
-            var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return label }
+            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return label }
         components.query = nil
         components.fragment = nil
         return label + " " + (components.url?.absoluteString ?? "")

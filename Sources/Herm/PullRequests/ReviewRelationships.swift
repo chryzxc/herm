@@ -11,8 +11,10 @@ enum ReviewRelationships {
                 if fence == nil { fence = line.first } else if fence == line.first { fence = nil }
                 continue
             }
-            guard fence == nil, let prefix = ["depends on ", "depends on:", "depends-on:", "blocked by:"]
-                .first(where: { line.hasPrefix($0) }) else { continue }
+            guard fence == nil,
+                let prefix = ["depends on ", "depends on:", "depends-on:", "blocked by:"]
+                    .first(where: { line.hasPrefix($0) })
+            else { continue }
             let values = line.dropFirst(prefix.count).split { $0 == "," || $0.isWhitespace }
             for token in values where token.first == "#" {
                 if let number = Int(token.dropFirst()), number > 0, !result.contains(number) { result.append(number) }

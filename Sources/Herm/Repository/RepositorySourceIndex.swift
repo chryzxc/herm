@@ -20,10 +20,17 @@ struct RepositorySourceIndex: Sendable {
         for (offset, raw) in rows.prefix(4000).enumerated() {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.hasPrefix("/*") { inComment = true }
-            if inComment { if line.contains("*/") { inComment = false }; continue }
+            if inComment {
+                if line.contains("*/") { inComment = false }
+                continue
+            }
             if line.hasPrefix("//") || line.hasPrefix("#") { continue }
             let dependency = line.hasPrefix("import ") || line.hasPrefix("from ") && line.contains(" import ")
-            let declaration = line.range(of: #"^(?:(?:public|private|internal|static|class|final|open|async|override|export|mutating|fileprivate)\s+)*(func|struct|class|actor|enum|protocol|function|def|interface)\s+[A-Za-z_]+"#, options: .regularExpression) != nil
+            let declaration =
+                line.range(
+                    of:
+                        #"^(?:(?:public|private|internal|static|class|final|open|async|override|export|mutating|fileprivate)\s+)*(func|struct|class|actor|enum|protocol|function|def|interface)\s+[A-Za-z_]+"#,
+                    options: .regularExpression) != nil
             if dependency || declaration {
                 entries.append(Entry(line: offset + 1, source: String(line.prefix(220)), dependency: dependency))
             }

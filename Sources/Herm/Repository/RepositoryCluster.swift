@@ -2,7 +2,11 @@ import SwiftUI
 
 struct RepositoryCluster: View {
     enum Lens: String, CaseIterable {
-        case dependencies = "Dependencies", changes = "Changes", activity = "Activity", history = "History", impact = "Impact"
+        case dependencies = "Dependencies"
+        case changes = "Changes"
+        case activity = "Activity"
+        case history = "History"
+        case impact = "Impact"
         case tests = "Tests"
     }
     let model: DockModel
@@ -21,8 +25,10 @@ struct RepositoryCluster: View {
             Picker("View", selection: $lens) {
                 ForEach(Lens.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.labelsHidden().pickerStyle(.segmented)
-            Text("Lexical index · \(indices.count)/\(paths.count) visible source files · \(indices.values.filter(\.partial).count) partial · capped inventory, not compiler resolution")
-                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            Text(
+                "Lexical index · \(indices.count)/\(paths.count) visible source files · \(indices.values.filter(\.partial).count) partial · capped inventory, not compiler resolution"
+            )
+            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
@@ -35,34 +41,39 @@ struct RepositoryCluster: View {
                         if let commits {
                             if commits.isEmpty { Text("No commits reported") }
                             ForEach(commits) { commit in RepositoryHistoryVolume(root: root, commit: commit) }
-                        } else if !loading { Text("History unavailable") }
+                        } else if !loading {
+                            Text("History unavailable")
+                        }
                     }
                 }
             }
         }.dockPadding(12).frame(maxWidth: .infinity)
-        .task {
-            let inventory = await RepositoryService.projectFileInventory(path: root)
-            let supported = ["swift", "py", "js", "ts", "tsx", "jsx"]
-            let candidates = inventory.entries.filter {
-                !$0.isDirectory && supported.contains(($0.path as NSString).pathExtension.lowercased())
-            }.map(\.path).sorted()
-            guard !Task.isCancelled else { return }
-            paths = candidates
-            changes = await RepositoryService.changeSnapshot(path: root)
-            commits = await RepositoryService.recentCommits(path: root)
-            loading = false
-            var batch: [String: RepositorySourceIndex] = [:]
-            for file in candidates.prefix(80) {
+            .task {
+                let inventory = await RepositoryService.projectFileInventory(path: root)
+                let supported = ["swift", "py", "js", "ts", "tsx", "jsx"]
+                let candidates = inventory.entries.filter {
+                    !$0.isDirectory && supported.contains(($0.path as NSString).pathExtension.lowercased())
+                }.map(\.path).sorted()
                 guard !Task.isCancelled else { return }
-                if let document = await RepositoryService.loadDocument(path: root, filePath: file) {
-                    batch[file] = await Task.detached(priority: .utility) {
-                        RepositorySourceIndex(path: file, source: document.contents)
-                    }.value
+                paths = candidates
+                changes = await RepositoryService.changeSnapshot(path: root)
+                commits = await RepositoryService.recentCommits(path: root)
+                loading = false
+                var batch: [String: RepositorySourceIndex] = [:]
+                for file in candidates.prefix(80) {
+                    guard !Task.isCancelled else { return }
+                    if let document = await RepositoryService.loadDocument(path: root, filePath: file) {
+                        batch[file] = await Task.detached(priority: .utility) {
+                            RepositorySourceIndex(path: file, source: document.contents)
+                        }.value
+                    }
+                    if batch.count == 8 {
+                        indices.merge(batch) { _, new in new }
+                        batch = [:]
+                    }
                 }
-                if batch.count == 8 { indices.merge(batch) { _, new in new }; batch = [:] }
+                indices.merge(batch) { _, new in new }
             }
-            indices.merge(batch) { _, new in new }
-        }
     }
 
     @ViewBuilder private var changedFiles: some View {
@@ -76,8 +87,12 @@ struct RepositoryCluster: View {
                     ReviewFileActivity(model: model, root: root, path: file.path).id(file.id)
                 }
             }
-            if lens == .activity && !showsActivity { Text("Worker activity unavailable outside the current session repository.") }
-        } else if !loading { Text("Change status unavailable") }
+            if lens == .activity && !showsActivity {
+                Text("Worker activity unavailable outside the current session repository.")
+            }
+        } else if !loading {
+            Text("Change status unavailable")
+        }
     }
 
     @ViewBuilder private var sourceMap: some View {
@@ -108,14 +123,17 @@ struct RepositoryCluster: View {
                     if index.entries.isEmpty { Text("No supported declarations or imports found") }
                     ForEach(index.entries) { entry in
                         DisclosureGroup("\(entry.line) · \(entry.source)") {
-                            Text("\(focus):\(entry.line) · \(entry.dependency ? "Import" : "Declaration")").textSelection(.enabled)
+                            Text("\(focus):\(entry.line) · \(entry.dependency ? "Import" : "Declaration")")
+                                .textSelection(.enabled)
                             if let target = index.target(for: entry, inventory: Set(paths)) {
                                 Button(target) { self.focus = target }.buttonStyle(.dockLink)
                             }
                         }
                     }
                 }
-            } else { Text("Not indexed or unavailable") }
+            } else {
+                Text("Not indexed or unavailable")
+            }
         } else {
             let folders = Dictionary(grouping: paths) { ($0 as NSString).deletingLastPathComponent }
             if folders.isEmpty && !loading { Text("No supported source files in this inventory") }

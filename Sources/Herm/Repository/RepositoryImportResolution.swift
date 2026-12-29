@@ -4,7 +4,8 @@ extension RepositorySourceIndex {
     /// Resolve explicit relative ESM imports against the visible inventory, never a guessed module name.
     func target(for entry: Entry, inventory: Set<String>) -> String? {
         guard entry.dependency, ["js", "jsx", "ts", "tsx"].contains((path as NSString).pathExtension),
-            let quote = entry.source.firstIndex(where: { $0 == "\"" || $0 == "'" }) else { return nil }
+            let quote = entry.source.firstIndex(where: { $0 == "\"" || $0 == "'" })
+        else { return nil }
         let tail = entry.source[entry.source.index(after: quote)...]
         guard let end = tail.firstIndex(of: entry.source[quote]) else { return nil }
         let relative = String(tail[..<end])
@@ -14,7 +15,9 @@ extension RepositorySourceIndex {
             if part == "." { continue }
             if part == ".." {
                 guard parts.popLast() != nil else { return nil }
-            } else { parts.append(String(part)) }
+            } else {
+                parts.append(String(part))
+            }
         }
         let base = parts.joined(separator: "/")
         if inventory.contains(base) { return base }

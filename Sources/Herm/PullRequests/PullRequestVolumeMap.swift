@@ -6,8 +6,10 @@ struct PullRequestVolumeMap: View {
 
     var body: some View {
         let volumes = files.map { file in
-            ChangeVolume(id: file.path, added: file.additions, removed: file.deletions,
-                         binary: file.patch?.hasPrefix("Binary files ") == true || file.patch?.hasPrefix("GIT binary patch") == true)
+            ChangeVolume(
+                id: file.path, added: file.additions, removed: file.deletions,
+                binary: file.patch?.hasPrefix("Binary files ") == true
+                    || file.patch?.hasPrefix("GIT binary patch") == true)
         }
         if !files.isEmpty {
             DisclosureGroup("Change volume") {

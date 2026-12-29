@@ -27,7 +27,8 @@ struct ReportSection: Identifiable {
                     let rest = line.dropFirst(depth)
                     let marker = line.trimmingCharacters(in: .whitespacesAndNewlines)
                     if let previous, !marker.isEmpty,
-                        marker.allSatisfy({ $0 == "=" }) || marker.allSatisfy({ $0 == "-" }) {
+                        marker.allSatisfy({ $0 == "=" }) || marker.allSatisfy({ $0 == "-" })
+                    {
                         let heading = lines.removeLast()
                         if !lines.isEmpty {
                             sections.append(Self(id: sections.count, title: title, body: lines.joined(separator: "\n")))

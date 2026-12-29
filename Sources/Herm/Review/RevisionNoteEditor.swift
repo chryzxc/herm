@@ -19,7 +19,9 @@ struct RevisionNotePopover: View {
                                 state.replaceAnchor(of: saved)
                             }
                         }
-                    } label: { Text("Re-anchor existing note here") }
+                    } label: {
+                        Text("Re-anchor existing note here")
+                    }
                 }
                 if state.replacingAnchor { Text("Save to confirm the new location.").dockFont(.metadata) }
                 if state.revisionNotes.isStale(pending) { RevisionNoteStaleLabel(explainsAnchor: true) }

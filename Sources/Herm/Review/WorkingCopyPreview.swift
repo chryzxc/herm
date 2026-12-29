@@ -17,9 +17,13 @@ struct WorkingCopyPreview: NSViewRepresentable {
     }
     func updateNSView(_ view: WKWebView, context: Context) {}
     final class Delegate: NSObject, WKNavigationDelegate {
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-            decisionHandler(action.request.url?.absoluteString == "about:blank" && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
+        func webView(
+            _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+            decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+        ) {
+            decisionHandler(
+                action.request.url?.absoluteString == "about:blank" && action.targetFrame?.isMainFrame == true
+                    ? .allow : .cancel)
         }
     }
 }
@@ -35,7 +39,10 @@ struct WorkingCopyControl: View {
         Group {
             if available {
                 Button(preview == nil ? "Preview working copy" : "Hide working copy") {
-                    if preview != nil { preview = nil; return }
+                    if preview != nil {
+                        preview = nil
+                        return
+                    }
                     Task {
                         let document = await RepositoryService.loadDocument(path: root, filePath: path)
                         guard available else { return }

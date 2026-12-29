@@ -12,19 +12,29 @@ struct ReleaseTrain: View {
         DisclosureGroup("Release train and PR dependencies", isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 8) {
                 stop("Development", current.isDraft ? "Draft" : current.headBranch + " → " + current.baseBranch)
-                stop("Review", current.reviewDecision ?? (current.reviewsAvailable ? "No decision reported" : "Unavailable"))
-                stop("Tests", current.checksAvailable ? "\(current.checks.filter(\.isFailure).count) failed, \(current.checks.filter(\.isPending).count) pending of \(current.checks.count) checks" : "Check coverage incomplete")
-                stop("Release", current.mergedAt == nil ? "Not merged · \(current.mergeState ?? current.state)" : release?.tag ?? "Merged · release not verified")
+                stop(
+                    "Review",
+                    current.reviewDecision ?? (current.reviewsAvailable ? "No decision reported" : "Unavailable"))
+                stop(
+                    "Tests",
+                    current.checksAvailable
+                        ? "\(current.checks.filter(\.isFailure).count) failed, \(current.checks.filter(\.isPending).count) pending of \(current.checks.count) checks"
+                        : "Check coverage incomplete")
+                stop(
+                    "Release",
+                    current.mergedAt == nil
+                        ? "Not merged · \(current.mergeState ?? current.state)"
+                        : release?.tag ?? "Merged · release not verified")
                 if let release { Link(release.name, destination: release.url).buttonStyle(.dockLink) }
                 Divider()
                 relationships
             }.dockPadding(8)
         }.dockFont(.body)
-        .task(id: expanded && current.mergedAt != nil) {
-            guard expanded, current.mergedAt != nil else { return }
-            let verified = await api.publishedRelease(containing: current)
-            if !Task.isCancelled { release = verified }
-        }
+            .task(id: expanded && current.mergedAt != nil) {
+                guard expanded, current.mergedAt != nil else { return }
+                let verified = await api.publishedRelease(containing: current)
+                if !Task.isCancelled { release = verified }
+            }
     }
 
     private func stop(_ label: String, _ detail: String) -> some View {
@@ -38,7 +48,9 @@ struct ReleaseTrain: View {
 
     private var relationships: some View {
         let rows = records.filter { $0.repository.id == current.repository.id }
-        let edges = Dictionary(rows.map { ($0.number, ReviewRelationships.dependencies($0.body)) }, uniquingKeysWith: { first, _ in first })
+        let edges = Dictionary(
+            rows.map { ($0.number, ReviewRelationships.dependencies($0.body)) }, uniquingKeysWith: { first, _ in first }
+        )
         let plan = ReviewRelationships.order(edges)
         return VStack(alignment: .leading, spacing: 6) {
             Text("Proposed order · declared dependencies in loaded PRs only").dockFont(.metadata)
@@ -49,11 +61,16 @@ struct ReleaseTrain: View {
                         if let other = rows.first(where: { $0.number == dependency }) {
                             Button("↳ Depends on #\(other.displayNumber)") { open(other.id) }.buttonStyle(.dockLink)
                         } else {
-                            Link("↳ #\(String(dependency)) · not loaded", destination: current.repository.webURL.appendingPathComponent("pull/\(dependency)"))
-                                .buttonStyle(.dockLink)
+                            Link(
+                                "↳ #\(String(dependency)) · not loaded",
+                                destination: current.repository.webURL.appendingPathComponent("pull/\(dependency)")
+                            )
+                            .buttonStyle(.dockLink)
                         }
                     }
-                    if plan.blocked.contains(number) { Text("Order unresolved: cycle or missing dependency").foregroundStyle(Color.dockWarning) }
+                    if plan.blocked.contains(number) {
+                        Text("Order unresolved: cycle or missing dependency").foregroundStyle(Color.dockWarning)
+                    }
                 }
             }
         }

@@ -12,7 +12,10 @@ struct ChangeVolume: Identifiable {
         var result: [(Self, CGRect)] = []
         func split(_ slice: ArraySlice<Self>, _ rect: CGRect) {
             guard let first = slice.first else { return }
-            guard slice.count > 1 else { result.append((first, rect)); return }
+            guard slice.count > 1 else {
+                result.append((first, rect))
+                return
+            }
             let total = slice.reduce(0.0) { $0 + $1.weight }
             var sum = first.weight
             var cut = slice.startIndex + 1
@@ -21,8 +24,9 @@ struct ChangeVolume: Identifiable {
                 cut += 1
             }
             let horizontal = rect.width >= rect.height
-            let parts = rect.divided(atDistance: (horizontal ? rect.width : rect.height) * sum / total,
-                                     from: horizontal ? .minXEdge : .minYEdge)
+            let parts = rect.divided(
+                atDistance: (horizontal ? rect.width : rect.height) * sum / total,
+                from: horizontal ? .minXEdge : .minYEdge)
             split(slice[..<cut], parts.slice)
             split(slice[cut...], parts.remainder)
         }

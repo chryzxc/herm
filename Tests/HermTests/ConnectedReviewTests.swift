@@ -7,13 +7,20 @@ struct ConnectedReviewTests {
     @Test func impactFollowsOnlyUniqueRelativeImports() {
         let index = RepositorySourceIndex(path: "src/ui/a.ts", source: "import { read } from '../reader'")
         let files: Set<String> = ["src/ui/a.ts", "src/reader.ts"]
-        #expect(RepositorySourceIndex.dependents(of: "src/reader.ts", in: [index.path: index], inventory: files) == [index.path])
-        #expect(RepositorySourceIndex.dependents(of: "src/reader.ts", in: [index.path: index], inventory: files.union(["src/reader.js"])).isEmpty)
+        #expect(
+            RepositorySourceIndex.dependents(of: "src/reader.ts", in: [index.path: index], inventory: files) == [
+                index.path
+            ])
+        #expect(
+            RepositorySourceIndex.dependents(
+                of: "src/reader.ts", in: [index.path: index], inventory: files.union(["src/reader.js"])
+            ).isEmpty)
     }
 
     @MainActor @Test func turnNeedsCleanAcknowledgedNonoverlappingStartAndReply() {
         let origin = QuickDestination(profileID: nil, sessionID: "example")
-        var baseline = TurnRepositoryBaseline(origin: origin, path: "/example", head: "abc", clean: true, capturedAt: .now)
+        var baseline = TurnRepositoryBaseline(
+            origin: origin, path: "/example", head: "abc", clean: true, capturedAt: .now)
         #expect(!baseline.hasVerifiedStart)
         baseline.acknowledged = true
         baseline.started = true
@@ -26,7 +33,8 @@ struct ConnectedReviewTests {
     }
 
     @Test func checkReferenceDoesNotTransferSignedQuery() {
-        let check = GitHubCheckSummary(id: "a", name: "Build", status: "completed", conclusion: "failure",
+        let check = GitHubCheckSummary(
+            id: "a", name: "Build", status: "completed", conclusion: "failure",
             detailsURL: URL(string: "https://example.org/jobs/1?private=value#section"))
         #expect(check.investigationReference == "Build https://example.org/jobs/1")
     }
@@ -48,25 +56,30 @@ struct ConnectedReviewTests {
     }
 
     @Test func junitKeepsAssertionNotLogAndRejectsEntities() throws {
-        let report = "<testsuite name='A'><testcase name='b'><failure>Expected two</failure><system-out>log</system-out></testcase></testsuite>"
+        let report =
+            "<testsuite name='A'><testcase name='b'><failure>Expected two</failure><system-out>log</system-out></testcase></testsuite>"
         let rows = try #require(ReviewTestReport.read(Data(report.utf8)))
         #expect(rows.first?.assertion == "failure\nExpected two")
         #expect(ReviewTestReport.read(Data(("<!DOCTYPE testsuite>" + report).utf8)) == nil)
     }
 
     @Test func areaIsProportionalAndBinaryRowsAreSeparate() {
-        let input = [ChangeVolume(id: "a", added: 3, removed: 0, binary: false),
-                     ChangeVolume(id: "b", added: 0, removed: 1, binary: false),
-                     ChangeVolume(id: "c", added: 0, removed: 0, binary: true)]
+        let input = [
+            ChangeVolume(id: "a", added: 3, removed: 0, binary: false),
+            ChangeVolume(id: "b", added: 0, removed: 1, binary: false),
+            ChangeVolume(id: "c", added: 0, removed: 0, binary: true),
+        ]
         let tiles = ChangeVolume.layout(input, in: CGRect(x: 0, y: 0, width: 100, height: 50))
         #expect(tiles.map(\.file.id) == ["a", "b"])
         #expect(tiles.first?.rect.width == 75)
     }
 
     @Test func twoWorkersAndManualEditDoNotImplyLineOwnership() {
-        let reports = [ReportedFileActivity(worker: "A", paths: ["a.swift"]),
-                       ReportedFileActivity(worker: "B", paths: ["/repo/a.swift"]),
-                       ReportedFileActivity(worker: "C", paths: ["other/a.swift"])]
+        let reports = [
+            ReportedFileActivity(worker: "A", paths: ["a.swift"]),
+            ReportedFileActivity(worker: "B", paths: ["/repo/a.swift"]),
+            ReportedFileActivity(worker: "C", paths: ["other/a.swift"]),
+        ]
         let mixed = DiffDocument(path: "a.swift", patch: "@@ -1 +1,3 @@\n+A\n+B\n+manual")
         #expect(ReportedFileActivity.contributors(to: mixed.path, root: "/repo", reports: reports) == ["A", "B"])
         #expect(ReportedFileActivity.contributors(to: "manual.swift", root: "/repo", reports: reports).isEmpty)
@@ -78,7 +91,8 @@ struct ConnectedReviewTests {
         let selection = DiffSelection(lines: Array(doc.lines.suffix(1)))
         let store = RevisionNoteStore()
         let open = RevisionNote(documentID: doc.identity, path: "a", selection: selection, text: "include")
-        let resolved = RevisionNote(documentID: doc.identity, path: "a", selection: selection, text: "exclude", disposition: .resolved)
+        let resolved = RevisionNote(
+            documentID: doc.identity, path: "a", selection: selection, text: "exclude", disposition: .resolved)
         store.notes = [open, resolved]
         #expect(store.prompt.isEmpty)
         store.selected = [open.id, resolved.id]

@@ -88,7 +88,8 @@ final class ObservedRequestChanges: ObservableObject {
         let fingerprint = await RepositoryComparisonService.fingerprint(saved.path)
         let head = await RepositoryService.runGit(path: saved.path, arguments: ["rev-parse", "HEAD"])
         guard head.exitCode == 0, head.output == saved.head, fingerprint == saved.fingerprint,
-            GatewayConnectionStore.isLocalBackend, comparisons.contains(where: { $0.id == saved.id }) else { return nil }
+            GatewayConnectionStore.isLocalBackend, comparisons.contains(where: { $0.id == saved.id })
+        else { return nil }
         return saved
     }
 }

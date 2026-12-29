@@ -129,7 +129,8 @@ struct SharedDiffView: View {
             guard !document.isTruncated,
                 let match = note.anchorWindow?.unique(note.selection, in: document.lines), let first = match.first
             else {
-                state.contextError = "No unique location. Select new lines to re-anchor this note:\n" + note.selection.excerpt
+                state.contextError =
+                    "No unique location. Select new lines to re-anchor this note:\n" + note.selection.excerpt
                 return
             }
             state.contextError = nil
@@ -161,12 +162,12 @@ struct SharedDiffView: View {
                     }.frame(maxWidth: .infinity)
                 }
             }
-                .frame(
-                    minHeight: expandedPresentation
-                        ? (reviewAccessory == nil ? 400 : 120)
-                        : min(520, max(100, CGFloat(document.lines.count) * 21 + 20)),
-                    maxHeight: expandedPresentation
-                        ? .infinity : min(520, max(100, CGFloat(document.lines.count) * 21 + 20)))
+            .frame(
+                minHeight: expandedPresentation
+                    ? (reviewAccessory == nil ? 400 : 120)
+                    : min(520, max(100, CGFloat(document.lines.count) * 21 + 20)),
+                maxHeight: expandedPresentation
+                    ? .infinity : min(520, max(100, CGFloat(document.lines.count) * 21 + 20)))
             if let reviewAccessory {
                 if expandedPresentation {
                     ViewThatFits(in: .vertical) {
@@ -268,7 +269,9 @@ struct SharedDiffView: View {
         DockIconButton(icon: .magnifyingGlass, label: "Find in diff", style: toolbarStyle) {
             state.findRequest += 1
         }
-        if let projectPath, projectPath.hasPrefix("/"), ["html", "htm"].contains((path as NSString).pathExtension.lowercased()) {
+        if let projectPath, projectPath.hasPrefix("/"),
+            ["html", "htm"].contains((path as NSString).pathExtension.lowercased())
+        {
             WorkingCopyControl(root: projectPath, path: path, preview: $workingHTML).id(projectPath + "/" + path)
         }
         if let contextLoader {
@@ -308,7 +311,8 @@ struct SharedDiffView: View {
 
     private func jump(_ line: Int) {
         guard state.pendingNote == nil else { return }
-        hunkTarget = DiffSearchMatch(path: path, lineIndex: line, range: NSRange(location: 0, length: 0), request: UUID())
+        hunkTarget = DiffSearchMatch(
+            path: path, lineIndex: line, range: NSRange(location: 0, length: 0), request: UUID())
         if let index = hunks.firstIndex(of: line) {
             AccessibilityNotification.Announcement("Change \(index + 1) of \(hunks.count)").post()
         }

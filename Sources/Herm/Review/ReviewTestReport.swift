@@ -20,7 +20,8 @@ final class ReviewTestReport: NSObject, XMLParserDelegate {
 
     static func read(_ data: Data) -> [ReviewTestCase]? {
         guard data.count <= 2_000_000, let text = String(data: data, encoding: .utf8),
-            !text.contains("<!DOCTYPE"), !text.contains("<!ENTITY"), !text.contains("\0") else { return nil }
+            !text.contains("<!DOCTYPE"), !text.contains("<!ENTITY"), !text.contains("\0")
+        else { return nil }
         let delegate = ReviewTestReport()
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
@@ -30,8 +31,10 @@ final class ReviewTestReport: NSObject, XMLParserDelegate {
         return delegate.cases
     }
 
-    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
-                qualifiedName qName: String?, attributes: [String: String] = [:]) {
+    func parser(
+        _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+        qualifiedName qName: String?, attributes: [String: String] = [:]
+    ) {
         switch elementName {
         case "testsuite": suites.append(String((attributes["name"] ?? "Unnamed suite").prefix(240)))
         case "testcase":
@@ -42,7 +45,8 @@ final class ReviewTestReport: NSObject, XMLParserDelegate {
             }
             active = true
             let group = [suite, attributes["classname"]].compactMap { $0 }.joined(separator: " / ")
-            cases.append(ReviewTestCase(id: cases.count, suite: String(group.prefix(480)), name: String(name.prefix(500))))
+            cases.append(
+                ReviewTestCase(id: cases.count, suite: String(group.prefix(480)), name: String(name.prefix(500))))
         case "failure", "error":
             guard active else { return }
             failure = true
@@ -56,10 +60,12 @@ final class ReviewTestReport: NSObject, XMLParserDelegate {
         guard failure, let prior = cases.last?.assertion, prior.count < 8192 else { return }
         cases[cases.count - 1].assertion = prior + String(string.prefix(8192 - prior.count))
     }
-    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
-        if let text = String(data: CDATABlock, encoding: .utf8) { self.parser(parser, foundCharacters: text) }
+    func parser(_ parser: XMLParser, foundCDATA block: Data) {
+        if let text = String(data: block, encoding: .utf8) { self.parser(parser, foundCharacters: text) }
     }
-    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+    func parser(
+        _ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?
+    ) {
         if elementName == "testsuite" { _ = suites.popLast() }
         if elementName == "testcase" { active = false }
         if elementName == "failure" || elementName == "error" { failure = false }

@@ -74,11 +74,14 @@ struct RevisionNotesButton: View {
             }
             .buttonStyle(.dockHover).fixedSize()
             .dockPopover(isPresented: $showingList, arrowEdge: .bottom) {
-                RevisionNoteList(store: store, canSend: canSend, locate: { note in
-                    showingList = false
-                    locate?(note)
-                    store.revisit = note.id
-                }) { destination in
+                RevisionNoteList(
+                    store: store, canSend: canSend,
+                    locate: { note in
+                        showingList = false
+                        locate?(note)
+                        store.revisit = note.id
+                    }
+                ) { destination in
                     send(destination)
                     showingList = false
                 }
@@ -115,10 +118,12 @@ struct RevisionNoteList: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: 360).fixedSize(horizontal: false, vertical: true)
-            Text("Private · not submitted to GitHub. Open the file before locating a note. Select new lines to replace an ambiguous note.")
-                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                .dockPadding(DockSpacing.group)
-                .overlay(alignment: .top) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
+            Text(
+                "Private · not submitted to GitHub. Open the file before locating a note. Select new lines to replace an ambiguous note."
+            )
+            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            .dockPadding(DockSpacing.group)
+            .overlay(alignment: .top) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
         }
         .frame(width: 360).foregroundStyle(Color.dockPrimaryText).dockMenuSurface()
     }
@@ -138,18 +143,24 @@ struct RevisionNoteList: View {
             Text(note.text).dockFont(.body).lineLimit(4).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Toggle("Include", isOn: Binding(
-                    get: { store.selected.contains(note.id) },
-                    set: { if $0 { store.selected.insert(note.id) } else { store.selected.remove(note.id) } }
-                )).disabled((note.disposition ?? .open) != .open)
-                Picker("Status", selection: Binding(
-                    get: { note.disposition ?? .open },
-                    set: { value in
-                        guard let index = store.notes.firstIndex(where: { $0.id == note.id }) else { return }
-                        store.notes[index].disposition = value
-                        store.selected.remove(note.id)
-                    }
-                )) {
+                Toggle(
+                    "Include",
+                    isOn: Binding(
+                        get: { store.selected.contains(note.id) },
+                        set: { if $0 { store.selected.insert(note.id) } else { store.selected.remove(note.id) } }
+                    )
+                ).disabled((note.disposition ?? .open) != .open)
+                Picker(
+                    "Status",
+                    selection: Binding(
+                        get: { note.disposition ?? .open },
+                        set: { value in
+                            guard let index = store.notes.firstIndex(where: { $0.id == note.id }) else { return }
+                            store.notes[index].disposition = value
+                            store.selected.remove(note.id)
+                        }
+                    )
+                ) {
                     ForEach(RevisionDisposition.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }.labelsHidden()
                 Button("Locate") { locate?(note) }.buttonStyle(.dockSecondary)

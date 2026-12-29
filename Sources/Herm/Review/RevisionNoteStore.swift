@@ -41,7 +41,8 @@ final class RevisionNoteStore: ObservableObject {
         notes.filter { selected.contains($0.id) && ($0.disposition ?? .open) == .open }
     }
     var prompt: String {
-        selectedOpen.map { $0.context(currentIdentity: sources[$0.path] ?? "unverified").body }.joined(separator: "\n\n")
+        selectedOpen.map { $0.context(currentIdentity: sources[$0.path] ?? "unverified").body }.joined(
+            separator: "\n\n")
     }
 
     func chatContext(repository: String, projectPath: String?) -> ChatContext {

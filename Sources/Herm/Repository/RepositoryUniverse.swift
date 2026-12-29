@@ -15,7 +15,10 @@ struct RepositoryUniverse: View {
     @State private var refresh = 0
 
     var body: some View {
-        DockExpandedPage(title: "Repository universe", subtitle: "Local worktrees and linked repositories · read only", close: { dismiss() }) {
+        DockExpandedPage(
+            title: "Repository universe", subtitle: "Local worktrees and linked repositories · read only",
+            close: { dismiss() }
+        ) {
             HSplitView {
                 VStack(alignment: .leading) {
                     HStack {
@@ -35,9 +38,14 @@ struct RepositoryUniverse: View {
                 }
             }
         }
-        .dockFont(.body).background(Color.dockCanvas).frame(minWidth: 780, idealWidth: 1050, minHeight: 530, idealHeight: 720)
+        .dockFont(.body).background(Color.dockCanvas).frame(
+            minWidth: 780, idealWidth: 1050, minHeight: 530, idealHeight: 720
+        )
         .fileImporter(isPresented: $importing, allowedContentTypes: [.folder]) { result in
-            guard case .success(let url) = result else { importError = "Folder unavailable."; return }
+            guard case .success(let url) = result else {
+                importError = "Folder unavailable."
+                return
+            }
             add(url.standardizedFileURL.path)
         }
         .task(id: refresh) {
@@ -48,7 +56,9 @@ struct RepositoryUniverse: View {
             if let worktrees = await RepositoryService.worktrees(path: root, fresh: true) {
                 guard !Task.isCancelled else { return }
                 for tree in worktrees { add(tree.path) }
-            } else { importError = "Worktree listing unavailable." }
+            } else {
+                importError = "Worktree listing unavailable."
+            }
             selected = selected ?? root
         }
         .task(id: roots + [String(refresh)]) {
@@ -56,8 +66,11 @@ struct RepositoryUniverse: View {
                 guard !Task.isCancelled else { return }
                 let status = await RepositoryService.worktreeDetail(path: path, fresh: true)
                 guard !Task.isCancelled else { return }
-                if status.isGitRepository, status.path == path { snapshots[path] = status }
-                else { unavailable.insert(path) }
+                if status.isGitRepository, status.path == path {
+                    snapshots[path] = status
+                } else {
+                    unavailable.insert(path)
+                }
             }
         }
     }
@@ -85,8 +98,12 @@ struct RepositoryUniverse: View {
             $0.localPath == path && $0.headRevision == head && $0.checksAvailable
         }.flatMap(\.checks)
         guard !checks.isEmpty else { return "Checks unavailable" }
-        let status = checks.contains(where: \.isFailure) ? "failed" : checks.contains(where: \.isPending) ? "pending"
-            : checks.allSatisfy(\.isSuccess) ? "passed or neutral" : "unknown"
+        let status =
+            checks.contains(where: \.isFailure)
+            ? "failed"
+            : checks.contains(where: \.isPending)
+                ? "pending"
+                : checks.allSatisfy(\.isSuccess) ? "passed or neutral" : "unknown"
         return "Last reported checks: " + status
     }
 
@@ -101,7 +118,8 @@ struct RepositoryUniverse: View {
         return known.compactMap { runtime, session in
             let scoped = runtime.workspaceIdentity(profileID: session.profileID, sessionID: session.id)
             let scopedPath = store.worktreePath(forSessionID: scoped) ?? store.projectPath(forSessionID: scoped)
-            let rawPath = grouped[session.id]?.count == 1 && runtime.secondaryGatewaySettings == nil
+            let rawPath =
+                grouped[session.id]?.count == 1 && runtime.secondaryGatewaySettings == nil
                 ? store.worktreePath(forSessionID: session.id) ?? store.projectPath(forSessionID: session.id) : nil
             let activePath = runtime.navigationSessionID == session.id ? runtime.sessionWorkspace?.repositoryPath : nil
             guard (activePath ?? scopedPath ?? rawPath) == path else { return nil }
