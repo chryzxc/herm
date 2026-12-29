@@ -34,6 +34,8 @@ struct ConversationTranscriptView: View, Equatable {
     @StateObject var source: ConversationTranscriptSource
     /// Message a jump just landed on; shown with a brief spotlight so it is easy to find.
     @State private var spotlightMessageID: UUID?
+    @State private var chapters = TranscriptChapters()
+    @State private var outline: ChatMessage?
     var coordinator: ConversationTranscriptCoordinator { source.coordinator }
     private let themeRevision: Int
     private let searchPresented: Bool
@@ -155,9 +157,17 @@ struct ConversationTranscriptView: View, Equatable {
                                         if message.id == snapshot.unreadDividerMessageID {
                                             unreadDivider
                                         }
-                                        messageRow(
-                                            message, changes: descriptor.changes, snapshot: snapshot,
-                                            defaultBot: defaultBot)
+                                        if !chapters.hidden.contains(message.id) {
+                                            messageRow(
+                                                message, changes: descriptor.changes, snapshot: snapshot,
+                                                defaultBot: defaultBot)
+                                            if let group = chapters.groups[message.id] {
+                                                Button("Expand chapter · \(group.count) messages") {
+                                                    chapters.expand(message.id)
+                                                    proxy.scrollTo(message.id, anchor: .top)
+                                                }.buttonStyle(.dockSecondary)
+                                            }
+                                        }
                                     }
                                     .opacity(spotlightMessageID == nil || spotlightMessageID == message.id ? 1 : 0.3)
                                     .conversationRowBounds(
@@ -288,6 +298,13 @@ struct ConversationTranscriptView: View, Equatable {
                         pinnedMessageJumpID = nil
                     }
                 }
+                .dockSheet(item: $outline) { message in
+                    ResponseOutline(passages: ResponseOutline.passages(GenerativeUIIntegration.readableText(message)))
+                }
+                .onChange(of: snapshot.layoutSessionID) { _, _ in
+                    chapters = TranscriptChapters()
+                    outline = nil
+                }
                 .onReceive(model.sidebarMessageJump.compactMap { $0 }.receive(on: DispatchQueue.main)) { id in
                     guard model.sidebarMessageJump.value == id else { return }
                     if jumpToPinnedMessage(id, proxy: proxy) { model.sidebarMessageJump.send(nil) }
@@ -343,6 +360,7 @@ struct ConversationTranscriptView: View, Equatable {
     }
 
     private func jumpToMessage(_ item: MessageNavigatorItem, proxy: ScrollViewProxy) {
+        chapters.reveal(item.messageID)
         let mounted = coordinator.mountedRange
         coordinator.select(item, model: model) { messageID in
             withAnimation(
@@ -602,10 +620,21 @@ struct ConversationTranscriptView: View, Equatable {
             )
             .equatable()
             .generativeUIMessage(model: model, message: message)
+            .modifier(OutgoingMessageMotion(sending: context.deliveryStates[message.id] == .sending))
             .contextMenu {
+                if !snapshot.isPreview && message.role == .user && chapters.groups[message.id] == nil
+                    && snapshot.context.streamingID == nil && !model.isSending
+                {
+                    Button("Collapse chapter from here") {
+                        chapters.collapse(after: message.id, messages: model.messages, streaming: model.streamingMessageID)
+                    }.disabled(model.messages.last?.id == message.id)
+                }
                 if !isStreaming && !snapshot.isPreview && message.role == .hermes && message.hasBodyText
                     && message.systemEvent == nil && message.kanbanNotice == nil && !message.isError
                 {
+                    if message.text.contains("# ") {
+                        Button("Response outline") { outline = source.message(for: target) }
+                    }
                     Button("Branch in split") {
                         guard let current = source.message(for: target), generation == model.sessionResumeGeneration else { return }
                         Task { await model.branchConversation(from: current, inSplit: true) }

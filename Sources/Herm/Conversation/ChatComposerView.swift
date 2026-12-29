@@ -67,6 +67,8 @@ struct ChatComposerView: View {
         let request = followUpRequest
         let suggestion = followUp?.request == request ? followUp : nil
         composerContent(suggestion: suggestion)
+            .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: model.pendingImages.map(\.id))
+            .animation(DockMotion.disclosure(reduceMotion: reduceMotion), value: model.currentSessionQueuedPrompts.map(\.id))
             .popover(item: $queueEdit) { LocalPromptEditor(model: model, edit: $0) }
             .onChange(of: model.composerDraftKey) { _, _ in
                 lostTurnConfirmation = nil
