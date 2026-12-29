@@ -38,6 +38,7 @@ struct ChatComposerView: View {
     @State private var inspectingContext: ChatContext?
     @State private var contextPreviewOwner: String?
     @State private var showingSavedPrompts = false
+    @State private var promptLink: LocalPromptLink?
     @State private var showingConversationContext = false
     @State private var lostTurnConfirmation: LostTurnConfirmation?
     @State private var refreshingConversation: SessionComposerDraft.Key?
@@ -72,6 +73,7 @@ struct ChatComposerView: View {
                 queueEdit = nil
                 convertedPaste = nil
                 galleryOpen = false
+                promptLink = nil
             }
             .onReceive(model.composerPresentationChanges) { _ in presentationRevision &+= 1 }
             .onReceive(model.$messages) { messages in
@@ -160,6 +162,7 @@ struct ChatComposerView: View {
                 }
             }
             .dockSheet(isPresented: $showingSavedPrompts) { SavedPromptLibrary(model: model) }
+            .popover(item: $promptLink) { LocalPromptPreview(model: model, link: $0) }
             .dockSheet(isPresented: $showingConversationContext) { ConversationContextPicker(model: model) }
             .onAppear {
                 DebugLog.write("composer: appeared")
@@ -403,6 +406,13 @@ struct ChatComposerView: View {
                                 onFirstResponderChanged: { isComposerFirstResponder = $0 },
                                 onDropFiles: stageAttachmentFiles,
                                 onPaste: {
+                                    if !NSEvent.modifierFlags.contains(.shift),
+                                        let value = NSPasteboard.general.string(forType: .string),
+                                        let link = LocalPromptLink(value)
+                                    {
+                                        promptLink = link
+                                        return true
+                                    }
                                     if !NSEvent.modifierFlags.contains(.shift), model.stageLargePaste(onConvert: { id, text in
                                         convertedPaste = ComposerPasteRecovery(
                                             id: id, text: String(text.prefix(131073)), draft: composer.text, caret: contextCaret)
