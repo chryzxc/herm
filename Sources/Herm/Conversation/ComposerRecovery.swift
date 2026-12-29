@@ -1,18 +1,5 @@
 import SwiftUI
 
-struct ComposerPasteRecovery {
-    let id: String
-    let text: String
-    let draft: String
-    let caret: Int
-
-    var insertion: (text: String, caret: Int)? {
-        let range = NSRange(location: caret, length: 0)
-        guard text.utf8.count <= 128 * 1024, let position = Range(range, in: draft) else { return nil }
-        return (draft.replacingCharacters(in: position, with: text), caret + text.utf16.count)
-    }
-}
-
 struct ComposerRecall: Equatable {
     let text: String
     let snippets: [ChatContext]

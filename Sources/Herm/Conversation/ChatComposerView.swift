@@ -418,7 +418,8 @@ struct ChatComposerView: View {
                                     }
                                     if !NSEvent.modifierFlags.contains(.shift), model.stageLargePaste(onConvert: { id, text in
                                         convertedPaste = ComposerPasteRecovery(
-                                            id: id, text: String(text.prefix(131073)), draft: composer.text, caret: contextCaret)
+                                            id: id, text: String(text.prefix(131073)), draft: composer.text,
+                                            caret: composer.inputView?.selectedRange().location ?? contextCaret)
                                     }) { return true }
                                     return model.pasteImageFromPasteboard()
                                 },
@@ -487,20 +488,16 @@ struct ChatComposerView: View {
 
                     if let index = composer.historyIndex { ComposerRecallPreview(model: model, index: index) }
                     if let paste = convertedPaste, let context = model.attachedContexts.first(where: { $0.id == paste.id }) {
-                        HStack {
-                            Text(verbatim: String(paste.text.prefix(200))).dockFont(.metadata).lineLimit(2)
-                            if paste.text.utf8.count <= 128 * 1024 && paste.draft == composer.text {
-                                Button("Keep editable") {
-                                    guard composer.text == paste.draft, let insertion = paste.insertion,
-                                        model.attachedContexts.contains(where: { $0.id == paste.id }) else { return }
-                                    composer.pendingCaret = insertion.caret
-                                    composer.text = insertion.text
-                                    model.removeAttachedContext(context)
-                                    convertedPaste = nil
-                                    model.requestComposerFocus()
-                                }.buttonStyle(.dockSecondary)
-                            }
+                        ConvertedPastePreview(paste: paste, unchanged: paste.draft == composer.text) {
+                            guard composer.text == paste.draft, let insertion = paste.insertion,
+                                model.attachedContexts.contains(where: { $0.id == paste.id }) else { return }
+                            composer.pendingCaret = insertion.caret
+                            composer.text = insertion.text
+                            model.removeAttachedContext(context)
+                            convertedPaste = nil
+                            model.requestComposerFocus()
                         }
+                        .dockFont(.metadata).buttonStyle(.dockSecondary)
                     }
                     if model.pendingImages.count > 1 {
                         HStack {

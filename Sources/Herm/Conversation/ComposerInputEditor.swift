@@ -92,6 +92,7 @@ struct ComposerInputEditor: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? ComposerInputTextView else { return }
+        onInstallInput?(textView)
         context.coordinator.parent = self
         // AppKit resets the style when the system scroller preference changes.
         if scrollView.scrollerStyle != .overlay { scrollView.scrollerStyle = .overlay }
