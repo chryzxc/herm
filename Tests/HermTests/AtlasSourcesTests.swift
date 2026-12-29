@@ -45,15 +45,17 @@ final class AtlasSourcesTests: XCTestCase {
         XCTAssertTrue(sources.board.edges.isEmpty)
     }
 
+    @MainActor
     func testAnswerPageSkipsToolAndUserMessages() async throws {
-        let page = try await AtlasAnswer.page([
+        let response: [String: Any] = [
             "data": [
                 ["role": "tool", "row_id": 1, "content": "result"],
                 ["role": "user", "row_id": 2, "content": "question"],
                 ["role": "assistant", "row_id": 3, "content": "answer"],
             ],
             "pagination": ["limit": 3],
-        ])
+        ]
+        let page = try await AtlasAnswer.page(response)
         XCTAssertEqual(page.answers.map(\.id), [3])
         XCTAssertEqual(page.advance, 3)
     }

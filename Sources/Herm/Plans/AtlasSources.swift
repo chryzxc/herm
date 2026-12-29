@@ -24,7 +24,9 @@ struct AtlasAnswer: Identifiable, Sendable {
     let id: Int
     let text: String
 
-    static func page(_ response: sending [String: Any]) async throws -> (answers: [Self], advance: Int?) {
+    static func page(_ response: [String: Any], isolation: isolated (any Actor)? = #isolation) async throws -> (
+        answers: [Self], advance: Int?
+    ) {
         guard let rows = response["data"] as? [[String: Any]] ?? response["messages"] as? [[String: Any]] else {
             throw HermesGateway.GatewayError.malformedResponse
         }
@@ -34,9 +36,18 @@ struct AtlasAnswer: Identifiable, Sendable {
             guard row["role"] as? String == "assistant", let id = ArtifactService.RowMarker.rowID(row),
                 let text = row["content"] as? String ?? row["text"] as? String, !text.isEmpty
             else { return nil }
-            return Self(id: id, text: String(text.prefix(24_000)) + (text.count > 24_000 ? "…" : ""))
+            return Self(id: id, text: text)
         }
-        return (Array(answers.reversed()), limit > 0 && rows.count >= limit ? rows.count : nil)
+        let advance = limit > 0 && rows.count >= limit ? rows.count : nil
+        return (await previews(answers), advance)
+    }
+
+    // Only typed values cross isolation for the potentially expensive Unicode traversal.
+    private static func previews(_ answers: [Self]) async -> [Self] {
+        answers.reversed().map { answer in
+            let prefix = answer.text.prefix(24_000)
+            return Self(id: answer.id, text: String(prefix) + (prefix.endIndex == answer.text.endIndex ? "" : "…"))
+        }
     }
 }
 

@@ -571,7 +571,16 @@ extension DockPopover {
 
     var sessionNavRail: some View {
         let isBotsActive = fullscreenSurface == .bots
-        return SessionNavRail(
+        let canShowOverview =
+            gatewayChatWorkspace != nil
+            || (fullscreenSurface == .conversation && sessionWorkspaceMode == .chat)
+        let overview: ((@escaping () -> Void) -> AnyView)?
+        if canShowOverview {
+            overview = { close in navigator(close: close) }
+        } else {
+            overview = nil
+        }
+        let rail = SessionNavRail(
             model: workspaceModel,
             controlCenter: controlCenter,
             pullRequestCenter: pullRequestCenter,
@@ -620,28 +629,26 @@ extension DockPopover {
             onFullscreenToggle: toggleFullscreen,
             onOpenWindow: onOpenWindow,
             chatList: showsChatsPanel && !isNarrowLayout ? chatListCollapsed : nil,
-            overview: gatewayChatWorkspace != nil
-                || (fullscreenSurface == .conversation && sessionWorkspaceMode == .chat)
-                ? navigator : nil
+            overview: overview
         )
-        .underTitlebar(titlebarInset, separator: false)
-        .task(id: isWorkspaceVisible && hostPresentation.isVisible) {
-            guard isWorkspaceVisible, hostPresentation.isVisible else { return }
-            // Keep Chats status current even when its session list is unmounted.
-            while !Task.isCancelled {
-                let interval = workspaceModel.syncPolicy.inventoryInterval
-                try? await Task.sleep(for: .seconds(interval), tolerance: .seconds(1))
-                guard !Task.isCancelled else { return }
-                // Activity events already re-read the index; skip a redundant read.
-                guard workspaceModel.isHermesConnected, !workspaceModel.sessionIndexReadRecently(within: interval)
-                else {
-                    continue
+        return rail.underTitlebar(titlebarInset, separator: false)
+            .task(id: isWorkspaceVisible && hostPresentation.isVisible) {
+                guard isWorkspaceVisible, hostPresentation.isVisible else { return }
+                // Keep Chats status current even when its session list is unmounted.
+                while !Task.isCancelled {
+                    let interval = workspaceModel.syncPolicy.inventoryInterval
+                    try? await Task.sleep(for: .seconds(interval), tolerance: .seconds(1))
+                    guard !Task.isCancelled else { return }
+                    // Activity events already re-read the index; skip a redundant read.
+                    guard workspaceModel.isHermesConnected, !workspaceModel.sessionIndexReadRecently(within: interval)
+                    else {
+                        continue
+                    }
+                    await workspaceModel.loadSessions(quiet: true)?.value
                 }
-                await workspaceModel.loadSessions(quiet: true)?.value
             }
-        }
-        // The title strip above the rail is part of the sidebar, not the window canvas.
-        .background(DockThemePalette(theme: dockThemeStore.selectedThemeID).sidebarBackground)
+            // The title strip above the rail is part of the sidebar, not the window canvas.
+            .background(DockThemePalette(theme: dockThemeStore.selectedThemeID).sidebarBackground)
     }
 
     /// The outer split must leave room for the conversation's minimum plus
