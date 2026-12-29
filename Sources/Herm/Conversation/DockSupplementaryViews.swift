@@ -770,6 +770,7 @@ struct DockActionPalette: View {
     let repositoryAvailable: Bool
     var custom: [WorkspaceAction] = []
     var terminalAvailable = false
+    var openWork: (SessionPaneStore) -> [NavigatorCommand] = { _ in [] }
     let select: (DockAction) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -777,6 +778,8 @@ struct DockActionPalette: View {
 
     @State private var liveWorking: (conversation: ObjectIdentifier, isWorking: Bool)?
     @State private var queueEdit: LocalPromptEdit?
+    @State private var highlighted: String?
+    @FocusState private var searching: Bool
 
     private var commands: [DockActionDescriptor] {
         let isSecondaryGateway = panes.commandGatewayID != nil
@@ -809,64 +812,99 @@ struct DockActionPalette: View {
             query, descriptors: descriptors + workspace, recentIDs: preferences.recentActionIDs)
     }
 
+    private var actionRows: [NavigatorCommand] {
+        commands.map { command in
+            let detail = command.isAvailable ? command.subtitle : command.unavailableReason ?? command.subtitle
+            return NavigatorCommand(
+                id: command.id, title: command.title,
+                detail: command.requiresConfirmation ? detail + " · Requires confirmation" : detail,
+                icon: command.icon, category: command.category, enabled: command.isAvailable
+            ) {
+                if case .workspace = command.action {
+                    // Recorded only after confirmation.
+                } else {
+                    preferences.recordAction(command.id)
+                }
+                select(command.action)
+            }
+        }
+    }
+
+    private func commit(_ row: NavigatorCommand?) {
+        guard let row, row.enabled else { return }
+        dismiss()
+        row.run()
+    }
+
+    private func result(_ row: NavigatorCommand, active: Bool) -> some View {
+        Button { commit(row) } label: {
+            HStack(spacing: 9) {
+                DockIcon(row.icon).frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.title).dockFont(.navigation, weight: .medium).lineLimit(1)
+                    Text(row.detail).dockFont(.metadata).lineLimit(1)
+                }
+                Spacer()
+                if active { DockIcon(.check) }
+                Text(row.category).dockFont(.compactStatus)
+            }
+            .foregroundStyle(row.enabled ? Color.dockPrimaryText : Color.dockMetadataText)
+            .dockPadding(6).contentShape(Rectangle())
+        }
+        .buttonStyle(.dockPress).disabled(!row.enabled)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .onHover { if $0 { highlighted = row.id } }
+        .id(row.id)
+    }
+
     var body: some View {
         let conversation = panes.commandConversation
-        DockModal(
-            title: "Command Center", subtitle: "Search actions  ·  ⌘K", width: 480, contentPadding: 16
-        ) {
-            DockTextField("Search actions", text: $query)
-                .textFieldStyle(.dockGlass)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let conversation, let last = conversation.currentSessionQueuedPrompts.last,
-                        query.isEmpty || "Edit last queued".localizedCaseInsensitiveContains(query)
-                    {
-                        Button("Edit last queued") {
-                            guard conversation.composer.atQueueEditBoundary,
-                                conversation.currentSessionQueuedPrompts.last?.id == last.id else { return }
-                            queueEdit = LocalPromptEdit(last)
-                        }
-                        .buttonStyle(.dockSecondary)
-                        .disabled(!conversation.composer.atQueueEditBoundary)
-                        .help("Place the caret at the start of the draft, then press ⌥⌘↑")
-                        .popover(item: $queueEdit) { LocalPromptEditor(model: conversation, edit: $0) }
-                    }
-                    ForEach(commands) { command in
-                        Button {
-                            guard command.isAvailable else { return }
-                            if case .workspace = command.action {
-                                // Record only after the workspace action passes its confirmation.
-                            } else {
-                                preferences.recordAction(command.id)
+        let open = NavigatorCommand.matches(query, in: openWork(panes))
+        let actions = actionRows
+        let rows = open + actions
+        let current = rows.first { $0.id == highlighted }
+            ?? rows.first { $0.title.localizedCaseInsensitiveCompare(query) == .orderedSame } ?? rows.first
+        DockModal(title: "Command Center", subtitle: "Search open work and actions  ·  ⌘K", width: 510, contentPadding: 16) {
+            DockSearchField(placeholder: "Search open work and actions", text: $query, focus: $searching, onEscape: { dismiss() })
+                .onAppear { searching = true }
+                .onChange(of: query) { highlighted = nil }
+                .onSubmit { commit(current) }
+                .onMoveCommand { direction in
+                    guard direction == .up || direction == .down, let index = rows.firstIndex(where: { $0.id == current?.id }) else { return }
+                    highlighted = rows[(index + (direction == .down ? 1 : -1) + rows.count) % rows.count].id
+                }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let conversation, let last = conversation.currentSessionQueuedPrompts.last,
+                            query.isEmpty || "Edit last queued".localizedCaseInsensitiveContains(query)
+                        {
+                            Button("Edit last queued") {
+                                guard conversation.composer.atQueueEditBoundary,
+                                    conversation.currentSessionQueuedPrompts.last?.id == last.id else { return }
+                                queueEdit = LocalPromptEdit(last)
                             }
-                            select(command.action)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 9) {
-                                DockIcon(command.icon).frame(width: 16)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(command.title).dockFont(.navigation, weight: .medium)
-                                    Text(
-                                        command.isAvailable
-                                            ? command.subtitle : (command.unavailableReason ?? command.subtitle)
-                                    )
-                                    .dockFont(.metadata).lineLimit(1)
-                                }
-                                Spacer()
-                                Text(command.category.uppercased()).dockFont(.compactStatus, weight: .regular)
-                            }
-                            .foregroundStyle(command.isAvailable ? Color.dockPrimaryText : Color.dockMetadataText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .dockPadding(.horizontal, 6)
-                            .dockPadding(.vertical, 4)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.dockSecondary)
+                            .disabled(!conversation.composer.atQueueEditBoundary)
+                            .help("Place the caret at the start of the draft, then press ⌥⌘↑")
+                            .popover(item: $queueEdit) { LocalPromptEditor(model: conversation, edit: $0) }
                         }
-                        .buttonStyle(.dockPress)
-                        .disabled(!command.isAvailable)
+                        if !open.isEmpty {
+                            Text("Open").dockFont(.metadata, weight: .semibold)
+                            ForEach(open) { result($0, active: $0.id == current?.id) }
+                            Divider()
+                        }
+                        ForEach(actions) { result($0, active: $0.id == current?.id) }
                     }
                 }
+                .onChange(of: current?.id) { _, id in if let id { proxy.scrollTo(id) } }
+            }.frame(maxHeight: 320)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(current?.title ?? "No matching work or actions").dockFont(.body, weight: .semibold).lineLimit(1)
+                Text(current?.detail ?? "Try another search.").dockFont(.metadata).lineLimit(2)
             }
-            .frame(maxHeight: 350)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .dockPadding(8).dockWell(.sunken)
         }
         .onReceive(
             conversation?.$status.map { $0 == .working }.removeDuplicates().eraseToAnyPublisher()

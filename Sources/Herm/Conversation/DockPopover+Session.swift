@@ -591,6 +591,7 @@ extension DockPopover {
     }
 
     func ensureInspectorPanelVisible() {
+        if !inspectorPanelIsVisible { commandPanes.preserveReaders() }
         if isFullscreen {
             isMissionInspectorVisible = true
         } else if isNarrowLayout {
@@ -620,7 +621,8 @@ extension DockPopover {
     ) {
         inspectorScope = .session
         sessionInspectorTabRequest = .init(
-            session: WorkspaceIdentity.session(conversation ?? model), section: section, browserTabID: browserTabID)
+            session: WorkspaceIdentity.session(conversation ?? commandPanes.commandConversation ?? model),
+            section: section, browserTabID: browserTabID)
         ensureInspectorPanelVisible()
     }
 
@@ -664,6 +666,7 @@ extension DockPopover {
     }
 
     func toggleInspectorPanel() {
+        commandPanes.preserveReaders()
         isInspectorMaximized = false
         if isFullscreen {
             isMissionInspectorVisible.toggle()

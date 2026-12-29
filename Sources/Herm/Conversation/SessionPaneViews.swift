@@ -48,6 +48,11 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
         SessionPaneColumns(
             slots: columns, store: store, isEnabled: isEnabled, headerHeight: headerHeight,
             inspector: visible.count > 1 && store.activePanel?.selected?.groupRoomID == nil ? inspector : nil)
+        .onChange(of: store.currentChat?.navigatorKey, initial: true) { store.recordVisit() }
+        .onChange(of: store.panels.map { $0.tabs.map(\.navigatorKey) + [$0.selected?.navigatorKey] }) {
+            store.rememberLayout()
+        }
+        .onChange(of: store.activeIndex) { store.rememberLayout() }
     }
 
     @ViewBuilder
@@ -123,6 +128,7 @@ private struct SessionPaneColumns<Content: View>: View {
     @State private var target: SessionPaneTarget?
     /// Resized column shares; ignored (equal columns) once the column count changes.
     @State private var columnFractions: [CGFloat] = []
+    @State private var locked: (index: Int, width: CGFloat)?
     @Environment(\.dockHostResizing) private var hostResizing
     @State private var resizeStart: [CGFloat]?
     @State private var dividerUpdates = DockDividerUpdates()
@@ -136,16 +142,19 @@ private struct SessionPaneColumns<Content: View>: View {
             let dividerWidth = DockLayout.paneDivider
             let columnDividerWidth = CGFloat(slots.count - 1) * dividerWidth
             let dockedInspectorWidth = Self.inspectorWidth + dividerWidth
-            let fractions = SessionPaneStore.fractions(columnFractions, count: slots.count)
+            let proposed = SessionPaneStore.fractions(
+                columnFractions.isEmpty ? store.columnShares : columnFractions, count: slots.count)
             let docked =
                 inspector != nil
                 && SessionPaneStore.canDockInspector(
                     availableColumnWidth: geometry.size.width - columnDividerWidth - dockedInspectorWidth,
-                    fractions: resizeStart ?? fractions)
+                    fractions: resizeStart ?? proposed)
             let inspectorWidth = docked ? dockedInspectorWidth : 0
             // Explicit widths from the column shares: columns never overflow the window or clip a composer.
             let available = max(
                 0, geometry.size.width - inspectorWidth - columnDividerWidth)
+            let fractions = NavigatorLayout.fit(
+                proposed, width: available, minimum: SessionPaneStore.minColumnWidth, lock: locked)
             let widths = fractions.map { $0 * available }
             let activeSlot = slots.firstIndex(where: \.isActive) ?? 0
             let inspectorStart = widths.prefix(activeSlot + 1).reduce(0, +) + CGFloat(activeSlot) * dividerWidth
@@ -177,7 +186,7 @@ private struct SessionPaneColumns<Content: View>: View {
                                 // takes a tab; the hovered one lights up.
                                 if target != nil {
                                     SessionPaneDropHint(
-                                        title: "Add as tab", icon: .plus, isActive: isTabTarget(slot)
+                                        title: "Add as tab · Column \(index + 1)", icon: .plus, isActive: isTabTarget(slot)
                                     )
                                     .padding(.top, headerHeight)
                                     .frame(width: widths[index] * (isLast(index) ? 1 - zone : 1))
@@ -216,7 +225,8 @@ private struct SessionPaneColumns<Content: View>: View {
             }
             .overlay(alignment: .trailing) {
                 if target != nil, zone > 0 {
-                    SessionPaneDropHint(title: "New column", icon: .columnsPlusRight, isActive: isNewColumnTarget)
+                    SessionPaneDropHint(
+                        title: "New column \(slots.count + 1)", icon: .columnsPlusRight, isActive: isNewColumnTarget)
                         .padding(.top, headerHeight)
                         .frame(width: (widths.last ?? 0) * zone)
                 }
@@ -226,7 +236,12 @@ private struct SessionPaneColumns<Content: View>: View {
             .onChange(of: draggedDivider) { _, divider in
                 if divider == nil { endResize() }
             }
-            .onChange(of: slots.map(\.id)) { _, _ in endResize() }
+            .onChange(of: geometry.size.width, initial: true) { store.rowWidth = geometry.size.width }
+            .onChange(of: slots.map(\.id)) {
+                locked = nil
+                columnFractions = []
+                endResize()
+            }
             .onDisappear { endResize() }
             .onDrop(
                 of: [SessionPaneDrag.contentType],
@@ -270,13 +285,33 @@ private struct SessionPaneColumns<Content: View>: View {
                                 endResize()
                             }
                     )
-                    .onTapGesture(count: 2) { columnFractions = [] }
+                    .onTapGesture(count: 2) {
+                        locked = nil
+                        columnFractions = []
+                        store.columnShares = []
+                        store.rememberLayout()
+                    }
+                    .contextMenu {
+                        ForEach([index - 1, index], id: \.self) { side in
+                            Button("Lock column \(side + 1) width") { locked = (side, fractions[side] * available) }
+                        }
+                        if locked != nil {
+                            Button("Unlock width") {
+                                columnFractions = fractions
+                                store.columnShares = fractions
+                                store.rememberLayout()
+                                locked = nil
+                            }
+                        }
+                    }
+                    .accessibilityValue(locked.map { "Column \($0.index + 1) locked" } ?? "Unlocked")
                     .accessibilityLabel("Resize columns")
             }
     }
 
     private func resizeColumn(before index: Int, delta: CGFloat, available: CGFloat) {
         guard available > 0, let resizeStart else { return }
+        if let locked, locked.index == index || locked.index == index - 1 { return }
         let next = SessionPaneStore.resized(
             resizeStart, divider: index - 1, delta: delta / available,
             minFraction: SessionPaneStore.minColumnWidth / available)
@@ -285,6 +320,10 @@ private struct SessionPaneColumns<Content: View>: View {
 
     private func endResize() {
         dividerUpdates.cancel()
+        if resizeStart != nil, columnFractions.count == slots.count {
+            store.columnShares = columnFractions
+            store.rememberLayout()
+        }
         resizeStart = nil
     }
 

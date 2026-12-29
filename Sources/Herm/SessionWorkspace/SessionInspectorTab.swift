@@ -20,6 +20,26 @@ struct SessionInspectorTabItem: Identifiable {
     var pluginCodicon: String?
     /// The roster holding `profileID`'s bot, on the gateway the tab's chat belongs to.
     var bots: BotModeModel?
+    var miniature: InspectorMiniature?
+    var safeTitle: String?
+    var timelineModel: DockModel?
+}
+
+/// Subscribe only while the preview is on screen, not for every tab in the strip.
+struct InspectorTabPreview: View {
+    let tab: SessionInspectorTabItem
+    @State private var turns: [Bool] = []
+
+    var body: some View {
+        if let model = tab.timelineModel {
+            InspectorMiniatureView(value: .timeline(turns))
+                .onReceive(model.$messages.map { messages in
+                    messages.suffix(8).map { $0.role == .user }
+                }.removeDuplicates()) { turns = $0 }
+        } else {
+            InspectorMiniatureView(value: tab.miniature ?? .concealed)
+        }
+    }
 }
 
 /// The avatar of the bot a chat tab belongs to; the tab's glyph until its roster has that bot.
@@ -91,6 +111,8 @@ struct SessionInspectorTab: View {
     let moveRight: (() -> Void)?
 
     @State private var hovered = false
+    @State private var keyboardFocused = false
+    @Environment(\.dockHostVisible) private var visible
     @State private var isDropTarget = false
     @State private var surface = SessionInspectorTabSurface()
 
@@ -133,15 +155,18 @@ struct SessionInspectorTab: View {
     }
 
     private var selectionButton: some View {
-        SessionInspectorTabDragSource(
+        let concealed = tab.miniature == .concealed
+        let title = concealed ? (tab.safeTitle ?? "Private tab") : tab.title
+        return SessionInspectorTabDragSource(
             payload: drag, title: tab.title, isSelected: tab.isSelected, select: tab.select,
-            dragging: { _ in }, entered: { hovered = true }, content: selectionLabel, preview: { surface.view }
+            dragging: { _ in }, entered: { hovered = true }, content: selectionLabel, preview: { surface.view },
+            focusChanged: { keyboardFocused = $0 }
         )
-        .dockHoverTip(
-            tab.title, edge: .bottom, gap: 6,
+        .background(DockHoverTipAnchor(
+            text: title, edge: .bottom, gap: 6, hovering: visible && (hovered || keyboardFocused),
             preview: DockHoverTipPreview(
                 contentID: AnyHashable([
-                    tab.id, tab.title, tab.fileName ?? "", tab.profileID ?? "", tab.gatewayID ?? "",
+                    tab.id, title, String(describing: tab.miniature), tab.profileID ?? "", tab.gatewayID ?? "",
                     String(tab.isSelected),
                 ]),
                 content: AnyView(
@@ -152,15 +177,15 @@ struct SessionInspectorTab: View {
                             } else {
                                 DockIcon(tab.icon)
                             }
-                            Text(tab.title).dockFont(.body, weight: .semibold).lineLimit(2)
+                            Text(title).dockFont(.body, weight: .semibold).lineLimit(2)
                         }
-                        if let file = tab.fileName, file != tab.title { Text(file).dockFont(.metadata).lineLimit(2) }
+                        if tab.miniature != nil { InspectorTabPreview(tab: tab) }
                         Text(
                             [tab.profileID, tab.gatewayID, tab.isSelected ? "Active" : "Click to switch"].compactMap {
                                 $0
                             }.joined(separator: " · ")
                         ).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    }.dockPadding(10).frame(maxWidth: 280, alignment: .leading))))
+                    }.dockPadding(10).frame(maxWidth: 280, alignment: .leading)))))
     }
 
     private var glyph: some View {

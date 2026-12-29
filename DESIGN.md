@@ -2661,6 +2661,10 @@ No percentages, invented timelines, or resource meters are shown.
 
 ### Navigation sidebar
 
+Command Center lists Open work from the current layout before actions. Match exact
+titles first. Arrows and hover change the scope preview only; Return activates the
+highlighted result. Do not index browser history, transcript text or closed tabs.
+
 The desktop shell lays out the Chats list, current page, and session inspector in
 the window's SwiftUI host. It commits final widths immediately when visibility
 changes. The narrow divider has a wider grab area and can be adjusted with VoiceOver.
@@ -3547,6 +3551,13 @@ Per-job history uses Hermes-returned session identities and script-output
 previews; reports stay attached to their owning job and profile.
 
 ### Session inspector
+
+Search the + picker with open tabs first; Return prefers an exact open title.
+Escape cancels without selecting. Control-Command-T opens inspector recents;
+arrows preview, Return commits. Hover and focus show a bounded turn pattern,
+change counts or a GitHub reference, never captured page pixels or message text.
+Control-Command-[ and ] move between visible workspace regions. Terminal input,
+marked text and dialogs take precedence. Shortcut search accepts task synonyms.
 
 Message and trace headers use the toolbar copy icon. Copying a truncated trace includes the full field.
 
@@ -5392,6 +5403,19 @@ container and do not insert a status row above it.
 
 #### Split session panes
 
+The icon rail keeps the selected destination when the Chats list collapses.
+Workspace overview groups loaded chats by gateway identity. Filter by state,
+host, reported model or a mounted branch; follow the current project and chat
+back to its open preview. Recent destinations keep their original gateway.
+Drag one tile onto another to compare them without acknowledging unread replies,
+or select tiles in their menus and choose a fitting column diagram. Chat + tool
+pairs the focused session with Timeline or Artifacts when space permits. Existing
+splits offer numbered tab and column targets instead of replacing drafts.
+Restore last layout resolves saved identities against loaded chats only, skipping
+missing or detached chats. It restores no terminal and holds queued prompts.
+The divider menu locks one reference width; the readable minimum wins on resize.
+Double-click unlocks and equalizes. Inspector reflow preserves the visible row.
+
 Chat can split into up to three equal, flat columns separated by 1pt themed dividers.
 Every column is a tab group of sessions, and exactly one column is active. The
 active column renders the main conversation with the full header (title and
@@ -6374,6 +6398,10 @@ proposed order; missing or cyclic dependencies block ordering. The pipeline uses
 literal workflow dependencies at the PR head. Keep check results separate from
 job names, which can differ for matrix builds. Verify selected failures against
 the current head before staging a chat draft. Never attach logs or trigger CI.
+
+The detail header copies the current number, owner/repository#number or canonical
+GitHub link. Never copy a page query or fragment. A successful write replaces the
+copy glyph with a check for 1.5 seconds without changing the control's bounds.
 
 On the standalone Pull Requests page, full-width search leads the list toolbar.
 The shared GitHub browse row names the current repository scope and lifecycle

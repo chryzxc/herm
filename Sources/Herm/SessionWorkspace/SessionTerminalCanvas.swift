@@ -3,6 +3,8 @@ import Combine
 import SwiftTerm
 import SwiftUI
 
+extension TerminalView: WorkspaceTerminalResponder {}
+
 /// Each shell retains its screen and scrollback when switching tabs.
 @MainActor
 final class SessionTerminalEmulator: NSObject, @preconcurrency TerminalViewDelegate {

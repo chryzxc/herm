@@ -99,7 +99,8 @@ final class EdgeQuickConversationModel: ObservableObject {
     /// `botChat` opens a bot's main chat, which Hermes may create or resolve from its placeholder.
     @discardableResult
     func startLoad(
-        _ destination: QuickDestination, runtime: DockModel, botChat: HermesSession? = nil
+        _ destination: QuickDestination, runtime: DockModel, botChat: HermesSession? = nil,
+        passive: Bool = false
     ) -> Task<Bool, Never>? {
         guard runtime.secondaryGatewaySettings?.id == destination.gatewayID,
             let session = botChat ?? destination.session
@@ -118,9 +119,12 @@ final class EdgeQuickConversationModel: ObservableObject {
         let epoch = runtime.botSelectionConnectionEpoch
         // Reloading a failed chat must not drop what is waiting in its composer.
         let waiting = botChat == nil ? nil : model.takeComposerDraft()
+        if passive {
+            model.holdQueuedPromptsForExternalNavigation(sessionID: session.id, profileID: destination.profileID)
+        }
         let resume = model.startSessionResume(
             session, reportFailure: true, profileID: botChat == nil ? nil : destination.profileID,
-            isBotChatOpen: botChat != nil)
+            reviewUnread: !passive, isBotChatOpen: botChat != nil)
         if let waiting { model.applyComposerDraft(waiting) }
         if let parked = parkedDrafts.removeValue(forKey: destination.sessionKey) {
             model.applyComposerDraft(parked)

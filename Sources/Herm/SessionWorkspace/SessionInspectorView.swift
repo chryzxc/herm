@@ -115,6 +115,8 @@ struct SessionInspector: View {
     @AppStorage(SessionBrowserKey.openSessionsKey) private var browserSessionsRaw = ""
     @State private var isShowingNewTab = false
     @State private var toolQuery = ""
+    @FocusState private var searchingTools: Bool
+    @State private var toolOrigin = WorkspaceFocusReturn()
     @State private var managingTools = false
     @AppStorage("inspector.toolOrder.v1") private var toolData = Data()
     @State private var simulatorSections: [String] = []
@@ -400,6 +402,7 @@ struct SessionInspector: View {
         .task(id: desktopPluginHost != nil && !usesGatewayTools) {
             if desktopPluginHost != nil, !usesGatewayTools { await desktopPlugins.refresh() }
         }
+        .modifier(InspectorTabSwitcher(tabs: orderedTabs, workspace: WorkspaceIdentity.session(model)))
         .task(id: hostVisible ? folderScope : nil) {
             guard let scope = folderScope, hostVisible else { return }
             let directory = try? await HermesControlRPC(client: model.controlRPCClient)
@@ -935,15 +938,43 @@ struct SessionInspector: View {
     private func toolPicker(_ entries: [SessionInspectorNewTab]) -> some View {
         let prefs = (try? JSONDecoder().decode(ToolOrder.self, from: toolData)) ?? ToolOrder()
         let ids = entries.map(\.toolKey)
-        let ordered = prefs.sorted(ids, reveal: managingTools || !toolQuery.isEmpty)
+        let ordered = prefs.sorted(ids, reveal: managingTools)
         let tabs = orderedTabs.filter { toolQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(toolQuery) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare(toolQuery) == .orderedSame
+                && $1.title.localizedCaseInsensitiveCompare(toolQuery) != .orderedSame }
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                DockSearchField(placeholder: "Search tabs and tools", text: $toolQuery)
-                Button(managingTools ? "Done" : "Edit") { managingTools.toggle() }.buttonStyle(.dockHover)
+                DockSearchField(
+                    placeholder: "Search tabs and tools", text: $toolQuery, focus: $searchingTools,
+                    onEscape: { isShowingNewTab = false }
+                )
+                .onAppear { searchingTools = true }
+                .onSubmit {
+                    guard !managingTools else { return }
+                    if let tab = tabs.first {
+                        isShowingNewTab = false
+                        tab.select()
+                    } else if !toolQuery.isEmpty, let entry = ordered.compactMap({ key in
+                        entries.first { $0.toolKey == key && $0.title.localizedCaseInsensitiveContains(toolQuery) }
+                    }).first {
+                        switch entry {
+                        case .section(let section):
+                            if entry.opensAdditionalInstance { openNew(section) } else { reopen(section) }
+                        case .plugin(let id, _, _): openPlugin(id)
+                        case .reopenClosed: reopenLastClosed()
+                        case .conversation: return
+                        }
+                        isShowingNewTab = false
+                    }
+                }
+                Button(managingTools ? "Done" : "Edit") { managingTools.toggle() }.buttonStyle(.dockSecondary)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    if !managingTools && !tabs.isEmpty {
+                        Text("Switch to tab").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                        ForEach(tabs) { tab in newTabRow(tab.title, icon: tab.icon, action: tab.select) }
+                    }
                     ForEach(ordered, id: \.self) { key in
                         if let entry = entries.first(where: { $0.toolKey == key }),
                             toolQuery.isEmpty || entry.title.localizedCaseInsensitiveContains(toolQuery)
@@ -954,10 +985,6 @@ struct SessionInspector: View {
                                 if managingTools { toolOptions(key, prefs, ordered) }
                             }
                         }
-                    }
-                    if !managingTools && !tabs.isEmpty {
-                        Text("Switch to tab").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                        ForEach(tabs) { tab in newTabRow(tab.title, icon: tab.icon, action: tab.select) }
                     }
                 }
             }.frame(maxHeight: 380)
@@ -1015,10 +1042,11 @@ struct SessionInspector: View {
     private var newTabMenu: some View {
         let entries =
             SessionInspectorNewTab.menu(
-                visible: visibleSections, open: openSections, canReopen: !recentClosed.isEmpty,
+                visible: visibleSections, open: openSections, canReopen: !usesGatewayTools && !recentClosed.isEmpty,
                 allowsConversation: conversationPanes != nil)
             + closedPluginEntries
         return Button {
+            toolOrigin.capture()
             isShowingNewTab.toggle()
         } label: {
             DockIcon(.plus, size: 14, color: Color.dockPrimaryText)
@@ -1037,6 +1065,7 @@ struct SessionInspector: View {
                 .onDisappear {
                     managingTools = false
                     toolQuery = ""
+                    toolOrigin.restore()
                 }
         }
     }
@@ -1178,6 +1207,20 @@ struct SessionInspector: View {
             }, pluginCodicon: plugin.codicon)
     }
 
+    private func miniature(_ section: Section) -> InspectorMiniature {
+        guard hostVisible else { return .concealed }
+        switch section {
+        case .timeline: return .timeline([])
+        case .changes:
+            guard matchingRepositoryID != nil, let changes = workflow.changes else { return .concealed }
+            return .changes(staged: changes.stagedCount, total: changes.files.count)
+        case .github:
+            guard let item = gitHub.item(for: WorkspaceIdentity.session(model))?.reference else { return .concealed }
+            return .reference(item.title)
+        default: return .concealed
+        }
+    }
+
     private func sectionTab(_ section: Section) -> SessionInspectorTabItem {
         SessionInspectorTabItem(
             id: "section:" + section.rawValue, title: sectionTitle(section),
@@ -1190,7 +1233,8 @@ struct SessionInspector: View {
                     selectedSection = section
                     selectedExtraID = nil
                 }
-            }, close: { close(section) })
+            }, close: { close(section) }, miniature: miniature(section), safeTitle: section.navigationTitle,
+            timelineModel: hostVisible && section == .timeline ? model : nil)
     }
 
     private func extraTab(_ extra: ExtraTab) -> SessionInspectorTabItem {
@@ -1207,7 +1251,7 @@ struct SessionInspector: View {
                     deselectPlugin()
                     selectedExtraID = extra.id
                 }
-            }, close: { closeExtra(extra) })
+            }, close: { closeExtra(extra) }, miniature: .concealed, safeTitle: fallback)
     }
 
     private var visiblePreviews: [SessionPreviewTab] {
@@ -1239,7 +1283,7 @@ struct SessionInspector: View {
             },
             close: { messageTabs.close(message.id, in: workspace) },
             profileID: chat?.destination.profileID, gatewayID: chat?.destination.gatewayID,
-            fileName: message.content.fileName, bots: chat?.bots)
+            fileName: message.content.fileName, bots: chat?.bots, miniature: .concealed)
     }
 
     private var inspectorHeader: some View {
