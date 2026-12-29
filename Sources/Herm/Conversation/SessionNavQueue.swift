@@ -149,7 +149,19 @@ struct SessionNavQueue: View, Equatable {
     private let reminders = SidebarReminders.shared
     private var reminderScope: SidebarReminderScope {
         SidebarReminderScope(
-            store: reminders, gateway: primaryGatewayID, profile: sidebarSnapshot.inputs.profileScopeID)
+            store: reminders, gateway: primaryGatewayID, profile: sidebarSnapshot.inputs.profileScopeID
+        ) { change, until in
+            let profile = model.profileScopeID
+            sidebarUndo = (
+                UUID(), "Until \(SidebarReminderSchedule.label(until)) · Undo",
+                { [weak model] in
+                    guard model?.gatewaySettings.id == change.key.gateway, model?.profileScopeID == profile else {
+                        return false
+                    }
+                    SidebarReminders.shared.undo(change)
+                    return false // Local preference only; no history refresh.
+                })
+        }
     }
     @State private var sidebarUndo: (id: UUID, title: String, perform: () async -> Bool)?
     @State private var unreadSidebarSessions: Set<ProfileScopedID> = []
@@ -1783,6 +1795,7 @@ struct SessionNavQueue: View, Equatable {
         let scope = reminderScope
         let markers = reminders.markers
         return [conversations, automations].joined().filter { markers[scope.key($0)]?.until != nil }
+            .sorted { (markers[scope.key($0)]?.until ?? .distantFuture) < (markers[scope.key($1)]?.until ?? .distantFuture) }
     }
 
     private struct HistoryScope: Equatable {
@@ -1944,16 +1957,21 @@ struct SessionNavQueue: View, Equatable {
                             projectsOutline(projects, statuses: statuses, style: style)
                         } else {
                             if !sleeping.isEmpty {
-                                DockMenu {
-                                    ForEach(sleeping) { session in
-                                        Button("Wake " + session.displayTitle, icon: .bellRinging) {
-                                            reminders.snooze(reminderScope.key(session), until: nil)
+                                DisclosureGroup("Snoozed · \(sleeping.count)") {
+                                    ForEach(sleeping, id: \.[sidebarSection: "sleeping"]) { session in
+                                        let key = reminderScope.key(session)
+                                        if let until = reminders.markers[key]?.until {
+                                            let owner = "\(key.scope.profileID ?? "default") · \(session.id)"
+                                            HStack {
+                                                SidebarWakeLabel(title: session.displayTitle, owner: owner, until: until)
+                                                Spacer(minLength: 2)
+                                                Button("Wake now") { reminders.snooze(key, until: nil) }
+                                                    .buttonStyle(.dockSecondary)
+                                                    .accessibilityLabel("Wake now: \(session.displayTitle), \(owner)")
+                                            }.dockPadding(.vertical, 4)
                                         }
                                     }
-                                } label: {
-                                    Text("Snoozed · \(sleeping.count)").dockFont(.metadata).foregroundStyle(
-                                        style.secondaryText)
-                                }
+                                }.dockFont(.metadata).dockPadding(.horizontal, 8)
                             }
                             if let inbox {
                                 if selectedAgentID != nil {

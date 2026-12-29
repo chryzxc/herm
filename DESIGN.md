@@ -2685,6 +2685,10 @@ matching sessions and that agent’s message headers on the same gateway. Keep u
 and activity marks visible. Align agent and group timestamps at the trailing edge.
 Use 14pt glyphs in 28pt square targets with 2pt spacing for trailing Chats view actions. Share the bare icon hover treatment and horizontal ellipsis. Fill the pin when Pinned is active.
 In Inbox, show conversations directly without a Recents heading, count, or disclosure.
+Snooze a primary chat for an hour, a day, tomorrow at 9 AM local time, or a chosen future date and time.
+Show the deadline with Undo. In Snoozed, order by earliest deadline, include the profile, session ID and
+time left, and offer Wake now. Neither waking nor undoing changes the unread flag. Fresh decisions and
+failures wake their own chat; reconnect replay does not.
 Place Mark all as read and Refresh before the pin and layout controls in the Inbox toolbar.
 With an agent selected, show Main chat above the list and keep both actions in its context menu.
 Offer Open main chat in the horizontal avatar context menu.

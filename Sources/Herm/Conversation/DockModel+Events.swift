@@ -360,6 +360,17 @@ extension DockModel {
         if storedTranscriptAttach == nil { captureObservedKanbanTaskIDs(type: type, params: params) }
         capturePendingClarification(type: type, params: params)
         eventRouter.route(event)
+        if !recoveryOnly, !isStoredSelection, secondaryGatewaySettings == nil,
+            failed || ["approval.request", "clarification.request", "clarify.request"].contains(type),
+            let owner = eventSessionID,
+            let profile = attentionProfile(sessionID: owner, params: params)
+        {
+            let key = SidebarReminders.Key(
+                gateway: gatewaySettings.id, scope: .init(profileID: profile, resourceID: rowSessionID(owner)))
+            SidebarReminders.shared.wakeForDecision(
+                key, at: dateValue(params["timestamp"]) ?? dateValue(noticePayload["timestamp"]) ?? Date(),
+                replayed: params["herm_trace_replayed"] as? Bool == true)
+        }
         reconcileDirectBotLifecycle(type: type, params: params)
         if interruptionCoordinator != nil, let owner = eventSessionID,
             secondaryGatewaySettings != nil || matchesSelection != true

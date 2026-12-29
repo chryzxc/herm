@@ -738,6 +738,8 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         if marker?.until == nil || sessionStatus.requiresInput || session.isHidden { visibleSessionRow }
     }
     @Environment(\.reminderScope) private var reminderScope
+    @State private var choosingWake = false
+    @State private var wakeDate = Date()
     private var marker: SidebarReminders.Marker? {
         guard gatewayID == nil, let scope = reminderScope else { return nil }
         return scope.store.markers[scope.key(session)]
@@ -834,6 +836,18 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .opacity(isDeleting ? 0.5 : 1)
         .onHover { isHovered = $0 }
         .overlay { DockRowContextMenu(hovering: isHovered) { contextActions } }
+        .dockPopover(isPresented: $choosingWake, arrowEdge: .trailing) {
+            if let scope = reminderScope {
+                VStack(alignment: .leading, spacing: 10) {
+                    DatePicker("Wake at", selection: $wakeDate, in: Date()...)
+                    Button("Snooze until \(SidebarReminderSchedule.label(wakeDate))") {
+                        guard wakeDate > Date() else { return }
+                        choosingWake = false
+                        scope.schedule(scope.key(session), until: wakeDate)
+                    }.buttonStyle(.dockPrimary).disabled(wakeDate <= Date())
+                }.dockPadding(12).dockMenuSurface()
+            }
+        }
         .onChange(of: isEditingTitle) { _, editing in
             if editing {
                 titleDraft = session.displayTitle
@@ -998,10 +1012,19 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             }
             if !sessionStatus.requiresInput {
                 Button("Snooze for one hour", icon: .alarm) {
-                    scope.store.snooze(key, until: Date().addingTimeInterval(3600))
+                    scope.schedule(key, until: Date().addingTimeInterval(3600))
                 }
                 Button("Snooze for one day", icon: .calendar) {
-                    scope.store.snooze(key, until: Calendar.current.date(byAdding: .day, value: 1, to: Date()))
+                    scope.schedule(key, until: Calendar.current.date(byAdding: .day, value: 1, to: Date()))
+                }
+                if let morning = SidebarReminderSchedule.tomorrowMorning(after: Date()) {
+                    Button("Tomorrow morning · \(SidebarReminderSchedule.label(morning))", icon: .alarm) {
+                        scope.schedule(key, until: morning)
+                    }
+                }
+                Button("Choose date and time…", icon: .calendar) {
+                    wakeDate = Date().addingTimeInterval(3600)
+                    choosingWake = true
                 }
             }
         }
