@@ -24,6 +24,7 @@ struct MessageNavigatorItem: Equatable, Identifiable, Sendable {
     /// Set for a stored message that is not loaded into the transcript yet.
     /// Selecting it loads history through this row before jumping.
     var storedRowID: Int? = nil
+    var event: String? = nil
 
     var id: MessageNavigatorTarget { target }
     var messageID: UUID { target.messageID }
@@ -99,12 +100,14 @@ enum MessageNavigator {
         let revision: Int
         let isUser: Bool
         let isReply: Bool
+        let event: String?
         let hasImages: Bool
 
         init(_ message: ChatMessage) {
             id = message.id
             revision = message.contentRevision
             isUser = message.role == .user
+            event = MessageNavigator.event(for: message)
             isReply = message.role == .hermes && message.systemEvent == nil && message.kanbanNotice == nil
             hasImages = message.hasImages
         }
@@ -185,6 +188,15 @@ enum MessageNavigator {
         return items
     }
 
+    static func event(for message: ChatMessage) -> String? {
+        if message.isError || message.activity.contains(where: \.didFail) { return "Failure" }
+        if message.systemEvent != nil { return "System event" }
+        if message.kanbanNotice != nil { return "Kanban" }
+        if !message.activity.isEmpty { return "Activity" }
+        if message.hasImages || !message.attachmentURLs.isEmpty { return "Attachment" }
+        return nil
+    }
+
     static func item(
         for message: ChatMessage, ordinal: Int, sessionID: String, previewLimit: Int = defaultPreviewLimit
     ) -> MessageNavigatorItem {
@@ -192,7 +204,8 @@ enum MessageNavigator {
         return MessageNavigatorItem(
             target: MessageNavigatorTarget(sessionID: sessionID, messageID: message.id), ordinal: ordinal,
             roleLabel: message.role == .user ? "You" : "Herm", preview: boundedPreview(text, limit: previewLimit),
-            contentRevision: message.contentRevision, hasImages: message.hasImages, searchText: text)
+            contentRevision: message.contentRevision, hasImages: message.hasImages, searchText: text,
+            event: event(for: message))
     }
 
     private static func addingEarlierPrompts(
@@ -399,6 +412,7 @@ enum MessageNavigator {
             mix(UInt64(bitPattern: Int64(message.contentRevision)))
             mix(message.role == .user ? UInt64(1) : 0)
             mix(UInt64(message.images.count + message.restoredImageURLs.count))
+            mix(UInt64(bitPattern: Int64(event(for: message)?.hashValue ?? 0)))
         }
         return value
     }
@@ -771,6 +785,12 @@ struct MessageNavigatorView: View {
                 Capsule()
                     .fill(markerColor(for: item, activeTarget: activeTarget, distanceFromHover: distanceFromHover))
                     .frame(width: width, height: 3)
+                    .overlay(alignment: .leading) {
+                        if let event = item.event {
+                            Circle().fill(event == "Failure" ? Color.dockDestructive : Color.dockAccent)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
                     .frame(width: 28, height: hoverZoneHeight, alignment: .leading)
                     .animation(
                         .easeInOut(duration: 0.16).delay(Double(distanceFromHover ?? 5) * 0.022),
@@ -778,7 +798,7 @@ struct MessageNavigatorView: View {
                     )
                     .allowsHitTesting(false)
                     .accessibilityElement()
-                    .accessibilityLabel("Jump to message \(item.ordinal), \(item.roleLabel)")
+                    .accessibilityLabel("Jump to message \(item.ordinal), \(item.roleLabel), \(item.event ?? "") \(item.preview)")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction {
                         selectedTarget = item.target
@@ -810,7 +830,7 @@ struct MessageNavigatorView: View {
 
             if let previewItem {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(previewItem.ordinal) · \(previewItem.roleLabel)")
+                    Text("\(previewItem.ordinal) · \(previewItem.roleLabel)" + (previewItem.event.map { " · " + $0 } ?? ""))
                         .dockFont(.compactStatus, weight: .semibold)
                         .foregroundStyle(Color.dockPrimaryText)
                     Text(previewItem.preview.isEmpty ? "(empty message)" : previewItem.preview)
