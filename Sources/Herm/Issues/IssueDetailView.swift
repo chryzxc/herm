@@ -116,6 +116,7 @@ struct IssueDetailView: View {
                     .frame(maxHeight: .infinity)
                     .background { if titleRow != nil { TitlebarDoubleClickArea() } }
                 DockToolGroup {
+                    GitHubCopyMenu(reference: displayedIssue.reference)
                     if let url = displayedIssue.webURL {
                         GitHubLinkButton(
                             destination: url,

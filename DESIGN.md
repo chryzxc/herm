@@ -6230,6 +6230,10 @@ Group the Copy hash and Open on GitHub icons beside the commit identifier.
 
 ### Pull requests and Issues metadata
 
+The detail header copies the current number, owner/repository#number or canonical
+GitHub link. Never copy a page query or fragment. A successful write replaces the
+copy glyph with a check for 1.5 seconds without changing the control's bounds.
+
 On the standalone Pull Requests page, full-width search leads the list toolbar.
 The shared GitHub browse row names the current repository scope and lifecycle
 state with single-caret menus. Long repository names truncate in the middle

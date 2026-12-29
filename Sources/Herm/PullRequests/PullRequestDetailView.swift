@@ -689,17 +689,8 @@ struct PullRequestDetailView: View {
                     label: watches.contains(pr) ? "Stop watching pull request" : "Watch pull request", size: 28,
                     style: DockThemePalette(theme: DockThemeRuntime.current)
                 ) { watches.toggle(pr) }
+                GitHubCopyMenu(reference: pr.reference)
                 if let url = pr.webURL {
-                    DockMenu {
-                        let ref = "\(pr.repository.id)#\(pr.number)"
-                        Button("Copy PR reference", icon: .copy) { copyPR(ref) }
-                        Button("Copy Markdown link", icon: .link) { copyPR("[\(ref)](\(url.absoluteString))") }
-                    } label: {
-                        DockIconButtonLabel(icon: .copy, size: 28)
-                    }
-                    .fixedSize()
-                    .help("Copy pull request")
-                    .accessibilityLabel("Copy pull request")
                     GitHubLinkButton(destination: url, accessibilityLabel: "Open pull request on GitHub")
                 }
                 DockIconButton(
@@ -900,10 +891,6 @@ struct PullRequestDetailView: View {
             key: (contextRouter?.model.map { WorkspaceIdentity.session($0) } ?? "global") + ":pr:" + pr.id)
     }
 
-    private func copyPR(_ value: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-    }
 
     private func reviewNavigation(_ pr: PullRequestRecord) -> some View {
         let files = (center.filesByID[pr.id] ?? []).map(\.id)
