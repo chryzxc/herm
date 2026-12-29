@@ -6721,6 +6721,8 @@ themes, including Monochrome and E-Ink. Description prose stays within an
 
 ### Calendar workspace
 
+The daily timeline separates projected starts, timed events, recorded claims and decisions. Mark simultaneous starts and collisions with timed events, not inferred durations. Today’s briefing combines overnight claims, pending decisions and upcoming items. Review action uses a local-output, one-time automation draft bound to the shown gateway and profile. Confirmation applies to scheduling, not execution.
+
 Use the Attach to chat icon beside the labeled task and scheduling actions in the item inspector.
 
 Calendar and Reminders permission requests require an explicit Connect or enable action.
