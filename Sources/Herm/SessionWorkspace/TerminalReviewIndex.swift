@@ -10,7 +10,8 @@ struct TerminalReviewIndex {
     var selected: NSRange? { matches.indices.contains(position) ? matches[position] : nil }
 
     private static let diagnostic = try! NSRegularExpression(
-        pattern: #"(?im)^.*?\b(?:error|fatal|panic|failed|exception|traceback)\b.*$"#)
+        pattern: #"(?im)^.*?\b(?:(?-i:[A-Z][A-Za-z0-9_]{0,62})?(?:error|exception)"#
+            + #"|fatal|panic|(?<!\b0 )failed|traceback)\b.*$"#)
 
     mutating func update(_ text: String, query: String, errors: Bool, offset: Int = 0) {
         let previous = selected.map { $0.location + base - offset }

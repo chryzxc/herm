@@ -24,8 +24,9 @@ struct TerminalReviewBar: View {
                         .focused($editing).onSubmit { index.move(1) }
                         .onExitCommand { dismiss() }
                 }
-                Text(index.matches.isEmpty ? "0" : "\(index.position + 1) of \(index.matches.count)")
-                    .dockFont(.metadata).monospacedDigit().accessibilityLabel("Matches")
+                let count = index.matches.isEmpty ? "0" : "\(index.position + 1) of \(index.matches.count)"
+                Text(count).dockFont(.metadata).monospacedDigit()
+                    .accessibilityLabel("Matches").accessibilityValue(count)
                 DockToolGroup {
                     DockIconButton(icon: .arrowUp, label: "Previous match") { index.move(-1) }
                     DockIconButton(icon: .arrowDown, label: "Next match") { index.move(1) }

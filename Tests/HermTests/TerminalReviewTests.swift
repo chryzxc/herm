@@ -48,6 +48,8 @@ private func checkTerminalReview() {
     precondition(index.position == 1 && index.selected?.location == 4)
     index.update("ok\nerror: failed\n0 errors\nFatal: no\n", query: "", errors: true)
     precondition(index.matches.count == 2)
+    index.update("TypeError: missing\n0 failed\nRuntimeException: bad state\n", query: "", errors: true)
+    precondition(index.matches.count == 2 && index.selected?.location == 0)
     precondition(TerminalPin.allowed("git status"))
     for unsafe in ["git status\r", "git status\n", "export KEY=value", "curl -H Authorization", "git status; ls"] {
         precondition(!TerminalPin.allowed(unsafe))
