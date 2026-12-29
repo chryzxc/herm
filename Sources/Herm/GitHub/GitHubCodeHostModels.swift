@@ -25,6 +25,9 @@ struct GitHubCheckSummary: Equatable, Identifiable, Sendable {
     let conclusion: String?
     let detailsURL: URL?
 
+    var startedAt: Date?
+    var completedAt: Date?
+
     var statusIconState: DockStatusIconState {
         if status.lowercased() == "in_progress" { return .running }
         if isPending { return .pending }
