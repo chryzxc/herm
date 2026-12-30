@@ -28,6 +28,7 @@ struct KnowledgeGraphView: View {
     let close: () -> Void
     @Binding var route: KnowledgeRoute
     @State private var mapReset = 0
+    @State private var graphLayout = KnowledgeGraph.LayoutCache()
     let reader: (HermesJourneyNode) -> (@MainActor () async throws -> String)?
     let correction: (HermesJourneyNode) -> (() -> Void)?
 
@@ -37,7 +38,7 @@ struct KnowledgeGraphView: View {
     }
 
     var body: some View {
-        let graph = KnowledgeGraph(route.matches(nodes), focus: focus, page: route.current.page)
+        let graph = KnowledgeGraph(route.matches(nodes), focus: focus, page: route.current.page, layout: graphLayout)
         let selected =
             graph.nodes.first { $0.id == route.current.selection }
             ?? graph.nodes.max { $0.neighbors.count < $1.neighbors.count }

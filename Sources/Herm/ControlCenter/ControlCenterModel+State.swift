@@ -44,18 +44,17 @@ extension ControlCenterModel {
     /// destinations that need it, while the rail listens to this narrow set.
     var sidebarPresentationChanges: AnyPublisher<Void, Never> {
         Publishers.MergeMany(
-            $attention.map { _ in () }.eraseToAnyPublisher(),
-            $activeSessions.map { _ in () }.eraseToAnyPublisher(),
-            $latestActivities.map { _ in () }.eraseToAnyPublisher(),
-            $projects.map { _ in () }.eraseToAnyPublisher(),
-            $projectIDBySessionID.map { _ in () }.eraseToAnyPublisher(),
-            $projectSessionsByProjectID.map { _ in () }.eraseToAnyPublisher(),
+            DockModel.change($attention), DockModel.change($activeSessions), DockModel.change($latestActivities),
+            DockModel.change($projects), DockModel.change($projectIDBySessionID),
+            DockModel.change($projectSessionsByProjectID),
             $projectionRefreshStates.map { states in
-                states.filter { $0.key.hasPrefix("projects.sessions.") && $0.value.error != nil }
-            }.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            $projectProfileID.map { _ in () }.eraseToAnyPublisher(),
-            $isRefreshing.map { _ in () }.eraseToAnyPublisher(),
-            $isRefreshingProjectNavigation.map { _ in () }.eraseToAnyPublisher()
+                Set(
+                    states.compactMap { key, value in
+                        value.error != nil && key.hasPrefix("projects.sessions.") ? key : nil
+                    })
+            }.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            DockModel.changed($projectProfileID), DockModel.changed($isRefreshing),
+            DockModel.changed($isRefreshingProjectNavigation)
         ).eraseToAnyPublisher()
     }
 
@@ -281,34 +280,33 @@ extension ControlCenterModel {
 
     func recordProjectionFailure(_ projection: String, error: String) {
         let previous = projectionRefreshStates[projection]
-        projectionRefreshStates[projection] = ProjectionRefreshState(
+        let failed = ProjectionRefreshState(
             lastSuccess: previous?.lastSuccess,
             error: HermesDiagnosticsService.safeSummary(error),
             isStale: previous?.lastSuccess != nil,
             isRefreshing: false
         )
+        if previous != failed { projectionRefreshStates[projection] = failed }
         let safeMessage = "Hermes projection is unavailable. Refresh to try again."
         let capabilityDenied = ["unsupported", "unauthorized", "forbidden", "denied"]
             .contains { error.localizedCaseInsensitiveContains($0) }
+        let next: HermesProjectionState<Int>
         if capabilityDenied {
-            projectionStates[projection] = .unavailable(
+            next = .unavailable(
                 safeMessage:
                     "Hermes projection is unavailable because this capability is not supported or authorized. Reconnect Hermes and retry."
             )
-            return
-        }
-        if let previousState = projectionStates[projection] {
-            switch previousState {
-            case .ready(let count), .stale(let count, _):
-                projectionStates[projection] = .stale(count, safeMessage: safeMessage)
-            case .empty:
-                projectionStates[projection] = .stale(0, safeMessage: safeMessage)
-            default:
-                projectionStates[projection] = .failed(safeMessage: safeMessage)
-            }
         } else {
-            projectionStates[projection] = .failed(safeMessage: safeMessage)
+            switch projectionStates[projection] {
+            case .ready(let count), .stale(let count, _):
+                next = .stale(count, safeMessage: safeMessage)
+            case .empty:
+                next = .stale(0, safeMessage: safeMessage)
+            default:
+                next = .failed(safeMessage: safeMessage)
+            }
         }
+        if projectionStates[projection] != next { projectionStates[projection] = next }
     }
 
     func projectionCount(_ projection: String) -> Int {

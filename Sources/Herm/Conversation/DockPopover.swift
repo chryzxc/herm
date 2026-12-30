@@ -68,7 +68,7 @@ struct DockPopover: View {
     @State var editingAction: WorkspaceAction?
     @State var pendingRun: (WorkspaceAction, RichHostActionRouter.TerminalAction)?
     @State var lastActionResult: (id: UUID, status: String)?
-    @ObservedObject var actionPrompts = QuickDraftStore.shared
+    let actionPrompts = QuickDraftStore.shared
     @State private var isShowingShortcutList = false
     @State private var presentationHostID = UUID()
     let workspaceModel: DockModel
@@ -137,7 +137,7 @@ struct DockPopover: View {
     /// Not observed here: the transcript source subscribes to its pending
     /// actions, so a copy or reaction click no longer rebuilds every pane.
     @State var messageActionState = ConversationMessageActionState()
-    @StateObject var workspaceStore = WorkspaceStore.shared
+    let workspaceStore = WorkspaceStore.shared
     let agentUpdateService = HermesUpdateService.shared
     /// Not observed here: panes that show workflow state observe it themselves,
     /// and the root redraws only on `rootPresentationChanges`.
@@ -340,6 +340,11 @@ struct DockPopover: View {
             .onReceive(workspaceModel.workspacePresentationChanges) { _ in
                 modelRedrawHold.run { modelPresentationRevision &+= 1 }
             }
+            .onReceive(workspaceStore.workspacePresentationChanges) { modelPresentationRevision &+= 1 }
+            .onReceive(
+                actionData.isEmpty
+                    ? Empty().eraseToAnyPublisher() : actionPrompts.savedPromptIDChanges(for: model.profileScopeID)
+            ) { modelPresentationRevision &+= 1 }
             .onReceive(
                 workspaceModel.selectedSessionPresentationChanges(
                     id: model.navigationSessionID, profileID: model.sessionProfileID ?? model.profileScopeID

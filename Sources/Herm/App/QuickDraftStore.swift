@@ -181,6 +181,14 @@ final class QuickDraftStore: ObservableObject {
     func savedPrompts(for profile: String?) -> [QuickDraftRecord] {
         records.filter { $0.savedName != nil && $0.destination.profileID == profile }
     }
+
+    /// Workspace shortcuts depend only on which prompt links resolve. The editor observes the records directly.
+    func savedPromptIDChanges(for profile: String?) -> AnyPublisher<Void, Never> {
+        $records.map { records in
+            Set(records.lazy.filter { $0.savedName != nil && $0.destination.profileID == profile }.map(\.id))
+        }.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher()
+    }
+
     static let shared = QuickDraftStore(
         directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Herm/QuickDrafts", isDirectory: true))

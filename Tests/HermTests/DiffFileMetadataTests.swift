@@ -3,6 +3,23 @@ import Testing
 @testable import Herm
 
 struct DiffFileMetadataTests {
+    @Test func storedHunksFollowVisibleRowsAndKeepOriginalPatchOffsets() {
+        let patch = "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n\\ No newline at end of file\n@@ -5 +5 @@\n line"
+        let document = DiffDocument(path: "a", patch: patch)
+        let map = document.hunkMap
+        #expect(document.missingFinalNewline)
+        #expect(map.hunks.map(\.rows) == [0..<3, 3..<5])
+        #expect(map.hunks.map(\.id) == [2, 6])
+        #expect(map.hunks.map(\.added) == [1, 0])
+        #expect(map.hunks.map(\.removed) == [1, 0])
+        #expect(map.at(fraction: 1)?.id == 6)
+        #expect(map.containing(4)?.id == 2)
+        let limited = DiffDocument(
+            path: "a", patch: String(repeating: "metadata\n", count: 900) + "rename from hidden\n@@ -1 +1 @@")
+        #expect(limited.isTruncated && limited.hunkMap.hunks.isEmpty)
+        #expect(limited.fileNotice == "No text diff available")
+    }
+
     @Test func gitHeadersDoNotBecomeSourceLines() {
         let patch = "diff --git a/file b/file\nindex 123..456 100644\n--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n"
         let document = DiffDocument(path: "file", patch: patch)

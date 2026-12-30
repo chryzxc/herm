@@ -6,6 +6,109 @@ import Testing
 
 @MainActor
 struct PerformanceAuditRegressionTests {
+    @Test func chatObserversReactOnlyToTheirOwnInputs() async throws {
+        let model = DockModel(initialSessionID: "current", loadArchives: false)
+        defer { model.shutdown() }
+        model.status = .working
+        var pins = 0
+        var replies = 0
+        var artifacts = 0
+        var effort = 0
+        var sidebar = 0
+        let subscriptions = [
+            model.messagePinFeedbackChanges.sink { pins += 1 },
+            model.richReplySessionChanges.sink { replies += 1 },
+            model.artifactPresentationChanges.sink { artifacts += 1 },
+            model.composerModelLabelChanges.sink { effort += 1 },
+            model.sidebarPresentationChanges.sink { sidebar += 1 },
+        ]
+        model.status = .working
+        model.activityPresentationRevision += 1
+        #expect(sidebar == 0 && pins == 0 && replies == 0 && artifacts == 0)
+        model.messagePinMutationFeedback = .init(error: nil)
+        #expect(pins == 1 && replies == 0 && artifacts == 0)
+        model.sessionStorageID = "stored"
+        model.sessionStorageID = "stored"
+        #expect(replies == 1 && artifacts == 1 && sidebar == 1)
+        model.isSending = true
+        #expect(artifacts == 2 && replies == 1)
+        model.pendingSessionFastEnabled = true
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(effort == 1)
+        withExtendedLifetime(subscriptions) {}
+    }
+
+    @Test func repeatedFailuresStayQuietAndReportScopesRecoverIndependently() {
+        let control = ControlCenterModel()
+        let key = control.projectSessionsProjectionKey(for: "example")
+        var sidebar = 0
+        var usage = 0
+        var publications = 0
+        let subscriptions = [
+            control.sidebarPresentationChanges.sink { sidebar += 1 },
+            control.usagePresentationChanges.sink { usage += 1 },
+            control.objectWillChange.sink { publications += 1 },
+        ]
+        control.recordProjectionSuccess(key, count: 3)
+        control.recordProjectionFailure(key, error: "Offline")
+        let firstFailure = publications
+        control.recordProjectionFailure(key, error: "Offline")
+        #expect(publications == firstFailure && sidebar == 1 && usage == 0)
+        if case .stale(let count, _) = control.projectionStates[key] {
+            #expect(count == 3)
+        } else {
+            Issue.record("The last successful count should survive a failed refresh")
+        }
+        control.recordProjectionSuccess(key, count: 4)
+        #expect(sidebar == 2 && control.projectionStates[key] == .ready(4))
+        control.beginProjectionRefresh("usage.year")
+        control.recordProjectionSuccess("usage.year", count: 1)
+        #expect(usage == 2 && sidebar == 2)
+        withExtendedLifetime(subscriptions) {}
+    }
+
+    @Test func draftEditsOnlyInvalidateShortcutsWhenSavedMembershipChanges() {
+        let store = QuickDraftStore()
+        var updates = 0
+        let subscription = store.savedPromptIDChanges(for: "one").sink { updates += 1 }
+        var draft = QuickDraftRecord(destination: QuickDestination(profileID: "one"), text: "Draft")
+        store.save(draft)
+        store.save(.init(destination: .init(profileID: "two"), text: "Other", savedName: "Saved"))
+        #expect(updates == 0)
+        draft.savedName = "Template"
+        store.save(draft)
+        draft.text = "Edited"
+        store.save(draft)
+        #expect(updates == 1)
+        store.remove(draft)
+        #expect(updates == 2)
+        withExtendedLifetime(subscription) {}
+    }
+
+    @Test func workspaceSearchListsOnceForABurstAndClearingCancelsTheRead() async {
+        let client = HeldActivityClient()
+        client.listedSessions = [["id": "first", "title": "Alpha"], ["id": "last", "title": "ABC"]]
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.search("a")
+        let old = control.searchGeneration
+        control.search("ab")
+        control.search("abc")
+        control.cancelSearch(ifCurrent: old)
+        await control.searchTask?.value
+        #expect(client.requestCount == 1 && !control.isSearching)
+        #expect(control.searchResults.map(\.id) == ["session:last"])
+        control.search("another")
+        let pending = control.searchTask
+        control.search("  ")
+        await pending?.value
+        #expect(client.requestCount == 1 && control.searchResults.isEmpty && !control.isSearching)
+        control.search("hidden")
+        let hidden = control.searchTask
+        control.cancelSearch(ifCurrent: control.searchGeneration)
+        await hidden?.value
+        #expect(client.requestCount == 1 && control.searchTask == nil && !control.isSearching)
+    }
+
     @MainActor @Test func demandRemainsVisibleUntilLastHostHides() {
         let demand = DockPresentationDemand()
         let first = UUID()
@@ -537,6 +640,7 @@ private final class HeldActivityClient: HermesRPCClientProtocol {
     var archiveReads = 0
     var agentRead = false
     var requestCount = 0
+    var listedSessions: [[String: String]] = []
     var holdRoutine = false
     var routineStarted = false
     func connect() async throws {}
@@ -548,6 +652,7 @@ private final class HeldActivityClient: HermesRPCClientProtocol {
             try await Task.sleep(for: .seconds(60))
         }
         if method == HermesFeatureIDs.ID.delegationStatus.rawValue { agentRead = true }
+        if method == HermesFeatureIDs.ID.sessionList.rawValue { return ["sessions": listedSessions] }
         if holdRoutine, method == HermesFeatureIDs.ID.sessionActiveList.rawValue {
             return ["sessions": [["id": "active", "title": "Active"]]]
         }

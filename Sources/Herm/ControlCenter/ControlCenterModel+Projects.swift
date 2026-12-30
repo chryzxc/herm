@@ -456,38 +456,45 @@ extension ControlCenterModel {
         }
     }
 
+    /// A disappearing report may have been superseded by the same gateway in another view.
+    func cancelSearch(ifCurrent generation: UUID?) {
+        guard generation == searchGeneration else { return }
+        search("")
+    }
+
     func search(_ query: String) {
         searchGeneration = UUID()
         let generation = searchGeneration
         searchTask?.cancel()
         let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else {
-            isSearching = false
-            searchResults = []
+            searchTask = nil
+            if isSearching { isSearching = false }
+            if !searchResults.isEmpty { searchResults = [] }
             return
         }
 
-        let localSessions = activeSessions
-        let localAttention = attention
-        let localReminders = reminders
-        let localProjects = projects
-        isSearching = true
+        if !isSearching { isSearching = true }
         searchTask = Task { [weak self] in
-            guard let self else { return }
-            var sessions = localSessions
-            if let rpc = self.rpc, let result = try? await rpc.sessions(limit: 100),
-                let parsedSessions = Self.parseSessions(result)
-            {
-                sessions = parsedSessions
+            var remoteSessions: [SessionSummary]?
+            if let rpc = self?.rpc {
+                // One remote listing per settled query on each visible gateway.
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, self?.searchGeneration == generation else { return }
+                if let result = try? await rpc.sessions(limit: 100) {
+                    guard !Task.isCancelled else { return }
+                    remoteSessions = Self.parseSessions(result)
+                }
             }
-            guard !Task.isCancelled, self.searchGeneration == generation else { return }
-            self.searchResults = Self.makeSearchResults(
+            guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
+            let results = Self.makeSearchResults(
                 query: normalized,
-                sessions: sessions,
-                attention: localAttention,
-                reminders: localReminders,
-                projects: localProjects
+                sessions: remoteSessions ?? self.activeSessions,
+                attention: self.attention,
+                reminders: self.reminders,
+                projects: self.projects
             )
+            if self.searchResults != results { self.searchResults = results }
             self.isSearching = false
         }
     }

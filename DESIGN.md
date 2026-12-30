@@ -3426,7 +3426,11 @@ Quota’s All filter uses one toolbar, overview and account list. Each account
 uses the same gateway pill as Chats. Manage selects the gateway that owns that account and opens its
 quota controls. Only individual gateways report a count of available providers.
 Quota, Spend, and workspace Search retain independent gateway filters and default
-to All gateways; Bots and Kanban also offer All gateways.
+to All gateways. Bots and Kanban also offer All gateways. Each gateway updates
+its own Spend report. If a connection is replaced, keep its gateway selected
+and reload its reports with the new connection. Workspace Search waits 150 ms
+after typing before requesting sessions from each visible gateway. Hiding a
+report cancels its pending search. Clearing the field removes results immediately.
 Remote gateway quota uses
 only that gateway's provider reports and never reads this Mac's provider accounts.
 Scheduled local checks retry absent providers at increasing intervals up to five
@@ -3443,8 +3447,9 @@ primary Add account. The options menu starts with Show in sidebar. A Quota in ch
 the Show quota beside the composer and Quota drop banner toggles. All three visibility
 options are on by default and honor saved choices. Dividers
 separate these groups from one another and from the Auto-refresh section listing Off/1/5/15 minutes as checkable
-choices (no submenu; refresh runs only while the page is open). In narrow
-windows the actions wrap below the status.
+choices. The visible page owns one timer at the selected interval. Off and a hidden
+host stop it. Opening the page, Refresh, post-turn checks and notch checks stay
+independent. In narrow windows the actions wrap below the status.
 
 - **Account rotation.** Quota options opens the same per-provider rotation
   controls as Account pooling in Settings → Providers. Show the pools reported
@@ -5499,6 +5504,8 @@ The icon rail keeps the selected destination when the Chats list collapses.
 Workspace overview groups loaded chats by gateway identity. Filter by state,
 host, reported model or a mounted branch; follow the current project and chat
 back to its open preview. Recent destinations keep their original gateway.
+Keep the loaded inventory in column, gateway and newest-first order. Typing,
+moving the cursor and dragging tiles reuse that order until the inventory changes.
 Drag one tile onto another to compare them without acknowledging unread replies,
 or select tiles in their menus and choose a fitting column diagram. Chat + tool
 pairs the focused session with Timeline or Artifacts when space permits. Existing
@@ -6186,7 +6193,8 @@ badges reuse the same ancestor status index until the working-tree snapshot chan
 Choose Open Map in the fullscreen header for a temporary board of the active profile's
 indexed chats and outputs. The project picker filters the library, not existing
 cards. Pan the dotted surface or drag a card. Numbered outlines show selection
-order. Links show their relationship when there is space between cards. Ordered selection drives
+order. Deleting a card closes the gap in the numbering and preserves the relative
+order of the other cards. Links show their relationship when there is space between cards. Ordered selection drives
 clusters, region notes, links, comparison and draft attachments. Solid arrows
 show recorded relationships; dashed arrows are manual. Only successful branch
 actions observed during this run provide parent references. Never infer a fork
@@ -6761,7 +6769,9 @@ plus deletions. Binary files remain separate; a missing patch is not proof of
 binary content. The Tests lens compares two local JUnit reports in memory and
 prepares a focused request without executing it.
 
-The diff ruler separates additions, deletions and private notes. A click or the
+The diff ruler separates additions, deletions and private notes. Pointer previews
+reuse the open comparison's hunk positions. Hovering a treemap updates the
+highlight within its existing file layout. A click on the ruler or the
 focused Go commands moves by hunk and announces the position. The note editor
 keeps keyboard ownership. Sending selected open notes keeps the private checklist;
 Submit review never includes it. Locate requires unique side and source context.

@@ -32,11 +32,12 @@ extension DockModel {
 
     var composerModelLabelChanges: AnyPublisher<Void, Never> {
         Publishers.MergeMany(
-            Self.change($sessionID), Self.change($sessionModelValue), Self.change($sessionFastEnabled),
-            Self.change($sessionReasoningWire), Self.change($sessionReasoningStale), Self.change($effortCatalog),
-            Self.change($isUpdatingSessionModel), Self.change($isUpdatingSessionReasoning),
-            Self.change($runtimeModelOptionsError), Self.change($sessionReasoningVariant),
-            Self.change($defaultReasoningVariant), Self.change($draftReasoningVariant)
+            Self.changed($sessionID), Self.changed($sessionModelValue), Self.changed($sessionFastEnabled),
+            Self.changed($pendingSessionFastEnabled), Self.changed($isUpdatingSessionFast),
+            Self.changed($sessionReasoningWire), Self.changed($sessionReasoningStale), Self.change($effortCatalog),
+            Self.changed($isUpdatingSessionModel), Self.changed($isUpdatingSessionReasoning),
+            Self.changed($runtimeModelOptionsError), Self.changed($sessionReasoningVariant),
+            Self.changed($defaultReasoningVariant), Self.changed($draftReasoningVariant)
         ).debounce(for: .milliseconds(1), scheduler: DispatchQueue.main).eraseToAnyPublisher()
     }
 }

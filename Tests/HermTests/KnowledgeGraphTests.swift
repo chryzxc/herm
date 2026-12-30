@@ -4,6 +4,28 @@ import Testing
 @testable import Herm
 
 struct KnowledgeGraphTests {
+    @Test func layoutReuseTracksVisibleNodesAndFocusWithoutFreezingTotal() {
+        let cache = KnowledgeGraph.LayoutCache()
+        let rows = (0...KnowledgeGraph.limit).map { ["id": "n\($0)", "category": "Notes"] }
+        let nodes = HermesJourneyNode.parse(["nodes": rows], profile: nil)
+        let first = KnowledgeGraph(Array(nodes.dropLast()), focus: nil, layout: cache)
+        let next = KnowledgeGraph(nodes, focus: nil, layout: cache)
+        #expect(next.points == first.points)
+        #expect(next.total == first.total + 1)
+        let page = KnowledgeGraph(nodes, focus: nil, page: 1, layout: cache)
+        #expect(page.nodes.count == 1 && page.points.count == 1)
+
+        let pair = Array(rows.prefix(2))
+        let linked = HermesJourneyNode.parse(
+            ["nodes": pair, "edges": [["source": "n0", "target": "n1"]]], profile: nil)
+        let unlinked = KnowledgeGraph(Array(nodes.prefix(2)), focus: nil, layout: cache)
+        let connected = KnowledgeGraph(linked, focus: nil, layout: cache)
+        #expect(unlinked.links.isEmpty && connected.links.count == 1)
+        let centered = KnowledgeGraph(linked, focus: "n0", layout: cache)
+        #expect(centered.points == KnowledgeGraph(linked, focus: "n0").points)
+        #expect(centered.points != connected.points)
+    }
+
     @Test func boundedNeighborhoodAndStableLayout() {
         let rows = (0..<100).map { ["id": "n\($0)", "category": "group\($0 % 3)"] }
         let edges = (0..<99).map { ["source": "n99", "target": "n\($0)"] }

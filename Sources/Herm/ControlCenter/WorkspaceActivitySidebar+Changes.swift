@@ -250,7 +250,7 @@ extension WorkspaceActivitySidebar {
     }
 
     var repositoriesContent: some View {
-        let paths = Array(Set(store.tasks.compactMap(\.projectPath) + [store.projectPath].compactMap { $0 })).sorted()
+        let paths = store.repositoryPaths
         return VStack(alignment: .leading, spacing: 22) {
             sectionLabel("REPOSITORY FLEET  ·  \(paths.count)")
             Text(

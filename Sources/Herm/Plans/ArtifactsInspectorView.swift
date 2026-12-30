@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -40,6 +41,16 @@ struct ArtifactActionPresentation: Equatable {
     }
 }
 
+extension DockModel {
+    /// Artifact history is read by the refresh task. A turn boundary or a change of owner affects the browser.
+    var artifactPresentationChanges: AnyPublisher<Void, Never> {
+        Publishers.MergeMany(
+            Self.changed($isSending), Self.changed($profileScopeID), Self.changed($profileScopeUnavailable),
+            Self.changed($sessionProfileID), Self.changed($sessionID), Self.changed($sessionStorageID)
+        ).eraseToAnyPublisher()
+    }
+}
+
 /// Cross-session generated-output library.
 ///
 /// This is intentionally separate from the Markdown plan inspector: Hermes
@@ -47,7 +58,8 @@ struct ArtifactActionPresentation: Equatable {
 /// provenance, and OS actions rather than as a document editor.
 struct ArtifactsInspectorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject var model: DockModel
+    let model: DockModel
+    @State private var modelRevision = 0
     let presentation: ArtifactsPresentationMode
     let atlasProject: ((HermesSession) -> String?)?
     @State private var atlas: AtlasLibrary?
@@ -174,6 +186,7 @@ struct ArtifactsInspectorView: View {
     }
 
     var body: some View {
+        let _ = modelRevision
         let request = projectionRequest
         return Group {
             if presentation == .page {
@@ -186,6 +199,7 @@ struct ArtifactsInspectorView: View {
             guard hostVisible else { return }
             await refresh(force: refreshID != completedManualRefreshID)
         }
+        .onReceive(model.artifactPresentationChanges) { modelRevision &+= 1 }
         .onChange(of: model.isSending) { _, sending in if !sending { automaticRefreshID += 1 } }
         .onChange(of: query) { resetPages() }
         .onChange(of: filter) { resetPages() }

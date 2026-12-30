@@ -371,7 +371,7 @@ On battery, in Low Power Mode, or with remote gateways, Herm checks rosters and 
 
 You can press Send as soon as you paste an image. Herm waits for the attachment to finish preparing. In a group, Send waits for uploads to the selected room. If an upload fails, the draft stays available.
 
-Automatic quota checks space out retries for absent providers. Use **Refresh** in Quota to check immediately.
+In **Quota**, choose **Auto-refresh** to check every 1, 5 or 15 minutes while the page is visible. **Off** stops the page timer. Opening Quota still loads the report, and **Refresh** checks immediately. The notch and post-turn checks run independently. Automatic checks space out retries for absent providers.
 
 Hermes Agent runs the agents and owns sessions, profiles, memory and schedules. Herm keeps local preferences, queued drafts and review notes. Controls depend on what the connected gateway supports. See [Integrations](docs/guide.md#integrations-workspace), [compatibility checks](docs/guide.md#hermes-compatibility-tracker) and [current limitations](docs/guide.md#current-limitations).
 

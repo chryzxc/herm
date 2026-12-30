@@ -1,45 +1,7 @@
 import SwiftUI
 
-/// Geometry indexes the filtered rows; native reveal needs the original patch index.
-struct DiffHunkMap {
-    struct Hunk: Identifiable {
-        let id: Int
-        let number: Int
-        let rows: Range<Int>
-        let added: Int
-        let removed: Int
-        var label: String { "Change \(number), \(added) additions, \(removed) deletions" }
-    }
-
-    let hunks: [Hunk]
-    private let count: Int
-
-    init(lines: [DiffLine]) {
-        count = lines.count
-        let starts = lines.indices.filter { lines[$0].kind == .hunk }
-        hunks = starts.enumerated().map { index, start in
-            let rows = start..<(index + 1 < starts.count ? starts[index + 1] : lines.count)
-            return Hunk(
-                id: lines[start].index, number: index + 1, rows: rows,
-                added: lines[rows].filter { $0.kind == .addition }.count,
-                removed: lines[rows].filter { $0.kind == .deletion }.count)
-        }
-    }
-
-    func containing(_ line: Int?) -> Hunk? {
-        guard let line else { return nil }
-        return hunks.last { $0.id <= line }
-    }
-
-    func at(fraction: CGFloat) -> Hunk? {
-        guard fraction.isFinite else { return nil }
-        let row = Int(min(1, max(0, fraction)) * CGFloat(count))
-        return hunks.last { $0.rows.lowerBound <= row } ?? hunks.first
-    }
-}
-
 struct DiffOverviewRuler: View {
-    let lines: [DiffLine]
+    let document: DiffDocument
     let notes: Set<Int>
     var target: Int? = nil
     let jump: (Int) -> Void
@@ -49,14 +11,14 @@ struct DiffOverviewRuler: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        let map = DiffHunkMap(lines: lines)
+        let map = document.hunkMap
         let current = map.containing(target)
         let preview = map.containing(drag ?? hover)
         GeometryReader { proxy in
             let height = max(1, proxy.size.height)
-            let row = height / CGFloat(max(1, lines.count))
+            let row = height / CGFloat(max(1, document.lines.count))
             ZStack(alignment: .topLeading) {
-                marks.overlay(alignment: .topLeading) {
+                DiffRulerMarks(lines: document.lines, notes: notes).overlay(alignment: .topLeading) {
                     if let active = preview ?? current ?? (focused ? map.hunks.first : nil) {
                         let y = CGFloat(active.rows.lowerBound) * row
                         Rectangle().fill(Color.dockAccent.opacity(drag == nil ? 0.12 : 0.22))
@@ -105,8 +67,14 @@ struct DiffOverviewRuler: View {
             ForEach(map.hunks) { hunk in Button(hunk.label) { jump(hunk.id) } }
         }
     }
+}
 
-    private var marks: some View {
+/// Pointer and keyboard previews only change the overlay above this drawing.
+private struct DiffRulerMarks: View {
+    let lines: [DiffLine]
+    let notes: Set<Int>
+
+    var body: some View {
         Canvas { context, size in
             let row = size.height / CGFloat(max(1, lines.count))
             let lane = (size.width - 10) / 2

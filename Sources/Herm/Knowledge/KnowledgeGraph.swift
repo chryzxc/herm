@@ -81,7 +81,12 @@ struct KnowledgeGraph {
         return category.isEmpty ? node.kind : category
     }
 
-    init(_ source: [HermesJourneyNode], focus: String?, page: Int = 0) {
+    /// One visible page per open graph. Selection and inspector changes do not alter its geometry.
+    final class LayoutCache {
+        fileprivate var latest: (centered: Bool, graph: KnowledgeGraph)?
+    }
+
+    init(_ source: [HermesJourneyNode], focus: String?, page: Int = 0, layout: LayoutCache? = nil) {
         let center = focus.flatMap { id in source.first { $0.id == id } }
         let candidates: [HermesJourneyNode]
         if let center {
@@ -94,6 +99,12 @@ struct KnowledgeGraph {
         }
         let visible = candidates
         nodes = visible
+        if let previous = layout?.latest, previous.centered == (center != nil), previous.graph.nodes == visible {
+            links = previous.graph.links
+            points = previous.graph.points
+            groups = previous.graph.groups
+            return
+        }
         var edges: [(Int, Int)] = []
         for i in visible.indices {
             for j in visible.indices where j > i && visible[i].neighbors.contains(visible[j].id) {
@@ -110,6 +121,7 @@ struct KnowledgeGraph {
             return CGPoint(x: 0.5 - cos(angle) * 0.32, y: 0.5 - sin(angle) * 0.32)
         }
         points = Self.settle(anchors, edges, centered: center != nil)
+        layout?.latest = (center != nil, self)
     }
 
     /// Fixed iteration budget; no timer, random seed, or simulation during pan/zoom.

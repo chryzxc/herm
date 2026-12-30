@@ -88,6 +88,40 @@ struct WorkspaceStoreTests {
         #expect(store.task(forSessionID: "session-2")?.status == .inProgress)
     }
 
+    @Test func taskEditsKeepProjectObserversQuietAndIndexesFollowDeletes() throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.remove() }
+        let store = WorkspaceStore(fileURL: fixture.fileURL)
+        let first = store.ensureTask(title: "First", sessionID: "one")
+        let second = store.ensureTask(title: "Second", sessionID: "two")
+        var paths = 0
+        var shell = 0
+        var tasks = 0
+        let subscriptions = [
+            store.projectPathsDidChange.sink { paths += 1 },
+            store.workspacePresentationChanges.sink { shell += 1 },
+            store.$tasks.dropFirst().sink { _ in tasks += 1 },
+        ]
+        store.ensureTask(title: "Renamed", sessionID: "one")
+        store.updateStatus(.done, for: first.id)
+        #expect(tasks == 2 && paths == 0 && shell == 0)
+        store.attachProject(at: "/tmp/b", toSessionID: "one")
+        store.attachProject(at: "/tmp/a", toSessionID: "two")
+        store.attachProject(at: "/tmp/a", toSessionID: "two")
+        #expect(store.repositoryPaths == ["/tmp/a", "/tmp/b"])
+        #expect(paths == 2 && tasks == 4)
+        let before = shell
+        store.setWorktreePath("/tmp/worktree", forSessionID: "one", title: "Renamed")
+        #expect(shell == before + 1 && paths == 2)
+        store.deleteTask(second.id)
+        store.updateTaskFromHermes(taskID: first.id, status: .inProgress, summary: "Resumed")
+        #expect(store.task(forSessionID: "one")?.summary == "Resumed")
+        #expect(store.projectPathsBySessionID == ["one": "/tmp/b"] && paths == 3)
+        store.ensureTask(title: "Recreated", sessionID: "two")
+        #expect(store.controlReferences.map(\.sourceID) == ["one", "two"])
+        withExtendedLifetime(subscriptions) {}
+    }
+
     @Test func projectFolderPropagatesToEverySessionInTheHermesProject() throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.remove() }

@@ -125,6 +125,14 @@ struct GatewayReportSource: Identifiable {
     let name: String
     let control: ControlCenterModel
 
+    /// Replacing a transport keeps the gateway selection but starts a new report lifetime.
+    struct ReportID: Hashable {
+        let gateway: String
+        let owner: ObjectIdentifier
+    }
+
+    var reportID: ReportID { ReportID(gateway: id, owner: ObjectIdentifier(control)) }
+
     @MainActor var option: GatewayPagePicker.Option {
         .init(id: id, name: name, isLocal: control.usesMacSources)
     }
@@ -155,7 +163,10 @@ struct GatewayReportSection<Content: View>: View {
 
 struct GatewaySearchResults<Content: View>: View {
     let control: ControlCenterModel
+    let query: String
     @ViewBuilder let content: ([ControlSearchResult], Bool) -> Content
+    @Environment(\.dockHostVisible) private var hostVisible
+    @State private var generation: UUID?
     @State private var results: [ControlSearchResult] = []
     @State private var searching = false
 
@@ -163,5 +174,14 @@ struct GatewaySearchResults<Content: View>: View {
         content(results, searching)
             .onReceive(control.$searchResults.removeDuplicates()) { results = $0 }
             .onReceive(control.$isSearching.removeDuplicates()) { searching = $0 }
+            .onChange(of: hostVisible ? query : nil, initial: true) { _, value in
+                if let value {
+                    control.search(value)
+                    generation = control.searchGeneration
+                } else {
+                    control.cancelSearch(ifCurrent: generation)
+                }
+            }
+            .onDisappear { control.cancelSearch(ifCurrent: generation) }
     }
 }

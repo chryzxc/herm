@@ -1,23 +1,33 @@
 import Charts
+import Combine
 import SwiftUI
 
-/// The observing host rebuilds the value snapshot while the content stays equatable.
-struct UsageWorkspaceHost: View {
-    @ObservedObject var control: ControlCenterModel
+/// Each report follows its own gateway, including secondary gateways in the combined view.
+struct UsageWorkspaceReport: View {
+    let control: ControlCenterModel
+    let availableWidth: CGFloat
+    @State private var revision = 0
 
     var body: some View {
-        let inputs = UsageWorkspaceView.Inputs(control: control)
+        let _ = revision
+        UsageWorkspaceView(control: control, availableWidth: availableWidth)
+            .equatable()
+            .onReceive(control.usagePresentationChanges) { revision &+= 1 }
+    }
+}
+
+struct UsageWorkspaceHost: View {
+    let control: ControlCenterModel
+
+    var body: some View {
         GeometryReader { geometry in
             ScrollView {
-                UsageWorkspaceView(
-                    control: control, availableWidth: min(1280, geometry.size.width - 32), inputs: inputs
-                )
-                .equatable()
-                .id(ObjectIdentifier(control))
-                .frame(maxWidth: 1280, alignment: .topLeading)
-                .frame(maxWidth: .infinity, alignment: .top)
-                .dockPadding(.horizontal, 16)
-                .dockPadding(.bottom, 16)
+                UsageWorkspaceReport(control: control, availableWidth: min(1280, geometry.size.width - 32))
+                    .id(ObjectIdentifier(control))
+                    .frame(maxWidth: 1280, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .dockPadding(.horizontal, 16)
+                    .dockPadding(.bottom, 16)
             }
             .clipped()
         }

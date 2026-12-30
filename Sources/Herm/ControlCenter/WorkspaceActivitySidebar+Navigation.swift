@@ -331,14 +331,13 @@ extension WorkspaceActivitySidebar {
                 GeometryReader { geometry in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            ForEach(visibleReportSources) { source in
+                            ForEach(visibleReportSources, id: \.reportID) { source in
                                 GatewayReportSection(
                                     control: source.control, title: visibleReportSources.count > 1 ? source.name : nil
                                 ) { owner in
-                                    UsageWorkspaceView(
+                                    UsageWorkspaceReport(
                                         control: owner, availableWidth: min(1280, geometry.size.width - 32)
                                     )
-                                    .equatable()
                                 }
                             }
                         }
@@ -736,14 +735,6 @@ extension WorkspaceActivitySidebar {
                         applyKanbanFilters(trigger: .background)
                     }
                 }
-                .task(id: selectedMode == .quota && hostVisible ? visibleReportSources.map(\.id) : []) {
-                    guard selectedMode == .quota, hostVisible else { return }
-                    while !Task.isCancelled {
-                        try? await Task.sleep(nanoseconds: 60_000_000_000)
-                        guard !Task.isCancelled, selectedMode == .quota else { return }
-                        for source in visibleReportSources { source.control.refreshProviderQuota() }
-                    }
-                }
         )
     }
 
@@ -884,7 +875,7 @@ extension WorkspaceActivitySidebar {
 
     /// Every repository Herm has attached to a session, for the Activity page's git log.
     var calendarRepoPaths: [String] {
-        Array(Set(store.tasks.compactMap(\.projectPath) + [store.projectPath].compactMap { $0 }))
+        store.repositoryPaths
     }
 
     var compactOverflowNavigation: [ControlTab] {
