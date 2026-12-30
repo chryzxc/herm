@@ -5146,9 +5146,9 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
-Below a finished reply, Turn summary discloses the reported duration, model,
-tools, changed paths, last test result and token delta. Omit unknown fields and
-the entire disclosure when there is no receipt. Do not infer tests from prose.
+Show Turn summary only for changed files or a reported test result. Align its
+details with the reply. Metadata and tool calls alone belong in the existing
+footer and activity list. Do not infer tests from prose.
 
 The clock in Find a message opens Time Machine. A dashed outline marks the
 comparison baseline, a solid outline the current turn. Warnings mark failures. Scrub loaded, finished messages

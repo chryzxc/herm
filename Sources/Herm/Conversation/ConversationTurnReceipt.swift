@@ -13,6 +13,8 @@ struct ConversationTurnReceipt: View {
     var tests: String?
     var tokens: Int?
 
+    var showsSummary: Bool { !files.isEmpty || tests != nil }
+
     var facts: [Fact] {
         let fields: [(String, String?)] = [
             ("Duration", duration), ("Model", model), ("Tools", tools.joined(separator: ", ")),
@@ -35,5 +37,6 @@ struct ConversationTurnReceipt: View {
                 .accessibilityElement(children: .combine)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

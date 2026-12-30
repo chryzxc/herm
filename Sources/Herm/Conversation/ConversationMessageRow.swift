@@ -486,10 +486,10 @@ struct ConversationMessageRow: View, Equatable {
                         messageMetadata
                     }
                     if !isStreamingMessage, message.systemEvent == nil, message.kanbanNotice == nil,
-                        hasMessageMetadata || !changes.isEmpty || !message.activity.isEmpty
+                        !changes.isEmpty || !message.activity.isEmpty
                     {
                         let receipt = ConversationTurnReceipt(message, changes: changes)
-                        if !receipt.facts.isEmpty {
+                        if receipt.showsSummary {
                             DisclosureGroup("Turn summary") { receipt.dockPadding(.vertical, 6) }
                                 .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                                 .transaction { if reduceMotion { $0.animation = nil } }
