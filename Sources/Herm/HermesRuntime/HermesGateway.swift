@@ -63,6 +63,7 @@ final class HermesGateway: NSObject {
     /// Why the last connection attempt or live socket failed; cleared once
     /// Hermes answers a ping. Already scrubbed for display.
     private(set) var lastFailure: String?
+    private(set) var isStartingLocalGateway = false
     private let workingDirectory: URL?
     private let connectionSettings: GatewayConnectionSettings
     private let connectionSettingsError: String?
@@ -201,6 +202,7 @@ final class HermesGateway: NSObject {
             guard lifecycle == nativeLifecycle else { throw GatewayError.disconnected }
         } catch {
             if !(error is CancellationError), lifecycle == nativeLifecycle {
+                isStartingLocalGateway = (error as? GatewayConnectionError) == .starting
                 lastFailure = HermesDiagnosticsService.safeSummary(error.localizedDescription)
                 onConnectionChange?(false)
                 // Remote gateways retry initial failures. Local discovery schedules
@@ -318,7 +320,7 @@ final class HermesGateway: NSObject {
                     nativeStaging?.onLegacyStart()
                 case .starting:
                     if reconnectTask == nil { scheduleReconnect() }
-                    throw GatewayConnectionError.unavailable("The local Hermes Agent gateway is starting. Retrying…")
+                    throw GatewayConnectionError.starting
                 case .indeterminate:
                     throw GatewayError.backendUnavailable
                 }
@@ -434,6 +436,7 @@ final class HermesGateway: NSObject {
                     endpoint: grant.endpoint, profileID: description.profileID, instanceID: description.instanceID,
                     authorityEpoch: description.authorityEpoch, generation: attempt)
                 liveSocket = task
+                isStartingLocalGateway = false
                 lastFailure = nil
                 startHeartbeat(task)
                 handle(ready)
@@ -855,6 +858,7 @@ final class HermesGateway: NSObject {
     }
 
     func close() {
+        isStartingLocalGateway = false
         nativeLifecycle = UUID()
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -1243,6 +1247,7 @@ final class HermesGateway: NSObject {
                 }
                 if self.liveSocket !== current {
                     self.liveSocket = current
+                    self.isStartingLocalGateway = false
                     self.lastFailure = nil
                     self.onConnectionChange?(true)
                 }

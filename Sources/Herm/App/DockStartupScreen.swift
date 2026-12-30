@@ -5,6 +5,7 @@ struct DockStartupScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
     let usesWindowChrome: Bool
+    let message: String
 
     var body: some View {
         let settled = appeared || !DockMotion.isEnabled(reduceMotion: reduceMotion)
@@ -18,7 +19,7 @@ struct DockStartupScreen: View {
                 .scaleEffect(settled ? 1 : 0.86)
                 .opacity(settled ? 1 : 0)
                 .accessibilityHidden(true)
-                Text("Opening workspace…")
+                Text(message)
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockSecondaryText)
                     .opacity(settled ? 1 : 0)
