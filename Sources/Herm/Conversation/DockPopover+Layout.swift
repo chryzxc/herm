@@ -636,7 +636,6 @@ extension DockPopover {
             isDockedWindow: usesWindowChrome,
             onFullscreenToggle: toggleFullscreen,
             onOpenWindow: onOpenWindow,
-            chatList: showsChatsPanel && !isNarrowLayout ? chatListCollapsed : nil,
             overview: overview
         )
         return rail.underTitlebar(titlebarInset, separator: false)
