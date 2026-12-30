@@ -779,7 +779,8 @@ extension DockModel {
     func restoreLatestSessionIfNeeded() -> Task<Void, Never>? {
         guard !didRestoreLatestSession else { return nil }
         didRestoreLatestSession = true
-        guard sessionID == nil, sessionResumeTask == nil else { return nil }
+        // A prompt sent while the gateway was still starting owns the workspace.
+        guard sessionID == nil, sessionResumeTask == nil, messages.isEmpty else { return nil }
         guard !profileScopeUnavailable else {
             isRestoringSession = false
             sessionProjectionState = .empty
@@ -1851,6 +1852,7 @@ extension DockModel {
         // A new chat has no session catalog; reload the global one or effort stays unavailable.
         refreshRuntimeModelOptions()
         resetEffortTransition()
+        workspaceStartup.newChatStarted()
         restoreGeneration &+= 1
         interruptGeneration &+= 1
         delegationMonitoringTask?.cancel()
