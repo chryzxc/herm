@@ -11,6 +11,7 @@ private final class SessionStartupRPCClient: HermesRPCClientProtocol {
         ["id": "older", "title": "Older", "last_activity_at": 100, "pinned": true],
     ]
     var holdsList = false
+    var connectFailure: (() throws -> Void)?
     var failsList = false
     var storedRows: [[String: Any]]?
     var holdsOlderPage = false
@@ -27,6 +28,7 @@ private final class SessionStartupRPCClient: HermesRPCClientProtocol {
     private var connectionWaiter: (count: Int, continuation: CheckedContinuation<Void, Never>)?
 
     func connect() async throws {
+        try connectFailure?()
         connectionCount += 1
         if let waiter = connectionWaiter, connectionCount >= waiter.count {
             connectionWaiter = nil
@@ -127,6 +129,84 @@ struct SessionStartupTests {
         let model = DockModel(defaults: defaults, rpcClient: client)
         defer { model.delegationMonitoringTask?.cancel() }
         try await body(model, client)
+    }
+
+    @Test func startingGatewayDefersChatsUntilTheFirstConnectedRead() async throws {
+        try await withModel { model, client in
+            let startup = model.workspaceStartup
+            #expect(startup.message(connected: false) == "Connecting to Hermes Agent…")
+            #expect(!startup.resumeAfterGatewayStart())
+            for _ in 0..<2 {
+                startup.connectionUnavailable(starting: true)
+                model.loadInitialWorkspaceSessions()
+                #expect(startup.phase == .waitingForGateway)
+                #expect(startup.message(connected: false) == "Starting Hermes Agent…")
+                #expect(model.sessionLoadTask == nil)
+            }
+
+            #expect(startup.resumeAfterGatewayStart())
+            #expect(!startup.resumeAfterGatewayStart())
+            client.holdsList = true
+            model.loadInitialWorkspaceSessions()
+            await client.waitForList()
+            #expect(startup.phase == .loadingSessions)
+            #expect(startup.message(connected: true) == "Loading chats…")
+            client.releaseList()
+            await model.sessionLoadTask?.value
+            #expect(startup.phase == .finished)
+            #expect(model.sessions.first?.id == "latest")
+
+            startup.connectionUnavailable(starting: true)
+            #expect(startup.phase == .finished)
+        }
+    }
+
+    @Test func startingGatewayKeepsScreenThroughFailedInitialRead() async throws {
+        try await withModel { model, client in
+            client.connectFailure = { [startup = model.workspaceStartup] in
+                startup.connectionUnavailable(starting: true)
+                throw GatewayConnectionError.starting
+            }
+            model.loadInitialWorkspaceSessions()
+            await model.sessionLoadTask?.value
+            #expect(model.workspaceStartup.phase == .waitingForGateway)
+            model.workspaceStartup.connectionUnavailable(starting: false)
+            #expect(model.workspaceStartup.phase == .finished)
+        }
+    }
+
+    @Test func stalledGatewayReleasesWorkspaceWithoutRestartingTheScreen() async {
+        let startup = DockWorkspaceStartup()
+        startup.connectionUnavailable(starting: true)
+        await startup.finishAfterTimeout(.zero)
+        startup.connectionUnavailable(starting: true)
+        #expect(startup.phase == .finished)
+        #expect(startup.resumeAfterGatewayStart())
+        #expect(startup.phase == .finished)
+        #expect(!startup.resumeAfterGatewayStart())
+    }
+
+    @Test func lateGatewayStartRestoresTheSavedChatUnlessTheUserMovedOn() async throws {
+        try await withModel { model, _ in
+            let startup = model.workspaceStartup
+            startup.connectionUnavailable(starting: true)
+            await startup.finishAfterTimeout(.zero)
+            #expect(startup.resumeAfterGatewayStart())
+            await model.restoreLatestSessionIfNeeded()?.value
+            #expect(model.sessionID == "latest")
+        }
+        try await withModel { model, _ in
+            let startup = model.workspaceStartup
+            startup.connectionUnavailable(starting: true)
+            await startup.finishAfterTimeout(.zero)
+            model.newChat()
+            #expect(!startup.resumeAfterGatewayStart())
+        }
+        try await withModel { model, _ in
+            model.messages = [ChatMessage(role: .user, text: "Sent while starting")]
+            #expect(model.restoreLatestSessionIfNeeded() == nil)
+            #expect(model.sessionID == nil)
+        }
     }
 
     @Test func restoringAfterTheListLoadsKeepsEveryConversation() async throws {

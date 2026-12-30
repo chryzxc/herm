@@ -29,6 +29,8 @@ Built with SwiftUI, Herm gives you a native GUI for local and remote agents. [Co
 2. Download **Herm.dmg** from [Releases](https://github.com/chryzxc/herm/releases/latest), open it and drag Herm into Applications.
 3. Open Herm and follow the welcome guide to check your connection, choose a bot and customize the notch. To connect another backend, open **Settings → Gateway → Add gateway**. [Compare local, remote, SSH and Cloud connections](docs/guide.md#local-vs-remote-backends).
 
+After a restart, Herm shows when it’s connecting to Hermes Agent, waiting for the local gateway to start, or loading chats. If the connection fails or startup takes longer than 45 seconds, the workspace opens so you can check **Settings → Gateway**.
+
 Open **Settings → Updates** to check Herm and Hermes Agent separately. Settings and the Updates popover highlight **Current build**. Nightly updates show the installed and available commits even when the version stays the same. Hover over the small line below for details about the other channel. Its download icon saves the DMG without changing the running app.
 
 Double-tap **⌘** to open or close the workspace. Press **⌥ Space** for a quick message or **⌥ ⇧ Space** to talk. Change shortcuts in **Settings → General**.

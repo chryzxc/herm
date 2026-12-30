@@ -25,10 +25,50 @@ struct RestoredTranscript {
 @Observable
 final class DockWorkspaceStartup {
     enum Phase {
-        case resolvingProfile, loadingSessions, finished
+        case waitingForGateway, resolvingProfile, loadingSessions, finished
     }
 
     var phase: Phase = .resolvingProfile
+    /// Outlives the startup screen, so a gateway that connects late still opens the saved chat.
+    private var defersRestoration = false
+
+    func connectionUnavailable(starting: Bool) {
+        guard phase != .finished else { return }
+        if starting {
+            defersRestoration = true
+            phase = .waitingForGateway
+        } else if phase == .waitingForGateway {
+            phase = .finished
+        }
+    }
+
+    /// Only one host needs to resume the deferred profile read when the gateway connects.
+    func resumeAfterGatewayStart() -> Bool {
+        guard defersRestoration else { return false }
+        defersRestoration = false
+        if phase == .waitingForGateway { phase = .resolvingProfile }
+        return true
+    }
+
+    /// A chat started after the screen closed must not be replaced by the saved one.
+    func newChatStarted() {
+        if phase == .finished { defersRestoration = false }
+    }
+
+    /// A stalled connection must leave gateway settings reachable. Retries continue independently.
+    func finishAfterTimeout(_ duration: Duration = .seconds(45)) async {
+        do { try await Task.sleep(for: duration) } catch { return }
+        phase = .finished
+    }
+
+    func message(connected: Bool) -> String {
+        switch phase {
+        case .waitingForGateway: "Starting Hermes Agent…"
+        case .resolvingProfile: connected ? "Opening workspace…" : "Connecting to Hermes Agent…"
+        case .loadingSessions: "Loading chats…"
+        case .finished: "Opening workspace…"
+        }
+    }
 }
 
 /// Keep the archive and the offsets computed from it together across the actor hop.
@@ -1216,6 +1256,7 @@ final class DockModel: ObservableObject {
             if gatewayConnectionIdentity.value != identity { gatewayConnectionIdentity.send(identity) }
             if isHermesConnected != connected { isHermesConnected = connected }
             if hermesConnectionIssue != issue { hermesConnectionIssue = issue }
+            if !connected { workspaceStartup.connectionUnavailable(starting: gateway.isStartingLocalGateway) }
             DebugLog.write("model: Hermes connection \(connected ? "online" : "offline")")
             if connected, !wasConnected {
                 replayTrackedGatewayEvents(includingSelectedTranscript: conversationAutoRefreshTask == nil)
