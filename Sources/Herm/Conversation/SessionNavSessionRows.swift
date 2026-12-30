@@ -71,7 +71,7 @@ struct SessionNavConversationSessionRow: View, Equatable {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(session.displayTitle)
-                    .dockFont(.navigation, weight: .medium)
+                    .dockFont(.rowTitle, weight: .medium)
                     .foregroundStyle(
                         style.sessionTitleColor(
                             selected: isSelected, unread: session.hasUnreadUpdate || attentionDot != nil)
@@ -98,8 +98,8 @@ struct SessionNavConversationSessionRow: View, Equatable {
             }
             if !hidesChatPreviews, let preview = session.displayPreview {
                 Text(preview)
-                    .dockFont(.body)
-                    .foregroundStyle(style.secondaryText)
+                    .dockFont(.metadata)
+                    .foregroundStyle(style.metadataText)
                     .lineLimit(1)
             }
             if let timestamp = session.lastUpdatedAt {
@@ -594,8 +594,7 @@ struct SessionNavBotSessionRow: View, Equatable {
             VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
                 HStack(spacing: 6) {
                     Text(bot.name)
-                        .underline(rowFocused)
-                        .dockFont(.navigation, weight: .medium)
+                        .dockFont(.rowTitle, weight: .medium)
                         .foregroundStyle(
                             style.sessionTitleColor(
                                 selected: isSelected || rowFocused, unread: session.hasUnreadUpdate,
@@ -631,7 +630,7 @@ struct SessionNavBotSessionRow: View, Equatable {
             allowsInvert: false, theme: style.theme
         )
         .background {
-            if !isSelected { DockThemeShape(theme: style.theme).fill(style.selectedFill.opacity(0.35)) }
+            if rowFocused && !isSelected { DockThemeShape(theme: style.theme).fill(style.selectedFill.opacity(0.7)) }
         }
         .contentShape(DockThemeShape(theme: style.theme))
         .dockHoverable()
@@ -893,7 +892,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             if isEditingTitle {
                 DockTextField("Session title", text: $titleDraft)
                     .textFieldStyle(.plain)
-                    .dockFont(.navigation, weight: .medium)
+                    .dockFont(.rowTitle, weight: .medium)
                     .foregroundStyle(style.primaryText)
                     .focused($titleFieldFocused)
                     .onSubmit { submitRename() }
@@ -906,8 +905,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             } else {
                 let unread = session.hasUnreadUpdate || marker?.unread == true || sessionStatus == .unreadComplete
                 Text(session.displayTitle)
-                    .dockFont(.navigation, weight: unread || isSelected ? .semibold : .medium)
-                    .underline(rowFocused)
+                    .dockFont(.rowTitle, weight: unread ? .semibold : .medium)
                     .foregroundStyle(
                         style.sessionTitleColor(
                             selected: isSelected || isHovered || rowFocused,

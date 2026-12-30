@@ -7,7 +7,7 @@ struct AtlasNavigation: View {
     let size: CGSize
     let navigate: (AtlasCamera?) -> Void
     let preview: (UUID) -> Void
-    @State private var overview = true
+    @State private var overview = false
 
     private var compact: Bool { size.width < 455 }
 

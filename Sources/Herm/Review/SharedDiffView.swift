@@ -57,9 +57,12 @@ struct SharedDiffView: View {
     }
     /// Narrowest pane where two wrapped code columns stay readable.
     static let minimumSplitWidth: CGFloat = 520
-    private var rulerWidth: CGFloat { availableWidth >= 640 && workingHTML == nil ? 76 : 24 }
+    private var rulerWidth: CGFloat {
+        guard hunks.count > 1 else { return 0 }
+        return availableWidth >= 640 && workingHTML == nil ? 76 : 24
+    }
     private var canSplit: Bool {
-        let width = availableWidth - (hunks.isEmpty ? 0 : rulerWidth)
+        let width = availableWidth - rulerWidth
         return document.supportsSplitView && (workingHTML == nil ? width : width / 2) >= Self.minimumSplitWidth
     }
 
@@ -158,7 +161,7 @@ struct SharedDiffView: View {
             }
             HStack(spacing: 0) {
                 canvas
-                if !hunks.isEmpty {
+                if rulerWidth > 0 {
                     DiffOverviewRuler(
                         document: document, notes: Set(noteMarks.flatMap(\.lineIndexes)),
                         target: activeReveal?.lineIndex, jump: jump
@@ -261,7 +264,7 @@ struct SharedDiffView: View {
         if state.showsBlame, let reason = state.blame.reason {
             Text(reason).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
         }
-        if !hunks.isEmpty {
+        if hunks.count > 1 {
             HStack(spacing: 2) {
                 ForEach([false, true], id: \.self) { forward in
                     DockIconButton(

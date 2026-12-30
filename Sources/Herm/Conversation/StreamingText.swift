@@ -694,37 +694,17 @@ struct NativeStreamingMarkdownView: NSViewRepresentable {
         private var renderedThemeRevision: Int?
         private(set) var sectionPreparationCount = 0
         private weak var previousView: NativeMarkdownDocumentContainerView?
-        private var clearEmphasis: Task<Void, Never>?
-        private weak var emphasized: NSTextView?
-        private var emphasizedRange: NSRange?
 
-        private func clearHighlight() {
-            if let view = emphasized, let range = emphasizedRange, NSMaxRange(range) <= view.string.utf16.count {
-                view.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
-            }
-            emphasizedRange = nil
-            emphasized = nil
-        }
-
-        private func showChange(in tail: NSTextView, old: String, selection: NSRange) {
-            guard old != tail.string, !old.isEmpty else { return }
+        private func restoreSelection(in tail: NSTextView, old: String, selection: NSRange) {
+            guard selection.length > 0, !old.isEmpty, old != tail.string else { return }
             let change = StreamingPassageChange(old: old, new: tail.string)
-            if selection.length > 0, let restored = change.preserving(selection),
+            if let restored = change.preserving(selection),
                 NSMaxRange(restored) <= tail.string.utf16.count, restored != tail.selectedRange()
             {
                 tail.setSelectedRange(restored)
             }
-            guard change.after.length > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-            emphasized = tail
-            emphasizedRange = change.after
-            tail.layoutManager?.addTemporaryAttribute(
-                .backgroundColor,
-                value: NSColor(Color.dockAccent).withAlphaComponent(0.14), forCharacterRange: change.after)
-            clearEmphasis = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(450))
-                if !Task.isCancelled { self?.clearHighlight() }
-            }
         }
+
         private var previousChunks: [StreamingPresentationChunk] = []
         private var sectionEnds: [Int] = []
         private(set) var preparedSections: [MarkdownRenderSection] = []
@@ -734,8 +714,6 @@ struct NativeStreamingMarkdownView: NSViewRepresentable {
             source: String,
             themeRevision: Int, completedDocument: MarkdownRenderDocument? = nil
         ) {
-            clearEmphasis?.cancel()
-            clearHighlight()
             if let completedDocument {
                 if !previousChunks.isEmpty {
                     previousChunks.removeAll()
@@ -787,7 +765,7 @@ struct NativeStreamingMarkdownView: NSViewRepresentable {
             view.applyStreaming(
                 sections: preparedSections, source: source, retained: previousView === view ? retained : -1)
             if let tail, let old, let selection, tail === view.mountedSectionViews.last {
-                showChange(in: tail, old: old, selection: selection)
+                restoreSelection(in: tail, old: old, selection: selection)
             }
             previousView = view
             let tailBytes = chunks.last(where: { $0.isMutableTail })?.text.utf8.count ?? 0

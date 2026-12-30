@@ -64,7 +64,7 @@ struct EdgeDigestStackLabel: View {
                         Button(action: toggle) {
                             HStack(spacing: 4) {
                                 DockIcon(expanded ? .caretDown : .caretRight, size: 10)
-                                Text("\(count) updates").monospacedDigit().underline()
+                                Text("\(count) updates").monospacedDigit()
                             }
                             .frame(minHeight: 24).contentShape(Rectangle())
                         }

@@ -2458,7 +2458,7 @@ struct SessionNavQueue: View, Equatable {
         if let first = rows.first {
             SessionAttentionSection(
                 count: rows.count, expanded: $attentionExpanded, style: style,
-                priorityReason: first.status.label, destinations: rows.map(\.id)
+                priorityReason: first.status.label
             ) {
                 ForEach(rows) { item in
                     attentionRow(item, style: style)

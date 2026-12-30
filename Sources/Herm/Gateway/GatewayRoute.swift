@@ -44,7 +44,7 @@ struct GatewayRoute<Detail: View>: View {
                     }
                     DockIcon(selected ? .caretDown : .caretRight, size: 10, color: .dockSecondaryText)
                 }
-                .dockListRow(isHighlighted: selected)
+                .dockListRow(isHighlighted: selected || focused)
             }
             .buttonStyle(.dockHover)
             .focused($focused)
@@ -71,7 +71,7 @@ struct GatewayRoute<Detail: View>: View {
 
     private var endpoint: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(gateway).underline(focused).dockFont(.body, weight: .semibold)
+            Text(gateway).dockFont(.body, weight: focused ? .semibold : .medium)
             Text(health.rawValue).dockFont(.metadata).foregroundStyle(tone)
         }
         .fixedSize(horizontal: false, vertical: true)

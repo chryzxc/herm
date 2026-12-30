@@ -54,24 +54,25 @@ struct SettingsLayoutPreview: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Preview \(title.lowercased())")
             }
-            miniature
-                .environment(\.dockWorkspaceScale, previewScale)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Chats preview")
-                .accessibilityValue(caption)
-            HStack(spacing: DockSpacing.control) {
-                Text("Applied: \(setting.name(applied))")
-                    .dockFont(.body)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Button("Apply \(setting.name(selection))") {
-                    apply(selection)
-                    draft = nil
+            if selection != applied {
+                miniature
+                    .environment(\.dockWorkspaceScale, previewScale)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Chats preview")
+                    .accessibilityValue(caption)
+                HStack(spacing: DockSpacing.control) {
+                    Text("Applied: \(setting.name(applied))")
+                        .dockFont(.body)
+                        .foregroundStyle(Color.dockSecondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Apply \(setting.name(selection))") {
+                        apply(selection)
+                        draft = nil
+                    }
+                    .buttonStyle(.dockPrimary)
+                    .fixedSize()
                 }
-                .buttonStyle(.dockPrimary)
-                .disabled(selection == applied)
-                .fixedSize()
             }
         }
         .onChange(of: applied) { draft = nil }

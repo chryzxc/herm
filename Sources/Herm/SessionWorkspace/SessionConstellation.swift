@@ -199,10 +199,11 @@ struct SessionConstellation: View {
             } label: {
                 HStack(spacing: 5) {
                     avatar(id, 20)
-                    Text(node.title).underline().lineLimit(2)
+                    Text(node.title).lineLimit(2)
+                    DockIcon(.caretRight, size: 10, color: .dockSecondaryText).accessibilityHidden(true)
                 }
             }
-            .buttonStyle(.dockLink)
+            .buttonStyle(.dockHover)
             .help("Inspect \(node.title) (\(id))")
         } else {
             Text(id).lineLimit(2)

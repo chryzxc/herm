@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Herm
@@ -103,12 +105,23 @@ struct ChatFlowTests {
         #expect(try JSONDecoder().decode(MessagePinRecord.self, from: encoded) == record)
     }
 
-    @Test func repeatedActivityDoesNotHideFailuresOrTheLiveStep() {
-        let read = RecentActivityRibbon.Step(name: "Read", failed: false, running: false)
-        let failure = RecentActivityRibbon.Step(name: "Read", failed: true, running: false)
-        let current = RecentActivityRibbon.Step(name: "Check", failed: false, running: true)
-        let labels = RecentActivityRibbon.labels([read, read, failure, read, current])
-        #expect(labels == ["Read ×2 completed", "Read failed", "Read", "Check running"])
+    @Test func foldedActivityShowsTheLastReadableActionInsteadOfInternalNames() {
+        let calls = ["terminal", "read_file", ActiveToolCall.thinkingName, ActiveToolCall.compactionName].map {
+            ActiveToolCall(id: $0, name: $0, input: "", context: "build.sh", startedAt: .now, isComplete: true)
+        }
+        #expect(TurnCurrentStep.lastStep(calls) == "Read build.sh")
+        #expect(TurnCurrentStep.lastStep(Array(calls.suffix(2))) == nil)
+
+        func height(_ activity: [ActiveToolCall]) -> CGFloat {
+            let row = TurnActivityView(
+                activity: activity, runningSince: nil, duration: nil, isAttached: true, isLatest: true,
+                backgroundProcesses: SessionBackgroundProcesses())
+            return NSHostingView(rootView: row.frame(width: 320).fixedSize(horizontal: false, vertical: true))
+                .fittingSize.height
+        }
+        let single = height([calls[1]])
+        #expect(single > 0)
+        #expect(abs(height(calls) - single) < 1)
     }
 
     @Test func pointerOrderUsesFreshValuesAndGatewayIdentity() {

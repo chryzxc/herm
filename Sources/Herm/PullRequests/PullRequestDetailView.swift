@@ -42,6 +42,7 @@ struct PullRequestDetailView: View {
     @State private var sourceDiffFileIDs: Set<String> = []
     @State private var checksExpanded = true
     @State private var activityExpanded = true
+    @State private var showsReviewTimeline = false
     @State private var inspectedActivityID: String?
     @State private var activityProjection: (input: PullRequestActivityInput, items: [GitHubConversationItem])?
     @State private var changesExpanded = true
@@ -100,6 +101,7 @@ struct PullRequestDetailView: View {
                 fileTreeProjection = nil
                 checksExpanded = true
                 activityExpanded = true
+                showsReviewTimeline = false
                 inspectedActivityID = nil
                 mutationCoordinator.cancel()
             }
@@ -394,7 +396,13 @@ struct PullRequestDetailView: View {
                                     .dockFont(.body).foregroundStyle(Color.dockWarning)
                             }
                             if activity.count > 1 {
-                                PullRequestActivityTimeline(items: activity, selection: $inspectedActivityID)
+                                DisclosureGroup("Review timeline", isExpanded: $showsReviewTimeline) {
+                                    PullRequestActivityTimeline(items: activity, selection: $inspectedActivityID)
+                                }
+                                .disclosureGroupStyle(DockDisclosureGroupStyle())
+                                .onChange(of: showsReviewTimeline) { _, visible in
+                                    if !visible { inspectedActivityID = nil }
+                                }
                             }
                             GitHubTimelineView(
                                 reference: pr.reference, items: position.map { [activity[$0]] } ?? activity,

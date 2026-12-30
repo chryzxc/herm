@@ -66,7 +66,7 @@ struct SkillBranches: View {
                                 }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                             DockIcon(selected ? .caretDown : .caretRight, size: 12, color: .dockSecondaryText)
-                        }.dockListRow(isHighlighted: selected)
+                        }.dockListRow(isHighlighted: selected || focused == item)
                     }
                     .buttonStyle(.dockHover)
                     .focused($focused, equals: item)
@@ -108,7 +108,7 @@ struct SkillBranches: View {
 
     private func title(_ item: SkillRequirement) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(item.name).dockFont(.body, weight: .semibold).underline(focused == item)
+            Text(item.name).dockFont(.body, weight: focused == item ? .semibold : .medium)
             Text(item.kind.rawValue).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
         }
     }

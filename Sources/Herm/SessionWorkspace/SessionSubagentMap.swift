@@ -62,7 +62,7 @@ struct SessionSubagentMap: View {
     let activity: [AgentActivity]
     let select: (String) -> Void
     @State private var filter: Status?
-    @State private var showsNetwork = true
+    @State private var showsNetwork = false
 
     private func status(_ worker: HermesSubagent) -> Status { Status(worker, connected: connected) }
 

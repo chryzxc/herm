@@ -142,33 +142,33 @@ struct AutomationRunTimeline: View {
                 HStack { summary }
                 VStack(alignment: .leading, spacing: 4) { summary }
             }.frame(minHeight: 28)
-            GeometryReader { bounds in
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: 0) {
-                            ForEach(trace.runs.reversed()) { run in
-                                mark(run, width: max(28, bounds.size.width / CGFloat(max(1, trace.runs.count))))
-                            }
-                        }.frame(height: 64)
+            if stale { Text("History not current").dockFont(.metadata).foregroundStyle(Color.dockWarning) }
+            if trace.runs.count > 1 {
+                GeometryReader { bounds in
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal) {
+                            LazyHStack(spacing: 0) {
+                                ForEach(trace.runs.reversed()) { run in
+                                    mark(run, width: max(28, bounds.size.width / CGFloat(max(1, trace.runs.count))))
+                                }
+                            }.frame(height: 64)
+                        }
+                        .defaultScrollAnchor(.trailing)
+                        .onChange(of: trace.selected?.id, initial: true) { _, id in
+                            if let id { proxy.scrollTo(id, anchor: .center) }
+                        }
                     }
-                    .defaultScrollAnchor(.trailing)
-                    .onChange(of: trace.selected?.id, initial: true) { _, id in
-                        if let id { proxy.scrollTo(id, anchor: .center) }
+                }.frame(height: 78)
+                HStack {
+                    Text("Oldest first")
+                    Spacer()
+                    if let index = trace.runs.firstIndex(where: { $0.id == trace.selected?.id }) {
+                        Text("Run \(trace.runs.count - index) of \(trace.runs.count)")
+                    } else {
+                        Text("Latest")
                     }
-                    .onAppear { if let selected = trace.selected { focusedID = selected.id } }
-                }
-            }.frame(height: 78)
-            HStack {
-                Text("Oldest first")
-                Spacer()
-                if stale {
-                    Text("History not current").foregroundStyle(Color.dockWarning)
-                } else if let index = trace.runs.firstIndex(where: { $0.id == trace.selected?.id }) {
-                    Text("Run \(trace.runs.count - index) of \(trace.runs.count)")
-                } else {
-                    Text("Latest")
-                }
-            }.dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                }.dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+            }
         }.dockPadding(.horizontal, 20).dockPadding(.vertical, 10)
     }
 
@@ -205,7 +205,6 @@ struct AutomationRunTimeline: View {
             }
             .frame(width: width, height: 64)
             .background(Rectangle().dockSelectionFill(active, fallback: active ? Color.dockAccentMuted : .clear))
-            .overlay(alignment: .bottom) { if active { Color.dockAccent.frame(height: 2) } }
             .overlay(alignment: .top) { if focusedID == run.id { Color.dockPrimaryText.frame(height: 2) } }
             .contentShape(Rectangle())
         }

@@ -511,7 +511,7 @@ private struct TaskStatusBreakdown: View {
                     } label: {
                         HStack(spacing: 4) {
                             DockIcon(section.lane.icon, size: 13, color: section.lane.color)
-                            Text(section.title).underline(selected)
+                            Text(section.title).fontWeight(selected ? .semibold : .regular)
                             Text(section.tasks.count.formatted()).monospacedDigit().fontWeight(.semibold)
                         }.dockFont(.body).fixedSize().frame(minHeight: 24).contentShape(Rectangle())
                     }

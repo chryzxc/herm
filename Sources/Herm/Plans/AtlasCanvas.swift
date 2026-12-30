@@ -185,7 +185,6 @@ struct AtlasCanvas<Thumbnail: View>: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(card.title.isEmpty ? card.kind.rawValue : card.title)
                         .font(.system(size: compact ? 25 : 13, weight: .semibold)).lineLimit(2)
-                        .underline(focused == card.id)
                     if !compact {
                         if !card.annotation.isEmpty {
                             Label(card.annotation, systemImage: "square.and.pencil").lineLimit(2)
@@ -202,7 +201,10 @@ struct AtlasCanvas<Thumbnail: View>: View {
         .dockCard(padding: 12, isActive: order != nil)
         .background(Color.dockCanvas, in: RoundedRectangle(cornerRadius: 10))
         .overlay {
-            RoundedRectangle(cornerRadius: 10).strokeBorder(ink, lineWidth: order == nil ? 1 : 2)
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(
+                    focused == card.id ? Color.dockPrimaryText : ink,
+                    lineWidth: focused == card.id ? 3 : (order == nil ? 1 : 2))
         }
     }
 

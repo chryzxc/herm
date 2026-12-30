@@ -162,6 +162,7 @@ struct SessionSidebarSectionScroll<Content: View>: View {
                 .dockPadding(.horizontal, 6)
                 .dockOverlayScroller()
         }
+        .scrollIndicators(NSScroller.preferredScrollerStyle == .legacy ? .automatic : .hidden, axes: .vertical)
         .scrollBounceBehavior(.basedOnSize)
         .coordinateSpace(name: SessionSidebarStickyBackground.coordinateSpace)
         .sidebarDropHost()

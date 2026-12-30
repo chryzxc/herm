@@ -482,7 +482,11 @@ struct AutomationSelectionView: View {
                         detail: "Runs appear here after the schedule fires or you run it manually.")
                 }
             } else {
-                AutomationRunTimeline(trace: trace, open: inspect)
+                if jobRuns.count > 1 {
+                    DisclosureGroup("Run timeline") {
+                        AutomationRunTimeline(trace: trace, open: inspect)
+                    }.disclosureGroupStyle(DockDisclosureGroupStyle())
+                }
                 ForEach(jobRuns) { run in
                     runRow(run, selected: run.id == trace.selected?.id) { inspect(run) }
                 }

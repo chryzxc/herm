@@ -48,8 +48,15 @@ struct DayTimeline: View {
                         Text(item.kind.rawValue + (overlaps.contains(item.id) ? " · Overlap" : ""))
                             .fontWeight(.semibold).foregroundStyle(overlaps.contains(item.id) ? warning : accent)
                         if let open = item.open {
-                            Button(action: open) { Text(item.title).underline().multilineTextAlignment(.leading) }
-                                .accessibilityHint("Open source")
+                            Button(action: open) {
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    Text(item.title).multilineTextAlignment(.leading)
+                                    DockIcon(.caretRight, size: 10, color: .dockSecondaryText)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .buttonStyle(.dockHover)
+                            .accessibilityHint("Open source")
                         } else {
                             Text(item.title)
                         }

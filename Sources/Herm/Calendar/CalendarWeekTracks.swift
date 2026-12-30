@@ -77,9 +77,8 @@ struct CalendarWeekTracks: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
                     Text(day.formatted(.dateTime.weekday(.abbreviated).day()))
-                        .dockFont(.body, weight: .semibold)
+                        .dockFont(.body, weight: active ? .semibold : .regular)
                         .foregroundStyle(Color.dockPrimaryText)
-                        .underline(active)
                     if calendar.isDateInToday(day) {
                         Circle().fill(Color.dockAccent).frame(width: 6, height: 6)
                     }
@@ -163,7 +162,11 @@ struct CalendarWeekTracks: View {
                 }
             }
             .background(active ? Color.dockAccentMuted : Color.clear)
-            .overlay(alignment: .bottom) { if active { Color.dockAccent.frame(height: 3) } }
+            .overlay {
+                if active {
+                    Rectangle().strokeBorder(Color.dockAccent, lineWidth: 1).allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)

@@ -22,13 +22,7 @@ struct SidebarConversationLines<Title: View, Detail: View>: View {
         .background(alignment: .leading) {
             if selected || hovered || focused {
                 DockThemeShape(theme: style.theme)
-                    .fill(style.selectedFill.opacity(selected ? 1 : 0.4))
-                    .overlay(alignment: .leading) {
-                        if selected {
-                            Rectangle().fill(style.accent).frame(width: 3, height: 24)
-                                .padding(.leading, 1)
-                        }
-                    }
+                    .fill(style.selectedFill.opacity(selected ? 1 : (focused ? 0.7 : 0.4)))
                     .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.16), value: selected)
             }
         }
@@ -49,8 +43,8 @@ struct SidebarConversationDetail<Badges: View>: View {
         HStack(spacing: 5) {
             if let text {
                 Text(text)
-                    .dockFont(.body, weight: status.requiresInput ? .medium : .regular)
-                    .foregroundStyle(status.requiresInput ? Color.dockWarning : style.secondaryText)
+                    .dockFont(.metadata, weight: status.requiresInput ? .medium : .regular)
+                    .foregroundStyle(status.requiresInput ? Color.dockWarning : style.metadataText)
                     .lineLimit(1)
                     .frame(minWidth: 80, maxWidth: .infinity, alignment: .leading)
             }

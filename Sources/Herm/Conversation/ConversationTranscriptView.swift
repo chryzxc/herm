@@ -662,7 +662,6 @@ struct ConversationTranscriptView: View, Equatable {
             )
             .equatable()
             .generativeUIMessage(model: model, message: message)
-            .modifier(OutgoingMessageMotion(sending: context.deliveryStates[message.id] == .sending))
             .contextMenu {
                 if !snapshot.isPreview && message.role == .user && chapters.groups[message.id] == nil
                     && snapshot.context.streamingID == nil && !model.isSending

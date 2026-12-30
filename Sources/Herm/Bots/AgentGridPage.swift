@@ -39,14 +39,12 @@ private struct AgentGatewayRoster: View {
     let open: (BotSummary) -> Void
     @State private var expanded = true
     @State private var selected: String?
-    @State private var collapsed = false
     @FocusState private var focus: String?
     @AccessibilityFocusState private var spokenFocus: String?
 
     var body: some View {
         let bots = roster.visibleBots
         let ready = roster.inventory.availability == .ready
-        let current = collapsed ? nil : bots.first(where: { $0.id == selected }) ?? bots.first
         VStack(alignment: .leading, spacing: 0) {
             source.header(count: ready ? bots.count : nil, isExpanded: $expanded, style: style)
             if expanded {
@@ -71,12 +69,11 @@ private struct AgentGatewayRoster: View {
                     }.dockPadding(12)
                 }
                 ForEach(bots, id: \.id) { bot in
-                    let active = current?.id == bot.id
+                    let active = selected == bot.id
                     AgentRosterRow(
                         bot: bot, roster: roster, style: style, selected: active, focus: $focus,
                         spokenFocus: $spokenFocus,
                         inspect: {
-                            collapsed = active
                             selected = active ? nil : bot.id
                         }, action: { open(bot) }
                     )
