@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SessionDashboardCard: View, Equatable {
+    @AppStorage("herm.chats.projectAccents") private var projectAccents = true
     let row: SessionDashboardRow
     let isCurrent: Bool
     let isLoadingSession: Bool
@@ -149,8 +150,8 @@ struct SessionDashboardCard: View, Equatable {
                     .accessibilityElement(children: .combine)
                 }
                 if let project = row.project {
-                    DockIconLabel(project, icon: .folder, iconColor: DockAccentColor.identity(for: project).color)
-                        .lineLimit(1)
+                    let tint = projectAccents ? DockAccentColor.identity(for: project).color : style.secondaryText
+                    DockIconLabel(project, icon: .folder, iconColor: tint).lineLimit(1)
                 }
                 if row.status == .unreadComplete {
                     SessionUnreadReplyBadge(

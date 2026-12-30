@@ -669,6 +669,7 @@ struct SessionNavBotSessionRow: View, Equatable {
 }
 
 struct SessionNavSidebarSessionRow: View, Equatable {
+    @AppStorage("herm.chats.projectAccents") private var projectAccents = true
     @Environment(\.hidesChatPreviews) private var hidesChatPreviews
     @Environment(\.sidebarPreview) private var sidebarPreview
     @State private var visibilityError: String?
@@ -937,7 +938,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     }
 
     private func repositoryLabel(_ name: String) -> some View {
-        let tint = DockAccentColor.identity(for: name).color
+        let tint = projectAccents ? DockAccentColor.identity(for: name).color : style.secondaryText
         return HStack(spacing: 4) {
             DockIcon(.folder, size: 11)
             Text(name).lineLimit(1)
