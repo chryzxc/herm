@@ -29,10 +29,13 @@ final class DockWorkspaceStartup {
     }
 
     var phase: Phase = .resolvingProfile
+    /// Outlives the startup screen, so a gateway that connects late still opens the saved chat.
+    private var defersRestoration = false
 
     func connectionUnavailable(starting: Bool) {
         guard phase != .finished else { return }
         if starting {
+            defersRestoration = true
             phase = .waitingForGateway
         } else if phase == .waitingForGateway {
             phase = .finished
@@ -41,9 +44,15 @@ final class DockWorkspaceStartup {
 
     /// Only one host needs to resume the deferred profile read when the gateway connects.
     func resumeAfterGatewayStart() -> Bool {
-        guard phase == .waitingForGateway else { return false }
-        phase = .resolvingProfile
+        guard defersRestoration else { return false }
+        defersRestoration = false
+        if phase == .waitingForGateway { phase = .resolvingProfile }
         return true
+    }
+
+    /// A chat started after the screen closed must not be replaced by the saved one.
+    func newChatStarted() {
+        if phase == .finished { defersRestoration = false }
     }
 
     /// A stalled connection must leave gateway settings reachable. Retries continue independently.
