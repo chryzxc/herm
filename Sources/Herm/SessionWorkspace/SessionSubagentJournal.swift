@@ -401,6 +401,9 @@ struct SessionSubagentJournal: View {
                 .overlay(alignment: .trailing) {
                     if wide { resizeHandle(base: base, maximum: maximum) }
                 }
+                if !wide {
+                    Color.dockBorderLight.frame(height: DockLayout.hairline)
+                }
                 details(worker, prepared: prepared, group: group)
             }
         }
