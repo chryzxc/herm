@@ -150,8 +150,9 @@ struct GatewayConnectionSettings: Codable, Equatable, Identifiable {
     }
 }
 
-enum GatewayConnectionError: LocalizedError {
+enum GatewayConnectionError: LocalizedError, Equatable {
     case invalidURL, insecureURL, invalidSSH, missingToken
+    case starting
     case storage(Int32)
     case unavailable(String)
     var errorDescription: String? {
@@ -161,6 +162,7 @@ enum GatewayConnectionError: LocalizedError {
             "Remote gateways require HTTPS to protect credentials. Use HTTPS or an SSH connection; HTTP is allowed only on localhost, 127.0.0.1, or [::1]."
         case .invalidSSH: "Enter a valid SSH host, user, port, and profile. Use key-based SSH authentication."
         case .missingToken: "Enter a session token, or choose Sign in for a hosted gateway."
+        case .starting: "The local Hermes Agent gateway is starting. Retrying…"
         case .storage(let status): "Could not access the gateway token in Keychain (\(status))."
         case .unavailable(let message): message
         }

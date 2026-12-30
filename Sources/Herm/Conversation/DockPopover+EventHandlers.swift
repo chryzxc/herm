@@ -258,16 +258,22 @@ extension DockPopover {
         controlCenter.refreshSessionKanban(for: model.kanbanSessionID)
         botMode.setCapabilityAvailable(controlCenter.capabilityAvailable(HermesFeatureIDs.ID.bots.rawValue))
         agentUpdateService.checkForUpdates()
-        Task { @MainActor in
-            await botMode.refreshNow(force: true) { profileID in
-                handleProfileScopeChange(profileID)
-                workspaceModel.restoreLatestSessionIfNeeded()
-                if presentsStartup { workspaceModel.loadInitialWorkspaceSessions() }
-                controlCenter.refresh()
-            }
+        if !presentsStartup || workspaceModel.workspaceStartup.phase != .waitingForGateway {
+            Task { await refreshWorkspaceProfile() }
         }
         // Seed the project name cache immediately after bind so the label is
         // visible from the first render if membership data is already loaded.
         refreshCachedProjectName()
+    }
+
+    func refreshWorkspaceProfile() async {
+        await botMode.refreshNow(force: true) { profileID in
+            // An unavailable roster during local startup cannot resolve the saved profile.
+            guard !presentsStartup || workspaceModel.workspaceStartup.phase != .waitingForGateway else { return }
+            handleProfileScopeChange(profileID)
+            workspaceModel.restoreLatestSessionIfNeeded()
+            if presentsStartup { workspaceModel.loadInitialWorkspaceSessions() }
+            controlCenter.refresh()
+        }
     }
 }

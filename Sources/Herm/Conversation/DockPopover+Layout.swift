@@ -59,7 +59,11 @@ extension DockPopover {
             .onChange(of: workspaceModel.isHermesConnected, initial: true) { _, connected in
                 guard connected else { return }
                 SessionBrowserStore.shared.activate(model: model, reconnect: true)
-                Task { await botMode.refreshNow(force: true) }
+                if presentsStartup && workspaceModel.workspaceStartup.resumeAfterGatewayStart() {
+                    Task { await refreshWorkspaceProfile() }
+                } else {
+                    Task { await botMode.refreshNow(force: true) }
+                }
             }
             .onChange(of: WorkspaceIdentity.session(model)) { _, _ in
                 model.richGenerationContextProvider = richHostRouter.contextProvider()
@@ -237,9 +241,13 @@ extension DockPopover {
         ZStack {
             if showsStartupScreen {
                 // Fades away over the workspace that mounts beneath it.
-                DockStartupScreen(usesWindowChrome: usesWindowChrome)
-                    .transition(.opacity)
-                    .zIndex(1)
+                DockStartupScreen(
+                    usesWindowChrome: usesWindowChrome,
+                    message: workspaceModel.workspaceStartup.message(connected: workspaceModel.isHermesConnected)
+                )
+                .task { await workspaceModel.workspaceStartup.finishAfterTimeout() }
+                .transition(.opacity)
+                .zIndex(1)
             } else if isVoiceImmersive && sessionWorkspaceMode == .voice {
                 // AppKit split panes draw above SwiftUI overlays. Replace the
                 // shell and fade only the voice stage's entrance.

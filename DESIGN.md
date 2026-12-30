@@ -1728,10 +1728,17 @@ check. The background Bot roster backs off to a minute while the notch is idle.
 When the workspace opens during startup, a full-workspace surface covers the
 session list, conversation, and inspector. The startup mark uses the app icon’s graphite tile, ivory H and mint period.
 The period arcs over the right stem, depresses the crossbar and rebounds to its place beside the letter.
-“Opening workspace…” stays below the mark. Reduce Motion and motion-free skins show the assembled logo.
+To answer “Is Herm still connecting?”, one centered line below the mark follows
+the main gateway at both panel and window widths. For example, after a Mac restart,
+“Connecting to Hermes Agent…” changes to “Starting Hermes Agent…” while the local
+gateway reports startup and retries. The saved profile and chat selection wait
+for the connection. “Opening workspace…” covers profile resolution and “Loading
+chats…” covers the first session read. Other gateways connect independently.
 The surface fades out over 200 ms on the first available session rows, a confirmed
-empty list, or a failure. Reduce Motion and motion-free skins reveal the workspace
-immediately. Older history continues loading in place.
+empty list, or a failure. After 45 seconds it also releases the workspace so
+selecting Settings → Gateway opens the existing recovery controls. Background
+retries and older history loads never bring the screen back. Reduce Motion and
+motion-free skins show the assembled logo and reveal the workspace immediately.
 
 As a pet approaches a side rail, the lower contour bends toward its docking point. During the drag it tracks proximity directly and settles on release; the top camera housing retains its outline. A held pet tips once. Sprite frames step through the Hermes sheet in Core Animation.
 

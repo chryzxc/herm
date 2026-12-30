@@ -160,7 +160,8 @@ struct GatewayConnectionTests {
             async let second: Void = gateway.connect()
             _ = try await (first, second)
         } else if scenario == "starting" {
-            await #expect(throws: GatewayConnectionError.self) { try await gateway.connect() }
+            await #expect(throws: GatewayConnectionError.starting) { try await gateway.connect() }
+            #expect(gateway.isStartingLocalGateway)
             let clock = ContinuousClock()
             let deadline = clock.now + .seconds(8)
             while gateway.nativeIdentity == nil && clock.now < deadline {
@@ -171,6 +172,7 @@ struct GatewayConnectionTests {
         } else {
             await #expect(throws: HermesGateway.GatewayError.self) { try await gateway.connect() }
         }
+        #expect(!gateway.isStartingLocalGateway)
         #expect((gateway.nativeIdentity != nil) == (scenario == "absent" || scenario == "starting"))
         let starts = directory.appendingPathComponent("starts")
         if scenario == "absent" || scenario == "start-failed" {
