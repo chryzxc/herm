@@ -201,6 +201,9 @@ struct SessionSidebarStickyHeaderTests {
 
     @Test func attentionAndSessionRowsKeepTheirHeightAcrossWidths() async throws {
         let app = NSApplication.shared
+        let oldAccessibility = app.value(forKey: "accessibilityEnhancedUserInterface")
+        app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+        defer { app.setValue(oldAccessibility, forKey: "accessibilityEnhancedUserInterface") }
         let oldTheme = DockThemeRuntime.current
         let oldAppearance = app.appearance
         defer {
@@ -224,9 +227,15 @@ struct SessionSidebarStickyHeaderTests {
             DockThemeRuntime.revision &+= 1
             let style = DockThemePalette(theme: theme)
             let root = VStack(spacing: 0) {
-                SessionAttentionSection(count: 1, expanded: .constant(true), style: style) {
+                SessionAttentionSection(
+                    count: 2, expanded: .constant(true), style: style,
+                    nextDecision: DockIconButton(icon: .arrowRight, label: "Next decision", size: 24, style: style) {}
+                ) {
                     SessionAttentionRow(
-                        title: titles[1], reason: "Approval required", owner: bot.name, bot: bot,
+                        title: titles[1], reason: "Approval", owner: "Editor · Home Linux Server", bot: bot,
+                        avatar: nil, style: style, open: {})
+                    SessionAttentionRow(
+                        title: titles[0], reason: "Question", owner: bot.name, bot: bot,
                         avatar: nil, style: style, open: {})
                 }
                 ForEach(states.indices, id: \.self) { index in
@@ -258,6 +267,7 @@ struct SessionSidebarStickyHeaderTests {
             defer { window.orderOut(nil) }
             try await Task.sleep(for: .milliseconds(100))
             host.layoutSubtreeIfNeeded()
+            #expect(elements(host).contains { $0.accessibilityLabel?() == "Next decision" })
             heights.append(host.fittingSize.height)
             #expect(host.fittingSize.width == width)
             try writeSnapshot(host, name: "session-rows-\(Int(width))")

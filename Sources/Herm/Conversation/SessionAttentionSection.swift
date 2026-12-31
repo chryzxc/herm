@@ -1,39 +1,48 @@
 import SwiftUI
 
 struct SessionAttentionSection<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let count: Int
     @Binding var expanded: Bool
     let style: DockThemePalette
     var priorityReason: String?
+    var nextDecision: DockIconButton? = nil
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         let amber = style.color(.amber)
         VStack(alignment: .leading, spacing: 4) {
-            Button {
-                expanded.toggle()
-            } label: {
-                HStack(spacing: 8) {
-                    DockIcon(.warning, size: 16, weight: .fill, color: amber)
-                        .frame(width: 20)
-                        .accessibilityHidden(true)
-                    Text("Needs you").dockFont(.navigation, weight: .semibold)
-                    Text("\(count)").monospacedDigit()
-                        .dockStatusPill(tint: style.fill(.amber), compact: true)
-                    Spacer(minLength: 0)
-                    Text(expanded ? "All agents" : priorityReason ?? "All agents")
-                        .dockFont(.metadata).foregroundStyle(style.metadataText)
-                    DockIcon(.caretRight, size: 10, color: style.metadataText)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
+            HStack(spacing: DockSpacing.micro) {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        DockIcon(.warning, size: 16, weight: .fill, color: amber)
+                            .frame(width: 20)
+                            .accessibilityHidden(true)
+                        Text("Needs you").dockFont(.navigation, weight: .semibold).layoutPriority(1)
+                        Text("\(count)").monospacedDigit()
+                            .dockStatusPill(tint: style.fill(.amber), compact: true)
+                            .contentTransition(.numericText())
+                            .animation(DockMotion.animation(reduceMotion: reduceMotion), value: count)
+                        Spacer(minLength: 0)
+                        if !expanded, let priorityReason {
+                            Text(priorityReason).dockFont(.metadata).foregroundStyle(style.metadataText)
+                        }
+                        DockIcon(.caretRight, size: 10, color: style.metadataText)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                    }
+                    .lineLimit(1)
+                    .foregroundStyle(style.primaryText)
+                    .dockPadding(.horizontal, 4)
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
                 }
-                .lineLimit(1)
-                .foregroundStyle(style.primaryText)
-                .dockPadding(.horizontal, 4)
-                .frame(minHeight: 28)
-                .contentShape(Rectangle())
+                .buttonStyle(.dockHover)
+                .help(expanded ? "Collapse requests from all agents" : "Show requests from all agents")
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                if expanded { nextDecision }
             }
-            .buttonStyle(.dockHover)
-            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
                 ScrollView {
                     VStack(spacing: 0) { content() }
@@ -75,7 +84,7 @@ struct SessionAttentionRow: View {
                     Text(title).dockFont(.rowTitle).foregroundStyle(style.primaryText)
                     HStack(spacing: 5) {
                         Text(reason).layoutPriority(1)
-                        Text("·")
+                        Text("·").accessibilityHidden(true)
                         Text(owner).foregroundStyle(style.metadataText)
                     }
                     .dockFont(.metadata)

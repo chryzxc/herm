@@ -40,7 +40,8 @@ struct SidebarInboxTests {
         let b = GatewaySessionReference(gatewayID: "second", session: owner)
         #expect(SidebarDecisionOrder.next(in: [a, b], after: a) == b)
         #expect(SidebarDecisionOrder.next(in: [a, b], after: b) == a)
-        #expect(SidebarDecisionOrder.next(in: [b], after: a) == b)
+        #expect(SidebarDecisionOrder.next(in: [b], after: a) == nil)
+        #expect(SidebarDecisionOrder.next(in: [a, b], after: nil) == a)
         #expect(SidebarDecisionOrder.next(in: [a], after: a) == nil)
         #expect(SidebarDecisionOrder.next(in: [], after: b) == nil)
     }

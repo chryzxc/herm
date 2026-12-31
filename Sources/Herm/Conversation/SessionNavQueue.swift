@@ -2381,6 +2381,15 @@ struct SessionNavQueue: View, Equatable {
         let settings: GatewayConnectionSettings
         let epoch: Int
 
+        var reason: String {
+            switch status {
+            case .needsApproval: "Approval"
+            case .needsClarification: "Question"
+            case .needsInput: "Input needed"
+            default: status.label
+            }
+        }
+
         var host: String? {
             switch settings.mode {
             case .local: "This Mac"
@@ -2424,7 +2433,9 @@ struct SessionNavQueue: View, Equatable {
             }
         }
         var unique = Set<GatewaySessionReference>()
-        return rows.filter { $0.status.requiresInput && unique.insert($0.id).inserted }.sorted {
+        return rows.filter {
+            $0.status.requiresInput && $0.host?.isEmpty == false && unique.insert($0.id).inserted
+        }.sorted {
             SessionAttentionPolicy.priority($0.status) > SessionAttentionPolicy.priority($1.status)
         }
     }
@@ -2454,11 +2465,18 @@ struct SessionNavQueue: View, Equatable {
                     session: .init(
                         profileID: model.sessionProfileID ?? model.profileScopeID ?? "default", resourceID: $0))
             }
-        let next = SidebarDecisionOrder.next(in: rows.filter { $0.host != nil }.map(\.id), after: current)
+        let next = SidebarDecisionOrder.next(in: rows.map(\.id), after: current)
         if let first = rows.first {
             SessionAttentionSection(
                 count: rows.count, expanded: $attentionExpanded, style: style,
-                priorityReason: first.status.label
+                priorityReason: first.reason,
+                nextDecision: rows.first(where: { $0.id == next }).map { target in
+                    DockIconButton(
+                        icon: .arrowRight, label: "Next decision",
+                        help: "Next decision: \(target.session.displayTitle) · \(target.settings.name)",
+                        size: 24, style: style
+                    ) { requestDecision(target) }
+                }
             ) {
                 ForEach(rows) { item in
                     attentionRow(item, style: style)
@@ -2474,14 +2492,6 @@ struct SessionNavQueue: View, Equatable {
                 Button("Open \(target.session.displayTitle)") { openDecision(target) }
                 Button("Cancel", role: .cancel) {}
             }
-            if attentionExpanded, let target = rows.first(where: { $0.id == next }) {
-                Button("Next decision · \(target.host ?? "Host unavailable")") {
-                    requestDecision(target)
-                }
-                .buttonStyle(.dockLink).disabled(target.host == nil).lineLimit(1)
-                .help("\(target.session.displayTitle) · \(target.settings.name)")
-                .dockPadding(.bottom, 4)
-            }
         }
     }
 
@@ -2491,19 +2501,17 @@ struct SessionNavQueue: View, Equatable {
 
     private func attentionRow(_ target: Decision, style: DockThemePalette) -> some View {
         let session = target.session
-        let status = target.status
         let gateway = gatewayWorkspaces.workspace(target.id.gatewayID)
         let roster = gateway?.bots ?? botMode
-        let owner = session.profileID ?? gateway?.model.profileScopeID ?? model.profileScopeID ?? "default"
+        let owner = target.id.session.profileID ?? "default"
         let bot = roster.botsByID[owner]
-        let reason = status == .needsApproval ? "Approval required" : status.label
         return SessionAttentionRow(
-            title: session.displayTitle, reason: reason, owner: "\(bot?.name ?? owner) · \(target.settings.name)",
+            title: session.displayTitle, reason: target.reason,
+            owner: "\(bot?.name ?? owner) · \(target.settings.name)",
             bot: bot, avatar: bot.flatMap { roster.avatarImages[$0.id] }, style: style
         ) {
             requestDecision(target)
         }
-        .disabled(target.host == nil)
     }
 
     private var sidebarLiveRequest: SidebarLiveRequest? {
@@ -3396,22 +3404,22 @@ struct SessionNavQueue: View, Equatable {
                 }
                 .onHover { inside in
                     if inside {
+                        guard hostVisible else { return }
                         pointerOrder[type] = visible.map(\.id)
                     } else {
                         withAnimation(DockMotion.animation(reduceMotion: reduceMotion)) { pointerOrder[type] = nil }
                     }
                 }
+                // A panel hidden under the pointer may never report the exit.
+                .onChange(of: hostVisible) { _, _ in pointerOrder[type] = nil }
                 .onDisappear { pointerOrder[type] = nil }
             }
             if hasConversationOverflow(count) {
-                        guard hostVisible else { return }
                 conversationExpansionButton(type: type, count: count, primaryCount: primary.count)
                     .dockPadding(.leading, 12)
             }
         }
     }
-                // A panel hidden under the pointer may never report the exit.
-                .onChange(of: hostVisible) { _, _ in pointerOrder[type] = nil }
 
     @ViewBuilder
     private func emptyConversations(
