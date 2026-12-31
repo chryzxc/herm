@@ -209,11 +209,11 @@ struct EdgeQuickMessageView: View {
             if state.quickDraft.isEmpty, state.quickSources.isEmpty, state.quickFiles.allSatisfy({ $0.kind == .image }),
                 !state.quickSending, state.quickPreparing == 0, !state.quickNeedsReview
             {
-                ImageDraftOptions { prompt in
+                ImageDraftOptions(insert: { prompt in
                     guard state.quickDraft.isEmpty, !state.quickSending, !state.quickFiles.isEmpty else { return }
                     state.quickDraft = prompt
                     focused = true
-                }.buttonStyle(.dockSecondary)
+                }).frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, DockSpacing.control)
             }
             ScrollView {
                 attachments.frame(maxWidth: .infinity, alignment: .leading)
@@ -338,7 +338,7 @@ struct EdgeQuickMessageView: View {
                 destination
                 DockIcon(.caretDown, size: 10, color: Color.dockSecondaryText)
             }
-            .contentShape(Rectangle())
+            .dockHoverInset()
         }
         .buttonStyle(.dockHover)
         .dockPopover(isPresented: $choosingDestination, arrowEdge: .bottom) { destinationPicker }

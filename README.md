@@ -82,7 +82,7 @@ Select a file by change volume, then use the ruler beside the diff to jump betwe
 
 *These native views use sample data and stand-ins for some surrounding controls and themes. They are not screenshots of a running Herm window.*
 
-In **Plan actions**, open **Project roadmap** to switch between dependencies, schedule, board and milestones without losing the selected task. In chat, edit a queued message without moving it to the back, or pause the local queue while the current turn continues. Use **⌘K** to return to open work.
+In **Plan actions**, open **Project roadmap** to switch between dependencies, schedule, board and milestones without losing the selected task. In chat, move a queued message back into the composer to edit it, or pause the local queue while the current turn continues. Use **⌘K** to return to open work.
 
 <details>
 <summary>Explore ten existing screens: from task dependencies to settings previews</summary>

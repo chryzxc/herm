@@ -1978,7 +1978,7 @@ Settings → Models & tools groups model defaults, execution limits, skills, MCP
 - **Native typing assistance.** Chat composers use macOS autocorrect and spell checking, with an immediate toggle in Settings → Chat → Typing. See [Chat composer](#chat-composer).
 - **Spotlight search of sessions** (Settings → Privacy & safety, off by default). Session titles and short previews go into Spotlight's index on this Mac, and choosing a result opens that session. Turning it off removes them.
 - **Dock badge and ring.** While the workspace window is open, the Dock icon badges the number of requests waiting on you and shows a ring while an agent works.
-- **Text from images.** Right-click an attached image and choose **Add Text from Image to Message** to read its text into the draft. This uses Apple's Vision text recognition on your Mac, not Apple Intelligence. The image stays attached.
+- **Text from images.** Open **Actions** beside an attached image, or right-click it, and choose **Insert text from image** to read its text into the draft. This uses Apple's Vision text recognition on your Mac, not Apple Intelligence. The image stays attached.
 - **Hide from screen sharing** (Settings → Privacy & safety). Excludes the notch and Herm windows from screen sharing and screenshots.
 - **Keep Mac awake while working.** Prevents idle system sleep only while an agent session is running.
 
@@ -2005,7 +2005,7 @@ Generated summaries carry an Apple Intelligence badge with the info icon centere
 - **Labeled.** Activity and notch summaries share a compact, content-width badge with an orange icon and neutral text. The same component explains automatic titles and Apple Intelligence settings. System approval notifications carry a text attribution and accuracy notice. Session title help explains automatic naming. Generated text can be inaccurate.
 - **Safe fallback.** If the model is unavailable or takes too long (4 seconds for approvals and titles, 6 for replies, 15 for Activity), existing features retain their original text; Activity shows an unavailable message with retry after a failed generation.
 - **Treat it as a hint.** The model can be wrong. Read the original approval before allowing anything, and note that it is instructed to ignore any instructions inside the request.
-- **Other native Mac features.** Composer autocorrect uses macOS spelling services, "Add Text from Image to Message" uses Apple's Vision text recognition, and Touch ID uses the system authentication prompt. These work independently of Apple Intelligence.
+- **Other native Mac features.** Composer autocorrect uses macOS spelling services, "Insert text from image" uses Apple's Vision text recognition, and Touch ID uses the system authentication prompt. These work independently of Apple Intelligence.
 
 ### Automations and quota
 

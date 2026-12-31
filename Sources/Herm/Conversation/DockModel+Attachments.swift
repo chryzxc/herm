@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
@@ -22,7 +23,7 @@ extension DockModel {
     func pasteImageFromPasteboard() -> Bool {
         let pasteboard = NSPasteboard.general
         guard Self.pasteboardHoldsImageOnly(pasteboard) else { return false }
-        let imageType = pasteboard.types?.first { $0 == .png || $0 == .tiff }
+        let imageType = pasteboard.availableType(from: [.png, .tiff])
         guard let imageType else {
             return false
         }
@@ -33,7 +34,7 @@ extension DockModel {
             return false
         }
         // A PNG clipboard is written as-is; re-encoding a full screenshot blocked the paste for frames.
-        return stageImage(nsImage, pngData: imageType == .png ? data : nil)
+        return stageImage(nsImage, pngData: imageType == .png ? data : nil, tiffData: imageType == .tiff ? data : nil)
     }
 
     func stageImageFile(at url: URL) {
@@ -128,9 +129,10 @@ extension DockModel {
     }
 
     @discardableResult
-    func stageImage(_ nsImage: NSImage, pngData: Data? = nil) -> Bool {
-        let bitmap = pngData == nil ? nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) : nil
-        guard pngData != nil || bitmap != nil else {
+    func stageImage(_ nsImage: NSImage, pngData: Data? = nil, tiffData: Data? = nil) -> Bool {
+        let bytes = pngData ?? tiffData
+        let bitmap = bytes == nil ? nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) : nil
+        guard bytes != nil || bitmap != nil else {
             pendingAttachmentError = "Could not paste image: the image could not be encoded."
             return false
         }
@@ -139,7 +141,9 @@ extension DockModel {
         let task = Task.detached(priority: .userInitiated) {
             do {
                 try Task.checkCancellation()
-                let png = try AttachmentPayload.png(original: pngData, bitmap: bitmap)
+                let decoded = tiffData.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                    .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+                let png = try AttachmentPayload.png(original: pngData, bitmap: decoded ?? bitmap)
                 try Task.checkCancellation()
                 try png.write(to: tempURL, options: .atomic)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
@@ -149,7 +153,17 @@ extension DockModel {
                 throw error
             }
         }
-        let image = ImageAttachment(image: nsImage, fileURL: tempURL, ownsTemporaryFile: true, staging: task)
+        // Let all composer sizes share one small preview without waiting for PNG encoding or disk I/O.
+        let preview = bytes.map { data in
+            Task.detached(priority: .userInitiated) { () -> CGImage? in
+                guard !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+                    return nil
+                }
+                return AttachmentThumbnailLoader.thumbnail(from: source, maximumPixelSize: 168)
+            }
+        }
+        let image = ImageAttachment(
+            image: nsImage, fileURL: tempURL, ownsTemporaryFile: true, staging: task, pasteThumbnail: preview)
         pendingImages.append(image)
         Task { [weak self] in
             do { try await task.value } catch {
@@ -184,6 +198,7 @@ extension DockModel {
 
     nonisolated static func removeOwnedImageFile(_ attachment: ImageAttachment) {
         guard attachment.ownsTemporaryFile else { return }
+        attachment.pasteThumbnail?.cancel()
         attachment.staging?.cancel()
         try? FileManager.default.removeItem(at: attachment.fileURL)
     }

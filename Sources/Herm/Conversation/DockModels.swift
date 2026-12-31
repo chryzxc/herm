@@ -1275,6 +1275,7 @@ struct ImageAttachment: Identifiable {
     let fileURL: URL
     var ownsTemporaryFile = false
     var staging: Task<Void, Error>?
+    var pasteThumbnail: Task<CGImage?, Never>?
 
     func waitForStaging() async throws {
         try await staging?.value

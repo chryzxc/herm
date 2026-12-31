@@ -5166,8 +5166,8 @@ The context ring and static percentage use the reported window. At 80% add a Nea
 File delivery rows use a Download icon and keep Open and Open diff labeled.
 
 Number local follow-ups in send order. Drag previews an insertion gap; only
-drop changes order. Edit saves in place, unlike Move into composer. If the
-item started or changed, offer a separate text draft. Edit last queued
+drop changes order. Edit in composer moves the item and its attachments out of the
+queue and into the draft, then focuses it; sending adds it to the end. Edit last queued
 (⌥⌘↑) requires an unselected caret at the start, outside composition and
 completion. Pause and Resume affect only local items in this conversation.
 Show remotely accepted work separately. The send menu and accessible name

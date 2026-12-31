@@ -14,7 +14,7 @@ private final class WorkflowFeatureRPC: HermesRPCClientProtocol {
 
 @MainActor
 struct NativeWorkflowFeatureTests {
-    @Test func localEditPreservesIdentityAndRejectsStartedItems() {
+    @Test func localEditRestoresAttachmentsAndRejectsStaleOrForeignItems() {
         let model = DockModel(
             sessionAgentStateFileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
             initialSessionID: "owner", rpcClient: WorkflowFeatureRPC())
@@ -29,12 +29,7 @@ struct NativeWorkflowFeatureTests {
         }
         model.draft = "D"
         let ids = model.queuedPrompts.map(\.id)
-        let edit = LocalPromptEdit(model.queuedPrompts[1])
         model.setLocalPause(true)
-        #expect(model.replaceLocalPrompt(edit, text: "B′"))
-        #expect(model.queuedPrompts.map(\.text) == ["A", "B′", "C"])
-        #expect(model.queuedPrompts.map(\.id) == ids)
-        #expect(model.queuedPrompts.map(\.pdfURLs) == [[], [file], []])
         #expect(model.queuedPrompts.allSatisfy { $0.isLocallyPaused })
         model.steerQueuedPrompt(ids[0])
         model.sendQueuedPromptNow(ids[1])
@@ -43,11 +38,16 @@ struct NativeWorkflowFeatureTests {
         model.setLocalPause(true)
         #expect(model.currentSessionQueuedPrompts.map(\.id) == ids)
         #expect(model.queuedPrompts.last?.isLocallyPaused == false)
-        #expect(!model.replaceLocalPrompt(edit, text: "Stale"))
-        let next = LocalPromptEdit(model.queuedPrompts[1])
-        model.removeQueuedPrompt(next.id)
-        #expect(!model.replaceLocalPrompt(next, text: "Late"))
+        let focus = model.composerFocusRequest
+        if let foreign = model.queuedPrompts.last { model.editQueuedPrompt(foreign.id) }
         #expect(model.draft == "D")
+        #expect(model.composerFocusRequest == focus)
+        model.editQueuedPrompt(ids[1])
+        model.editQueuedPrompt(ids[1])
+        #expect(model.currentSessionQueuedPrompts.map(\.id) == [ids[0], ids[2]])
+        #expect(model.draft == "D\nB")
+        #expect(model.pendingPDFURLs == [file])
+        #expect(model.composerFocusRequest == focus + 1)
     }
 
     @Test func editingQueuedPromptMovesItIntoComposerAndRequeuesAtTail() {

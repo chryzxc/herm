@@ -29,6 +29,33 @@ struct AttachmentOwnershipTests {
         #expect(FileManager.default.fileExists(atPath: url.path))
     }
 
+    @Test func clipboardThumbnailsStaySmallAndKeepTheFullImageForSending() async throws {
+        let rep = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 512, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 4096, bitsPerPixel: 32))
+        let model = DockModel(approvalSoundPlayer: {})
+        defer {
+            model.clearPendingImages()
+            model.shutdown()
+        }
+        for format in [NSBitmapImageRep.FileType.png, .tiff] {
+            let bytes = try #require(rep.representation(using: format, properties: [:]))
+            let image = try #require(NSImage(data: bytes))
+            #expect(
+                model.stageImage(image, pngData: format == .png ? bytes : nil, tiffData: format == .tiff ? bytes : nil))
+            let item = try #require(model.pendingImages.last)
+            let preview = try #require(await item.pasteThumbnail?.value)
+            #expect(preview.width == 168)
+            #expect(preview.height == 84)
+            try await item.waitForStaging()
+            let saved = try Data(contentsOf: item.fileURL)
+            let full = try #require(NSBitmapImageRep(data: saved))
+            #expect(full.pixelsWide == 1024)
+            #expect(full.pixelsHigh == 512)
+        }
+    }
+
     @Test func pastedPNGIsStagedWithoutReencoding() async throws {
         let bitmap = try #require(
             NSBitmapImageRep(

@@ -1,19 +1,30 @@
 import SwiftUI
 
 struct ImageDraftOptions: View {
-    let insert: (String) -> Void
+    var extract: (() -> Void)? = nil
+    let insert: ((String) -> Void)?
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { buttons }
-            VStack(alignment: .leading, spacing: 6) { buttons }
+        DockMenu {
+            if let extract {
+                Button("Insert text from image", icon: .textT, action: extract)
+            }
+            if let insert {
+                DockMenuSection("Draft a prompt") {
+                    ForEach(ImageDraftAction.allCases, id: \.self) { action in
+                        Button(action.rawValue) { insert(action.prompt) }
+                            .accessibilityHint("Insert an editable draft without sending the image")
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("Actions").dockFont(.metadata, weight: .medium)
+                DockIcon(.caretDown, size: 10).accessibilityHidden(true)
+            }
+            .foregroundStyle(Color.dockSecondaryText)
+            .dockHoverInset()
         }
-    }
-
-    private var buttons: some View {
-        ForEach(ImageDraftAction.allCases, id: \.self) { action in
-            Button(action.rawValue) { insert(action.prompt) }
-                .accessibilityHint("Insert an editable draft without sending the image")
-        }
+        .accessibilityLabel("Image actions").help("Image actions")
     }
 }

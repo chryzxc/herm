@@ -450,6 +450,7 @@ struct KanbanMutationEditor: View {
                     DockIconLabel("Choose Hermes profile", icon: .caretDown)
                         .dockFont(.body, weight: .semibold)
                         .foregroundStyle(Color.dockAccent)
+                        .dockHoverInset()
                 }
                 .fixedSize()
             }
@@ -777,7 +778,6 @@ struct DockActionPalette: View {
     @ObservedObject private var preferences = CommandCenterPreferencesStore.shared
 
     @State private var liveWorking: (conversation: ObjectIdentifier, isWorking: Bool)?
-    @State private var queueEdit: LocalPromptEdit?
     @State private var highlighted: String?
     @FocusState private var searching: Bool
 
@@ -886,12 +886,12 @@ struct DockActionPalette: View {
                         guard conversation.composer.atQueueEditBoundary,
                             conversation.currentSessionQueuedPrompts.last?.id == last.id
                         else { return }
-                        queueEdit = LocalPromptEdit(last)
+                        dismiss()
+                        conversation.editQueuedPrompt(last.id)
                     }
                     .buttonStyle(.dockSecondary)
                     .disabled(!conversation.composer.atQueueEditBoundary)
                     .help("Place the caret at the start of the draft, then press ⌥⌘↑")
-                    .popover(item: $queueEdit) { LocalPromptEditor(model: conversation, edit: $0) }
                 }
             }
         }

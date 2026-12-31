@@ -139,6 +139,8 @@ struct AttachmentThumbnailView: View {
     var maximumPixelSize = AttachmentThumbnailLoader.maximumPixelSize
     var contentMode: ContentMode = .fit
     var placeholderIcon: Ph? = nil
+    var pasteThumbnail: Task<CGImage?, Never>?
+    var staging: Task<Void, Error>?
     @State private var image: CGImage?
 
     var body: some View {
@@ -155,6 +157,13 @@ struct AttachmentThumbnailView: View {
         }
         .task(id: url) {
             image = nil
+            if let preview = await pasteThumbnail?.value {
+                guard !Task.isCancelled else { return }
+                image = preview
+                return
+            }
+            do { try await staging?.value } catch { return }
+            guard !Task.isCancelled else { return }
             let loaded = await AttachmentThumbnailLoader.shared.image(at: url, maximumPixelSize: maximumPixelSize)
             guard !Task.isCancelled else { return }
             image = loaded

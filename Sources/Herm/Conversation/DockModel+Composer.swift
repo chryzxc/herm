@@ -937,8 +937,11 @@ extension DockModel {
     /// Pulls a queued prompt back into the composer, attachments included.
     /// Sending it again re-queues it at the tail.
     func editQueuedPrompt(_ id: UUID) {
-        guard let index = queuedPrompts.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = queuedPrompts.firstIndex(where: { $0.id == id }),
+            ownsLocalPrompt(session: queuedPrompts[index].sessionID, profile: queuedPrompts[index].profileID)
+        else { return }
         moveIntoComposer(queuedPrompts.remove(at: index))
+        requestComposerFocus()
     }
 
     func moveQueuedPrompt(_ id: UUID, offset: Int) {

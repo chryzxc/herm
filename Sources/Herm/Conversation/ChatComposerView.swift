@@ -42,7 +42,6 @@ struct ChatComposerView: View {
     @State private var lostTurnConfirmation: LostTurnConfirmation?
     @State private var refreshingConversation: SessionComposerDraft.Key?
     @State private var historyMonitor: Any?
-    @State private var queueEdit: LocalPromptEdit?
     @State private var showingAttachmentPopover = false
     @State private var showingFilePicker = false
     @State private var attachmentPicker: AttachmentPopoverFilePicker = .files
@@ -66,10 +65,8 @@ struct ChatComposerView: View {
         let request = followUpRequest
         let suggestion = followUp?.request == request ? followUp : nil
         composerContent(suggestion: suggestion)
-            .popover(item: $queueEdit) { LocalPromptEditor(model: model, edit: $0) }
             .onChange(of: model.composerDraftKey) { _, _ in
                 lostTurnConfirmation = nil
-                queueEdit = nil
                 convertedPaste = nil
                 promptLink = nil
             }
@@ -187,16 +184,12 @@ struct ChatComposerView: View {
                     let composerText = composer
                     historyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                         let editingModifiers: NSEvent.ModifierFlags = [.shift, .command, .option, .control]
-                        if event.keyCode == 126,
-                            event.modifierFlags.intersection(editingModifiers) == [.command, .option],
-                            !event.isARepeat, dockModel.isComposerEditing, composerText.atQueueEditBoundary,
+                        if Self.isQueueEditShortcut(event), dockModel.isComposerEditing,
+                            composerText.atQueueEditBoundary,
                             event.window?.firstResponder === composerText.inputView,
-                            !HermCommand.all.contains(where: {
-                                $0.key == .upArrow && $0.modifiers == [.command, .option]
-                            }),
                             let last = dockModel.currentSessionQueuedPrompts.last
                         {
-                            queueEdit = LocalPromptEdit(last)
+                            dockModel.editQueuedPrompt(last.id)
                             return nil
                         }
                         // History navigation must not swallow Up/Down in other text fields.
@@ -278,9 +271,9 @@ struct ChatComposerView: View {
     private func composerContent(suggestion: ComposerFollowUp?) -> some View {
         // Evaluate submission capabilities based on draft text, images, and steering state
         let draftIsEmpty = !ComposerLayout.hasSendableText(composer.text)
-        let hasComposerContent =
-            !draftIsEmpty || !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty
-            || !model.attachedContexts.isEmpty
+        let hasAttachments =
+            !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty || !model.attachedContexts.isEmpty
+        let hasComposerContent = !draftIsEmpty || hasAttachments
         let isStopping = model.interruptState == .requesting
         let isPaused = model.conversationQueue?.lostTurn != nil
         let isResponding =
@@ -356,7 +349,7 @@ struct ChatComposerView: View {
                 }
 
                 if !queuedPrompts.isEmpty {
-                    QueuedPromptList(model: model, prompts: queuedPrompts) { queueEdit = LocalPromptEdit($0) }
+                    QueuedPromptList(model: model, prompts: queuedPrompts)
                         .dockPadding(.horizontal, 12)
                         .dockPadding(.vertical, 8)
                         .transition(DockMotion.composerTray(reduceMotion: reduceMotion))
@@ -373,6 +366,10 @@ struct ChatComposerView: View {
                 }
 
                 VStack(spacing: 6) {
+                    if hasAttachments {
+                        attachmentShelf.id(model.composerDraftKey).transition(.identity)
+                            .dockPadding(.horizontal, 8).dockPadding(.top, 4)
+                    }
 
                     if dictation.isRecording {
                         ComposerDictationRecordingBar(
@@ -505,27 +502,14 @@ struct ChatComposerView: View {
                         }
                         .dockFont(.metadata).buttonStyle(.dockSecondary)
                     }
-                    if !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty || !model.attachedContexts.isEmpty
-                    {
-                        attachmentShelf.id(model.composerDraftKey)
-                    } else if model.messages.isEmpty, model.sessionTranscriptPreview == nil, model.replyQuote == nil,
+                    if !hasAttachments, model.messages.isEmpty, model.sessionTranscriptPreview == nil,
+                        model.replyQuote == nil,
                         requiredContext == nil, !model.isRestoringSession, !isResponding, !dictation.isRecording,
                         queuedPrompts.isEmpty, model.status == .idle
                     {
                         ComposerStartActions(
                             attach: { handleAttachmentAction(.files) },
                             prompts: { handleAttachmentAction(.savedPrompts) })
-                    }
-                    if !model.pendingImages.isEmpty {
-                        if composer.text.isEmpty, model.pendingPDFURLs.isEmpty, model.attachedContexts.isEmpty,
-                            model.replyQuote == nil, requiredContext == nil, !dictation.isRecording
-                        {
-                            ImageDraftOptions { prompt in
-                                guard composer.text.isEmpty, !model.pendingImages.isEmpty else { return }
-                                composer.text = prompt
-                                isComposerFocused = true
-                            }.buttonStyle(.dockSecondary)
-                        }
                     }
                     peerBotDeliveryLine
 
@@ -674,7 +658,7 @@ struct ChatComposerView: View {
                                         Button(submitLabel) { submitComposerInput() }.disabled(submitDisabled)
                                     }
                                     if let last = queuedPrompts.last {
-                                        Button("Edit last queued (⌥⌘↑)") { queueEdit = LocalPromptEdit(last) }
+                                        Button("Edit last queued (⌥⌘↑)") { model.editQueuedPrompt(last.id) }
                                             .disabled(!composer.atQueueEditBoundary)
                                     }
                                 }
@@ -1017,15 +1001,44 @@ struct ChatComposerView: View {
         )
     }
 
+    /// ⌥⌘↑, unless a registered command owns it. Typed steps, since as one condition with its
+    /// caller this exceeded the type-checker's limit on CI.
+    private static func isQueueEditShortcut(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 126, !event.isARepeat else { return false }
+        let relevant: NSEvent.ModifierFlags = [.shift, .command, .option, .control]
+        let expected: NSEvent.ModifierFlags = [.command, .option]
+        let pressed: NSEvent.ModifierFlags = event.modifierFlags.intersection(relevant)
+        guard pressed == expected else { return false }
+        let upArrow: KeyEquivalent? = .upArrow
+        let modifiers: EventModifiers = [.command, .option]
+        for command in HermCommand.all where command.key == upArrow {
+            if command.modifiers == modifiers { return false }
+        }
+        return true
+    }
+
     private var pasteImageAvailable: Bool {
         DockModel.pasteboardHoldsImageOnly(.general)
+    }
+
+    private var canInsertImagePrompt: Bool {
+        composer.text.isEmpty && !model.pendingImages.isEmpty && model.pendingPDFURLs.isEmpty
+            && model.attachedContexts.isEmpty && model.replyQuote == nil && requiredContext == nil
+            && !dictation.isRecording
+    }
+
+    private func insertImagePrompt(_ prompt: String) {
+        guard canInsertImagePrompt else { return }
+        composer.text = prompt
+        isComposerFocused = true
     }
 
     private var attachmentShelf: some View {
         let profile = model.sessionProfileID ?? model.profileScopeID ?? "Launch profile"
         return ComposerAttachmentShelf(
             images: model.pendingImages, contexts: model.attachedContexts, pdfs: model.pendingPDFURLs,
-            destination: "Herm → \(model.gatewaySettings.name) · \(profile)", extracting: model.extractingImageTextIDs,
+            destination: "\(model.gatewaySettings.name) · \(profile)", extracting: model.extractingImageTextIDs,
+            insertPrompt: canInsertImagePrompt ? { insertImagePrompt($0) } : nil,
             inspect: { context in
                 contextPreviewOwner = WorkspaceIdentity.session(model)
                 inspectingContext = context
@@ -1521,7 +1534,6 @@ private struct QueuedPromptList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: DockModel
     let prompts: [QueuedPrompt]
-    let edit: (QueuedPrompt) -> Void
     @State private var dropTargetID: UUID?
     @State private var presentationRevision = 0
 
@@ -1549,22 +1561,29 @@ private struct QueuedPromptList: View {
                     ForEach(Array(prompts.enumerated()), id: \.element.id) { index, prompt in
                         HStack(spacing: 8) {
                             Text("\(index + 1)").monospacedDigit().dockFont(.metadata)
-                            ForEach(prompt.images) { image in
+                            ForEach(prompt.images.prefix(1)) { image in
                                 image.composerThumbnail(maximumPixelSize: 84)
                                     .frame(width: 28, height: 28)
                                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                                     .help(image.fileName)
+                            }
+                            if prompt.images.count > 1 {
+                                Text("+\(prompt.images.count - 1)").dockFont(.metadata)
+                                    .accessibilityLabel(
+                                        prompt.images.count == 2
+                                            ? "1 more image" : "\(prompt.images.count - 1) more images")
                             }
                             Text(label(for: prompt))
                                 .dockFont(.body, weight: .medium)
                                 .foregroundStyle(Color.dockPrimaryText)
                                 .lineLimit(2)
                                 .truncationMode(.tail)
-                            if !prompt.requiresExplicitSend {
-                                Text(queueReason).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                            }
                             Spacer(minLength: 0)
-                            rowButton(.pencilSimple, label: "Edit queued message") { edit(prompt) }
+                            if !paused && !prompt.requiresExplicitSend {
+                                Text(queueStatus.label).dockStatusPill(tint: nil, compact: true)
+                                    .fixedSize().help(queueStatus.detail).accessibilityLabel(queueStatus.detail)
+                            }
+                            rowButton(.pencilSimple, label: "Edit in composer") { model.editQueuedPrompt(prompt.id) }
                             if !paused && model.canSteerQueuedPrompt(prompt) {
                                 rowButton(.arrowBendDownRight, label: "Steer into the running turn") {
                                     model.steerQueuedPrompt(prompt.id)
@@ -1596,16 +1615,16 @@ private struct QueuedPromptList: View {
                             }
                         }
                         .contextMenu {
-                            Button("Move into composer") { model.editQueuedPrompt(prompt.id) }
+                            Button("Edit in composer") { model.editQueuedPrompt(prompt.id) }
                             Button("Move up", icon: .arrowUp) { model.moveQueuedPrompt(prompt.id, offset: -1) }
                             Button("Move down", icon: .arrowDown) { model.moveQueuedPrompt(prompt.id, offset: 1) }
                         }
                         .transition(
                             DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion)
                         )
-                        .dockPadding(.leading, prompt.images.isEmpty ? 10 : 5)
-                        .dockPadding(.trailing, 4)
-                        .dockPadding(.vertical, 5)
+                        .dockPadding(.leading, 10)
+                        .dockPadding(.trailing, 8)
+                        .dockPadding(.vertical, 7)
                         .background(
                             DockThemeShape(cornerRadius: DockLayout.controlRadius)
                                 .fill(Color.dockControlSurface)
@@ -1645,10 +1664,10 @@ private struct QueuedPromptList: View {
         ) { _ in presentationRevision &+= 1 }
     }
 
-    private var queueReason: String {
-        if model.status == .needsApproval { return "Waiting for approval" }
-        if !model.isHermesConnected || model.reconcilingGateway { return "Waiting for gateway" }
-        return model.isSending ? "Waiting for current turn" : "Queued locally"
+    private var queueStatus: (label: String, detail: String) {
+        if model.status == .needsApproval { return ("Approval", "Waiting for approval") }
+        if !model.isHermesConnected || model.reconcilingGateway { return ("Waiting", "Waiting for gateway") }
+        return model.isSending ? ("Waiting", "Waiting for current turn") : ("Queued", "Queued locally")
     }
 
     private func rowButton(_ icon: Ph, label: String, action: @escaping () -> Void) -> some View {
@@ -1940,11 +1959,8 @@ private struct ComposerSubmitMark: Shape {
 
 extension ImageAttachment {
     @MainActor @ViewBuilder func composerThumbnail(maximumPixelSize: Int) -> some View {
-        if staging != nil {
-            Image(nsImage: image).resizable().scaledToFill()
-        } else {
-            AttachmentThumbnailView(
-                url: fileURL, maximumPixelSize: maximumPixelSize, contentMode: .fill, placeholderIcon: .image)
-        }
+        AttachmentThumbnailView(
+            url: fileURL, maximumPixelSize: maximumPixelSize, contentMode: .fill, placeholderIcon: .image,
+            pasteThumbnail: pasteThumbnail, staging: staging)
     }
 }
