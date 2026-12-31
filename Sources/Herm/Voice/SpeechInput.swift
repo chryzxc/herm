@@ -32,10 +32,10 @@ final class SpeechInput: ObservableObject {
         set { reading.level = newValue }
     }
 
-    private let recognizer = SFSpeechRecognizer(locale: Locale.current)
     private(set) var audioEngine: AVAudioEngine?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private let feed = RecognitionFeed()
     private var recognitionTask: SFSpeechRecognitionTask?
+    private var transcriberSession: (any VoiceTranscriberSession)?
     private var isStopping = false
     private var startGeneration = 0
     private var silenceTask: Task<Void, Never>?
@@ -72,10 +72,7 @@ final class SpeechInput: ObservableObject {
         audioEngine?.stop()
         audioEngine?.inputNode.removeTap(onBus: 0)
         audioEngine = nil
-        request?.endAudio()
-        recognitionTask?.cancel()
-        request = nil
-        recognitionTask = nil
+        cancelRecognition()
         isRecording = false
         isStarting = false
         audioLevel = 0
@@ -174,13 +171,13 @@ final class SpeechInput: ObservableObject {
 
     private nonisolated static func installAudioTap(
         on inputNode: AVAudioInputNode,
-        request: SFSpeechAudioBufferRecognitionRequest,
+        feed: RecognitionFeed,
         onAudioLevel: @escaping (CGFloat) -> Void
     ) {
         let normalizer = MicBufferNormalizer(firstChannelOnly: false)
         inputNode.installTap(onBus: 0, bufferSize: 1_024, format: nil) { buffer, _ in
             guard let buffer = normalizer.normalize(buffer) else { return }
-            request.append(buffer)
+            feed.append(buffer)
             onAudioLevel(normalizedAudioLevel(buffer))
         }
     }
@@ -204,19 +201,8 @@ final class SpeechInput: ObservableObject {
 
     private func start(generation: Int) {
         guard startGeneration == generation, !isStopping else { return }
-        guard let recognizer, recognizer.isAvailable else {
-            isStarting = false
-            isUnavailable = true
-            errorMessage = "Speech recognition is currently unavailable."
-            return
-        }
-
         transcript = ""
-        isStopping = false
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        request.taskHint = .dictation
-        self.request = request
+        guard beginRecognition(allowingModern: true) else { return }
 
         let audioEngine = AVAudioEngine()
         self.audioEngine = audioEngine
@@ -230,34 +216,9 @@ final class SpeechInput: ObservableObject {
             return
         }
         inputNode.removeTap(onBus: 0)
-        Self.installAudioTap(on: inputNode, request: request) { [weak self] level in
+        Self.installAudioTap(on: inputNode, feed: feed) { [weak self] level in
             Task { @MainActor [weak self] in
                 self?.updateAudioLevel(level)
-            }
-        }
-
-        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                guard self.request === request else { return }
-                guard !isStopping else { return }
-                if let result {
-                    transcript = result.bestTranscription.formattedString
-                    scheduleAutomaticSubmit(after: transcript)
-                }
-                switch VoiceRecognitionCompletion.resolve(
-                    transcript, isFinal: result?.isFinal == true, hasError: error != nil)
-                {
-                case .listening:
-                    break
-                case .finished(let text):
-                    stop()
-                    if !isDictation { completedTranscript = text }
-                case .failed:
-                    errorMessage = "Speech recognition couldn’t continue. Try again."
-                    isUnavailable = true
-                    stop()
-                }
             }
         }
 
@@ -270,6 +231,84 @@ final class SpeechInput: ObservableObject {
             stop()
             isUnavailable = true
             errorMessage = "Could not start the microphone: \(error.localizedDescription)"
+        }
+    }
+
+    /// Prefers the newer on-device model; the classic recognizer covers this turn
+    /// while that model is still being prepared or after it fails.
+    private func beginRecognition(allowingModern: Bool) -> Bool {
+        let preference = VoiceRecognitionPreference.read()
+        var isPreparingModel = false
+        if #available(macOS 26, *), allowingModern, preference.engine == .automatic {
+            let modern = VoiceTranscriber.shared
+            modern.select(preference.locale)
+            if let session = modern.makeSession(vocabulary: [], wakeNames: []) {
+                let requestID = ObjectIdentifier(session)
+                session.onResult = { [weak self] text, ended, error in
+                    self?.receiveRecognition(text, ended: ended, failed: error != nil, requestID: requestID)
+                }
+                transcriberSession = session
+                feed.request = session
+                return true
+            }
+            isPreparingModel = modern.prepare(locale: preference.locale) != nil
+        }
+        guard let recognizer = SFSpeechRecognizer(locale: preference.locale), recognizer.isAvailable else {
+            stop()
+            isUnavailable = true
+            errorMessage =
+                isPreparingModel
+                ? "Apple’s speech model is still being prepared. Try again in a moment."
+                : "Speech recognition is currently unavailable."
+            return false
+        }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        feed.request = request
+        let requestID = ObjectIdentifier(request)
+        recognitionTask = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
+            let text = result?.bestTranscription.formattedString
+            let isFinal = result?.isFinal == true
+            let failed = error != nil
+            Task { @MainActor [weak self] in
+                self?.receiveRecognition(text, ended: isFinal || failed, failed: failed, requestID: requestID)
+            }
+        }
+        return true
+    }
+
+    private func cancelRecognition() {
+        if let transcriberSession { transcriberSession.cancel() } else { feed.endAudio() }
+        recognitionTask?.cancel()
+        feed.request = nil
+        transcriberSession = nil
+        recognitionTask = nil
+    }
+
+    private func receiveRecognition(_ text: String?, ended: Bool, failed: Bool, requestID: ObjectIdentifier) {
+        guard !isStopping, feed.request.map(ObjectIdentifier.init) == requestID else { return }
+        if let text {
+            transcript = text
+            scheduleAutomaticSubmit(after: text)
+        }
+        switch VoiceRecognitionCompletion.resolve(
+            transcript, isFinal: ended, hasError: failed, hasFallback: transcriberSession != nil)
+        {
+        case .listening:
+            break
+        case .finished(let text):
+            stop()
+            if !isDictation { completedTranscript = text }
+        case .fallBack:
+            // Nothing was heard yet, so the open mic can feed the classic recognizer instead.
+            cancelRecognition()
+            _ = beginRecognition(allowingModern: false)
+        case .failed:
+            errorMessage = "Speech recognition couldn’t continue. Try again."
+            isUnavailable = true
+            stop()
         }
     }
 
@@ -305,12 +344,14 @@ final class SpeechInput: ObservableObject {
 enum VoiceRecognitionCompletion: Equatable {
     case listening
     case finished(String)
+    case fallBack
     case failed
 
-    static func resolve(_ transcript: String, isFinal: Bool, hasError: Bool) -> Self {
+    static func resolve(_ transcript: String, isFinal: Bool, hasError: Bool, hasFallback: Bool = false) -> Self {
         guard isFinal || hasError else { return .listening }
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        return hasError && text.isEmpty ? .failed : .finished(text)
+        guard hasError, text.isEmpty else { return .finished(text) }
+        return hasFallback ? .fallBack : .failed
     }
 }
 

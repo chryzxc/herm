@@ -305,6 +305,11 @@ struct VoicePromptsTests {
         #expect(VoiceRecognitionCompletion.resolve("Hello", isFinal: true, hasError: false) == .finished("Hello"))
         #expect(VoiceRecognitionCompletion.resolve("Hello", isFinal: false, hasError: false) == .listening)
         #expect(VoiceRecognitionCompletion.resolve("  ", isFinal: false, hasError: true) == .failed)
+        #expect(
+            VoiceRecognitionCompletion.resolve("", isFinal: true, hasError: true, hasFallback: true) == .fallBack)
+        #expect(
+            VoiceRecognitionCompletion.resolve("Hello", isFinal: true, hasError: true, hasFallback: true)
+                == .finished("Hello"))
     }
 
     @Test @MainActor func speechWarningCanBeDismissedWithoutStartingAnotherCapture() {

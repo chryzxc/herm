@@ -18,7 +18,7 @@ framework's `SpeechAnalyzer`. Herm uses those models.
 | Echo cancellation | `AVAudioInputNode.setVoiceProcessingEnabled` | On device | `SpeechInput.swift` |
 | Short local commands ("get rid of that") | Apple Intelligence `FoundationModels` | On device. Optional, with a 1.2 s timeout. | `Sources/Herm/Intelligence/OnDeviceAssist.swift` |
 | Spoken replies (optional) | `AVSpeechSynthesizer`: Premium voices, Personal Voice | On device | `Sources/Herm/Voice/MacVoicePlayback.swift` |
-| Composer dictation | `SFSpeechRecognizer` (system dictation) | Uses the system's dictation settings | `SpeechInput.swift` |
+| Composer dictation | `SpeechTranscriber`, or `SFSpeechRecognizer` as the fallback | On device where the language supports it; otherwise the fallback can use Apple's servers | `SpeechInput.swift` |
 
 ## Accuracy
 

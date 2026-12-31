@@ -6029,6 +6029,9 @@ phrases retain their longer hold. Quiet follow-ups wait 30 seconds before sleep.
 Spoken captions use the exact plain-text segment sent to synthesis and change
 only when that segment's audio starts. Show a preparation status while audio
 loads. Center caption text without Markdown list indents or timer-based advance.
+Dictation follows the same Recognizer and Speech language settings, including the
+`SpeechTranscriber` preference and classic fallback, and stays on this Mac wherever the
+language supports it.
 Dictation replaces its live partial transcript in the composer without sending,
 duplicating words, or overwriting manual edits. Real recognition failures keep
 recognized text and offer visible Retry and Dismiss actions. Clear old warnings
