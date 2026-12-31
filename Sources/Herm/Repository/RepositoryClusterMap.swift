@@ -5,18 +5,14 @@ struct RepositoryClusterEmpty: View {
     let changes: () -> Void
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "folder.badge.questionmark").font(.system(size: 42, weight: .light))
-                .foregroundStyle(Color.dockSecondaryText).accessibilityHidden(true)
-            DockEmptyState(
-                title: available ? "No supported sources in this inventory" : "Source inventory unavailable",
-                detail: available
-                    ? "The map reads Swift, Python, JavaScript and TypeScript. Check Git changes for other files."
-                    : "Check folder access and refresh the repository."
-            ) {
-                Button("View changes", action: changes).buttonStyle(.dockSecondary)
-            }.frame(maxWidth: 280)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        DockEmptyState(
+            title: available ? "No supported sources in this inventory" : "Source inventory unavailable",
+            detail: available
+                ? "The map reads Swift, Python, JavaScript and TypeScript. Check Git changes for other files."
+                : "Check folder access and refresh the repository.", icon: .folder
+        ) {
+            Button("View changes", action: changes).buttonStyle(.dockSecondary)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -74,7 +70,7 @@ struct RepositoryClusterMap<Details: View>: View {
                             query = ""
                             folder = nil
                         }.buttonStyle(.dockSecondary)
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
                     let file = matches[selected]
                     let layout = narrow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))

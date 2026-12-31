@@ -943,6 +943,7 @@ struct PullRequestDetailView: View {
             Toggle("Collapse reviewed files", isOn: $collapseCompleted)
         } label: {
             Text("\(count)/\(files.count)").dockFont(.metadata).foregroundStyle(Color.dockAccent)
+                .dockHoverInset()
         }
         .help("Review progress and navigation").accessibilityLabel("\(count) of \(files.count) files reviewed")
         .task(id: pr.headRevision) {

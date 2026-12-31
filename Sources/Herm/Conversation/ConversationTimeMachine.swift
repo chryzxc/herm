@@ -83,13 +83,11 @@ struct ConversationTimeMachine<TileStyle: ButtonStyle>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if frames.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "clock.arrow.circlepath").font(.largeTitle).foregroundStyle(Color.dockAccent)
-                    Text("No finished messages").fontWeight(.semibold)
-                    Text("Return to the conversation and open Time Machine after a reply finishes.")
-                        .foregroundStyle(Color.dockSecondaryText).multilineTextAlignment(.center)
+                DockEmptyState(
+                    title: "No finished messages", detail: "Open Time Machine after a reply finishes.", icon: .clock
+                ) {
                     Button("Back to chat") { dismiss() }.buttonStyle(.dockSecondary)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 let current = frames[position].read()
                 ViewThatFits(in: .horizontal) {

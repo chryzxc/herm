@@ -223,6 +223,7 @@ struct TaskPlanView: View {
                 Spacer(minLength: 0)
             }
             .frame(height: 32)
+            .dockPadding(.horizontal, DockSpacing.control)
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
@@ -249,6 +250,7 @@ struct TaskPlanView: View {
                 .dockFont(.metadata, weight: .medium)
                 .foregroundStyle(Color.dockMetadataText)
                 .frame(height: 28)
+                .dockPadding(.horizontal, DockSpacing.control)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.dockHover)
@@ -617,7 +619,7 @@ struct TaskPlanLineRow: View, Equatable {
                     GatewaySessionPill(name: gatewayBadge.name, isLocal: gatewayBadge.isLocal)
                 }
             }
-            .contentShape(Rectangle())
+            .dockHoverInset()
         }
         .buttonStyle(.dockHover)
         .help("\(task.title)\nClick for details · \(task.id)")
@@ -696,6 +698,7 @@ struct TaskPlanLineRow: View, Equatable {
                     DockIcon(.caretDown, size: 8, color: .dockMetadataText)
                         .accessibilityHidden(true)
                 }
+                .dockHoverInset()
             }
             .fixedSize(horizontal: false, vertical: true)
             .help(task.assignee.map { "Assigned to \($0). Click to change." } ?? "Assign a Bot to work on this")

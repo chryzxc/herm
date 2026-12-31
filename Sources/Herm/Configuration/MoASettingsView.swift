@@ -60,6 +60,7 @@ struct MoASettingsView: View {
                         Text(preset).dockFont(.body, weight: .medium).foregroundStyle(Color.dockPrimaryText)
                         DockIcon(.caretDown, size: 10, color: Color.dockMetadataText)
                     }
+                    .dockHoverInset()
                 }
                 .buttonStyle(.dockLink)
                 .fixedSize()

@@ -572,7 +572,7 @@ private struct HermesAgentUpdateControls: View {
                         .dockFont(.body, weight: .medium)
                 }
                 .foregroundStyle(Color.dockSecondaryText)
-                .contentShape(Rectangle())
+                .dockHoverInset()
             }
             .buttonStyle(.dockHover)
 

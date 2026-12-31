@@ -104,7 +104,7 @@ struct TaskSuggestionsSection: View {
                             .monospacedDigit()
                     }
                 }
-                .contentShape(Rectangle())
+                .dockHoverInset()
             }
             .buttonStyle(.dockHover)
             .help(isCollapsed ? "Show suggestions" : "Hide suggestions")
@@ -248,6 +248,7 @@ struct TaskSuggestionsSection: View {
                     .foregroundStyle(Color.dockMetadataText)
             }
             .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .dockPadding(.horizontal, DockSpacing.control)
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)

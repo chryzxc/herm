@@ -22,6 +22,7 @@ struct DockDisclosureGroupStyle: DisclosureGroupStyle {
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .dockPadding(.horizontal, DockSpacing.control)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.dockHover)
@@ -30,7 +31,7 @@ struct DockDisclosureGroupStyle: DisclosureGroupStyle {
             DockRetainedDisclosureContent(isExpanded: configuration.isExpanded, animatesExpansion: animatesExpansion) {
                 configuration.content
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .dockPadding(.leading, 16)
+                    .dockPadding(.leading, 16 + DockSpacing.control)
             }
         }
     }

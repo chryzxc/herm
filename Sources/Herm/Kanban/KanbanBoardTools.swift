@@ -75,6 +75,7 @@ struct KanbanBoardTools: View {
                     Text(filter.focus.rawValue).lineLimit(1)
                     DockIcon(.caretDown, size: 10, color: .dockSecondaryText)
                 }
+                .dockHoverInset()
             }
             .buttonStyle(.dockCompact)
             DockIconButton(icon: .arrowCounterClockwise, label: "Reset task search and focus", hasBackground: false) {

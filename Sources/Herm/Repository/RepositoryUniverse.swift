@@ -44,13 +44,14 @@ struct RepositoryUniverse: View {
                         RepositoryCluster(model: model, root: selected, showsActivity: selected == root)
                             .id("\(refresh):\(selected)")
                     } else if let selected, !unavailable.contains(selected) {
-                        DockLoadingIndicator("Reading repository").frame(maxWidth: .infinity, maxHeight: .infinity)
+                        DockLoadingIndicator("Reading repository").dockPadding(12).frame(
+                            maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     } else {
                         DockEmptyState(
                             title: "Choose a repository", detail: "Select an available Git worktree.", icon: .folder
                         ) {
                             Button("Open folder…") { importing = true }.buttonStyle(.dockSecondary)
-                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }.dockPadding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
             }

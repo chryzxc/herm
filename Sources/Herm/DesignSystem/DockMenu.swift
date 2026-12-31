@@ -222,7 +222,7 @@ struct DockMenuPicker<Value: Hashable, Content: View>: View {
             if quietChip {
                 triggerLabel.dockPill(tint: .dockSecondaryText)
             } else {
-                triggerLabel
+                triggerLabel.dockHoverInset()
             }
         }
         .fixedSize()

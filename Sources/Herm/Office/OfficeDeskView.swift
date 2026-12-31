@@ -490,6 +490,7 @@ struct OfficeDeskView: View {
                     }
                 } label: {
                     Label(eventFilter?.filterTitle ?? "All events", icon: .funnel)
+                        .dockHoverInset()
                 }
             }
             .dockPadding(14)

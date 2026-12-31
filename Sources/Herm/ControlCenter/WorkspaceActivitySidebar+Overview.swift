@@ -198,6 +198,7 @@ extension WorkspaceActivitySidebar {
                         DockIcon(.caretDown)
                             .dockFont(size: 8, weight: .bold)
                     }
+                    .dockHoverInset()
                 }
                 .buttonStyle(.dockHover)
                 .dockFont(.body, weight: .semibold)

@@ -42,7 +42,8 @@ struct RepositoryCluster: View {
             Divider()
             if lens == .dependencies || lens == .impact {
                 if loading {
-                    DockLoadingIndicator("Reading repository").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    DockLoadingIndicator("Reading repository").frame(
+                        maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else if paths.isEmpty {
                     RepositoryClusterEmpty(available: inventoryAvailable) { lens = .changes }
                 } else if let map {

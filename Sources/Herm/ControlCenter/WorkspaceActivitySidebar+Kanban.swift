@@ -72,6 +72,7 @@ extension WorkspaceActivitySidebar {
                                             }
                                             .dockFont(.metadata)
                                             .frame(maxWidth: .infinity, alignment: .leading)
+                                            .dockPadding(.horizontal, DockSpacing.control)
                                             .dockPadding(.vertical, 5)
                                         }
                                         .buttonStyle(.dockHover)
@@ -899,6 +900,7 @@ extension WorkspaceActivitySidebar {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockSecondaryText)
+                    .dockPadding(.horizontal, DockSpacing.control)
                     .dockPadding(.vertical, 5)
                     .contentShape(Rectangle())
                 }

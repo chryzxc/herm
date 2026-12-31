@@ -1051,12 +1051,13 @@ struct ArtifactsInspectorView: View {
                     .dockFont(.compactStatus, weight: .regular, design: .monospaced)
                     .opacity(0.75)
             }
+            .dockPadding(.horizontal, 10)
+            .dockPadding(.vertical, 7)
+            .contentShape(Capsule())
         }
         .dockFont(.metadata, weight: .semibold)
         .buttonStyle(.dockHover)
         .foregroundStyle(filter == item ? Color.dockPrimaryText : Color.dockSecondaryText)
-        .dockPadding(.horizontal, 10)
-        .dockPadding(.vertical, 7)
         .background(filter == item ? Color.dockAccent : Color.dockSurface2, in: Capsule())
         .accessibilityLabel("\(item.rawValue), \(count(for: item)) artifacts")
         .accessibilityAddTraits(filter == item ? .isSelected : [])

@@ -75,7 +75,7 @@ struct KnowledgeGraphView: View {
             } else {
                 DockEmptyState(title: "No matches", detail: "Try another topic or source.") {
                     Button("Clear search") { route.search("") }.buttonStyle(.dockSecondary)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.dockPadding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
         .dockFont(.body).foregroundStyle(Color.dockPrimaryText).background(Color.dockCanvas)

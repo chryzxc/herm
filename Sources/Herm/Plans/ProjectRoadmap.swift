@@ -95,11 +95,11 @@ struct ProjectRoadmap: View {
                     Text(node.title).fontWeight(.semibold).textSelection(.enabled).lineLimit(2)
                 }
             } else {
-                VStack(spacing: 6) {
-                    DockIcon(.treeStructure, size: 32, color: Color.dockSecondaryText)
-                    Text("No tasks in this plan").fontWeight(.semibold)
-                    Text("Return to the map and add a checklist to the source document.")
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                DockEmptyState(
+                    title: "No tasks in this plan", detail: "Add a checklist to the source document to see tasks here.",
+                    icon: .treeStructure
+                )
+                .dockPadding(.top, 4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
         .font(.system(size: 12)).foregroundStyle(Color.dockPrimaryText)

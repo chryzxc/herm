@@ -171,8 +171,10 @@ extension AtlasWorkspace {
                 }
             }.padding(12)
         } else {
-            Text("Select two cards on the map or shelf to compare them in order.")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            DockEmptyState(
+                title: "Select two cards", detail: "Choose them on the map or shelf to compare them in order."
+            )
+            .dockPadding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 

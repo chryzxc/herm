@@ -242,6 +242,7 @@ struct CalendarWorkspaceView: View, Equatable {
                     Text(itemFilter.rawValue)
                     DockIcon(.caretDown, size: 10, color: .dockSecondaryText)
                 }
+                .dockHoverInset()
             }
             .buttonStyle(.dockCompact)
             DockIconButton(icon: .arrowCounterClockwise, label: "Reset search and type filter", hasBackground: false) {

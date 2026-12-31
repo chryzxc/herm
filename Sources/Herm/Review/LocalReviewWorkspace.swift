@@ -111,60 +111,67 @@ struct LocalReviewWorkspace: View {
                             ignoreWhitespace = false
                         }.buttonStyle(.dockSecondary)
                     }
-                }.dockFont(.metadata).dockPadding(.horizontal, 16)
+                }.dockFont(.metadata).dockPadding(.horizontal, 16).dockPadding(.bottom, 8)
                 Divider().overlay(Color.dockBorderLight)
-                DockWorkspaceSplit(
-                    leading: ChangeNavigator(
-                        files: files, volumes: files.compactMap { review.patches[$0]?.volume }, selected: $selected
-                    ).frame(minWidth: 220, idealWidth: 280, maxWidth: 360),
-                    trailing: ScrollView {
-                        if let selected, files.contains(selected), let diff = review.patches[selected]?.diff {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(selected).dockFont(.body, weight: .semibold).textSelection(.enabled)
-                                SharedDiffView(
-                                    patch: diff.text, path: selected,
-                                    contextLoader: { lines in
-                                        try await RepositoryComparisonService.expandedPatch(
-                                            path: path, file: selected,
-                                            arguments: review.comparison?.arguments ?? ["diff", "--no-ext-diff"],
-                                            original: diff.text, lines: lines,
-                                            renameSource: review.comparison?.renameSources[selected])
-                                    }, projectPath: path, reveal: activeMatch?.path == selected ? activeMatch : nil,
-                                    owningSession: owningSession,
-                                    comparison: review.comparison.map {
-                                        DiffComparisonIdentity.local(path: path, comparison: $0)
-                                    }, revisionNotes: review.revisionNotes,
-                                    blameLoader: { document in
-                                        guard let comparison = review.comparison else {
-                                            return DiffBlame(reason: "Blame unavailable for this comparison.")
-                                        }
-                                        return await RepositoryComparisonService.blame(
-                                            path: path, file: selected, comparison: comparison, document: document)
-                                    })
-                                if diff.isTruncated {
-                                    Text("Partial diff · display limit reached").foregroundStyle(Color.dockWarning)
-                                }
-                            }.dockPadding(12)
-                        } else if review.loading {
-                            DockEmptyState(title: "Loading changes…", icon: .gitDiff).dockPadding(20)
-                        } else {
-                            emptyComparison.dockPadding(20)
-                        }
-                    }.frame(minWidth: 400),
-                    minimumLeadingWidth: 220,
-                    maximumLeadingWidth: 360, minimumTrailingWidth: 400, leadingWidth: $navigatorWidth
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                HStack {
-                    Text(
-                        review.error.map { (review.stale ? "Stale comparison · " : "") + $0 }
-                            ?? (review.partial
-                                ? "Partial coverage · search includes loaded content only"
-                                : "\(review.patches.count) files loaded")
+                let detail = ScrollView {
+                    if let selected, files.contains(selected), let diff = review.patches[selected]?.diff {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(selected).dockFont(.body, weight: .semibold).textSelection(.enabled)
+                            SharedDiffView(
+                                patch: diff.text, path: selected,
+                                contextLoader: { lines in
+                                    try await RepositoryComparisonService.expandedPatch(
+                                        path: path, file: selected,
+                                        arguments: review.comparison?.arguments ?? ["diff", "--no-ext-diff"],
+                                        original: diff.text, lines: lines,
+                                        renameSource: review.comparison?.renameSources[selected])
+                                }, projectPath: path, reveal: activeMatch?.path == selected ? activeMatch : nil,
+                                owningSession: owningSession,
+                                comparison: review.comparison.map {
+                                    DiffComparisonIdentity.local(path: path, comparison: $0)
+                                }, revisionNotes: review.revisionNotes,
+                                blameLoader: { document in
+                                    guard let comparison = review.comparison else {
+                                        return DiffBlame(reason: "Blame unavailable for this comparison.")
+                                    }
+                                    return await RepositoryComparisonService.blame(
+                                        path: path, file: selected, comparison: comparison, document: document)
+                                })
+                            if diff.isTruncated {
+                                Text("Partial diff · display limit reached").foregroundStyle(Color.dockWarning)
+                            }
+                        }.dockPadding(12)
+                    } else if review.loading {
+                        DockLoadingState(title: "Loading changes…").dockPadding(12)
+                    } else {
+                        emptyComparison.dockPadding(12)
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                if files.isEmpty {
+                    detail
+                } else {
+                    DockWorkspaceSplit(
+                        leading: ChangeNavigator(
+                            files: files, volumes: files.compactMap { review.patches[$0]?.volume }, selected: $selected
+                        ).frame(minWidth: 220, idealWidth: 280, maxWidth: 360),
+                        trailing: detail.frame(minWidth: 400),
+                        minimumLeadingWidth: 220,
+                        maximumLeadingWidth: 360, minimumTrailingWidth: 400, leadingWidth: $navigatorWidth
                     )
-                    .dockFont(.body).foregroundStyle(
-                        review.error == nil ? Color.dockSecondaryText : Color.dockWarning
-                    ).lineLimit(2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                HStack {
+                    if !files.isEmpty || review.stale {
+                        Text(
+                            review.error.map { (review.stale ? "Stale comparison · " : "") + $0 }
+                                ?? (review.partial
+                                    ? "Partial coverage · search includes loaded content only"
+                                    : "\(review.patches.count) files loaded")
+                        )
+                        .dockFont(.body).foregroundStyle(
+                            review.error == nil ? Color.dockSecondaryText : Color.dockWarning
+                        ).lineLimit(2)
+                    }
                     Spacer()
                     if guide.session != nil || guide.requesting {
                         Button("Read guide") { readingGuide = true }.buttonStyle(.dockCompact)

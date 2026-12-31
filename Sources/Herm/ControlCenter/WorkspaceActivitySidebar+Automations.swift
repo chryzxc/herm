@@ -587,6 +587,7 @@ extension WorkspaceActivitySidebar {
                             .dockFont(.metadata, weight: .semibold)
                     }
                     .foregroundStyle(Color.dockAccent)
+                    .dockHoverInset()
                 }
                 .buttonStyle(.dockHover)
                 if expandedCronReportIDs.contains(job.id) {

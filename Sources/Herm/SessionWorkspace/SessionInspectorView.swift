@@ -1505,6 +1505,7 @@ struct SessionInspector: View {
                                     .dockFont(size: 8, weight: .bold)
                                     .foregroundStyle(Color.dockSecondaryText)
                             }
+                            .dockHoverInset()
                         }
                         .buttonStyle(.dockHover)
                         .disabled(isSwitchingBranch || workflow.branches.isEmpty)

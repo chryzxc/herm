@@ -990,6 +990,13 @@ struct DockHoverButtonStyle: ButtonStyle {
 }
 
 extension View {
+    /// Apply inside text and row labels so the hover fill and hit area share the same inset.
+    func dockHoverInset() -> some View {
+        dockPadding(.horizontal, DockSpacing.control)
+            .dockPadding(.vertical, DockSpacing.micro)
+            .contentShape(Rectangle())
+    }
+
     func dockHoverable(cornerRadius: CGFloat? = nil) -> some View {
         modifier(DockHoverModifier(cornerRadius: cornerRadius))
     }

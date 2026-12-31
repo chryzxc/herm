@@ -475,6 +475,7 @@ struct AgentBoardView: View {
                                 .dockFont(.metadata, weight: .semibold)
                                 .foregroundStyle(Color.dockMetadataText)
                         }
+                        .dockHoverInset()
                     }
                     .buttonStyle(.dockHover)
                     .contentShape(Rectangle())

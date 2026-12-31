@@ -41,7 +41,9 @@ struct AgentConnectionMap: View {
                             Spacer(minLength: 0)
                             DockIcon(.caretRight, size: 12, color: .dockSecondaryText)
                         }
-                        .frame(minHeight: 36).contentShape(Rectangle())
+                        .frame(minHeight: 36)
+                        .dockPadding(.horizontal, DockSpacing.control)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.dockHover)
                     .help("Inspect \(peer.name)’s profile")

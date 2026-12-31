@@ -284,8 +284,8 @@ struct TaskCurrentWorkView: View {
 
     private func columnHeader(showUpdated: Bool) -> some View {
         HStack(spacing: 12) {
-            Text("Task").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Owner").frame(width: ownerWidth, alignment: .leading)
+            Text("Task").dockPadding(.leading, DockSpacing.control).frame(maxWidth: .infinity, alignment: .leading)
+            Text("Owner").dockPadding(.leading, DockSpacing.control).frame(width: ownerWidth, alignment: .leading)
             if showUpdated { Text("Updated").frame(width: updatedWidth, alignment: .trailing) }
             if showsTaskActions { Color.clear.frame(width: 22).accessibilityHidden(true) }
         }
@@ -350,7 +350,7 @@ struct TaskCurrentWorkView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .dockHoverInset()
                 }
                 .buttonStyle(.dockHover)
                 if wide {
@@ -436,10 +436,11 @@ struct TaskCurrentWorkView: View {
                     label
                     DockIcon(.caretDown, size: 8, color: .dockMetadataText).accessibilityHidden(true)
                 }
+                .dockHoverInset()
             }
             .help(task.assignee == nil ? "Assign a Bot" : "Reassign this task")
         } else {
-            label
+            label.dockPadding(.leading, DockSpacing.control)
         }
     }
 
@@ -513,7 +514,9 @@ private struct TaskStatusBreakdown: View {
                             DockIcon(section.lane.icon, size: 13, color: section.lane.color)
                             Text(section.title).fontWeight(selected ? .semibold : .regular)
                             Text(section.tasks.count.formatted()).monospacedDigit().fontWeight(.semibold)
-                        }.dockFont(.body).fixedSize().frame(minHeight: 24).contentShape(Rectangle())
+                        }.dockFont(.body).fixedSize().frame(minHeight: 24)
+                            .dockPadding(.horizontal, DockSpacing.control)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.dockHover)
                     .accessibilityAddTraits(selected ? .isSelected : [])
