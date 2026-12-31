@@ -190,6 +190,7 @@ struct SessionNavRail: View {
     let onOpenWindow: (() -> Void)?
     var overview: ((@escaping () -> Void) -> AnyView)?
     @State private var showingOverview = false
+    @State private var overviewInMenu = false
     @State private var overviewOrigin = WorkspaceFocusReturn()
 
     var body: some View {
@@ -221,16 +222,6 @@ struct SessionNavRail: View {
                             isSelected: isChatsActive, style: style, action: onOpenChats
                         )
                     }
-                    if let overview {
-                        destination("Workspace overview", icon: .squaresFour, isSelected: showingOverview, style: style)
-                        {
-                            overviewOrigin.capture()
-                            showingOverview.toggle()
-                        }
-                        .dockPopover(isPresented: $showingOverview, arrowEdge: .trailing) {
-                            overview { showingOverview = false }.onDisappear { overviewOrigin.restore() }
-                        }
-                    }
                     ForEach(dragOrder ?? orderedPins) { item in
                         let isDragging = draggingItem == item
                         pinnedDestination(item, style: style)
@@ -245,9 +236,18 @@ struct SessionNavRail: View {
                         "More destinations", icon: .dotsThree,
                         isSelected: menuItems.contains { !pins.contains($0) && isSelected($0) },
                         style: style
-                    ) { showsDestinations.toggle() }
+                    ) {
+                        overviewOrigin.capture()
+                        overviewInMenu = false
+                        showsDestinations.toggle()
+                    }
                     .dockPopover(isPresented: $showsDestinations, arrowEdge: .trailing) {
-                        destinationMenu
+                        if overviewInMenu, let overview {
+                            overview { showsDestinations = false }
+                                .onDisappear { overviewOrigin.restore() }
+                        } else {
+                            destinationMenu
+                        }
                     }
                 }
                 .padding(.top, 6)  // room for the chat badge above its icon
@@ -286,6 +286,12 @@ struct SessionNavRail: View {
             label, icon: icon(item), isSelected: isSelected(item), glyph: pluginGlyph(item, size: 17), style: style
         ) { open(item) }
         switch item {
+        case .builtIn(.workspace):
+            button.dockPopover(isPresented: $showingOverview, arrowEdge: .trailing) {
+                if let overview {
+                    overview { showingOverview = false }.onDisappear { overviewOrigin.restore() }
+                }
+            }
         case .builtIn(.bots):
             BotRailStatus(model: model, style: style) { button }
         case .builtIn(.github), .builtIn(.tasks), .builtIn(.kanban):
@@ -311,11 +317,12 @@ struct SessionNavRail: View {
     private var orderedPins: [DockRailItem] { DockRailItem.ordered(pinnedDestinations).filter(isAvailable) }
     /// Built-in destinations, then the installed Desktop plugin pages that run in Herm.
     private var menuItems: [DockRailItem] {
-        DockRailDestination.allCases.filter { $0 != .bots }.map(DockRailItem.builtIn)
+        DockRailDestination.allCases.filter { $0 != .bots }.map(DockRailItem.builtIn).filter(isAvailable)
             + desktopPlugins.pages.map { .plugin($0.id) }
     }
 
     private func isAvailable(_ item: DockRailItem) -> Bool {
+        if item == .builtIn(.workspace) { return overview != nil }
         guard case .plugin(let id) = item else { return true }
         return desktopPlugins.pages.contains { $0.id == id }
     }
@@ -380,6 +387,7 @@ struct SessionNavRail: View {
     private func isSelected(_ item: DockRailItem) -> Bool {
         switch item {
         case .plugin(let id): navigationState.selection.selection == .plugin(id)
+        case .builtIn(.workspace): showingOverview || (showsDestinations && overviewInMenu)
         case .builtIn(.github): isGitHubActive
         case .builtIn(.artifacts): navigationState.selection.selection == .artifacts
         case .builtIn(.bots): isBotsActive
@@ -393,6 +401,15 @@ struct SessionNavRail: View {
     }
 
     private func open(_ item: DockRailItem) {
+        if item == .builtIn(.workspace) {
+            if showsDestinations {
+                overviewInMenu = true
+            } else {
+                overviewOrigin.capture()
+                showingOverview.toggle()
+            }
+            return
+        }
         showsDestinations = false
         switch item {
         case .plugin(let id): onOpenPlugin(id)

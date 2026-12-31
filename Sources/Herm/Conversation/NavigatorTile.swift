@@ -1,58 +1,34 @@
 import SwiftUI
 
-/// Mounted conversations show their actual speaker pattern; history never loads a transcript.
-struct NavigatorTile<Thumbnail: View>: View {
+struct NavigatorTile: View {
     let title: String
-    let host: String
-    let project: String?
     let status: String
     let metadata: String
-    let column: Int?
+    let isOpen: Bool
     let active: Bool
     let targeted: Bool
     let selectable: Bool
-    @ViewBuilder let thumbnail: Thumbnail
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                if let column {
-                    DockIcon(.columns)
-                    Text("\(column)").monospacedDigit().accessibilityLabel("Column \(column)")
-                    Text(host).truncationMode(.middle)
-                } else {
-                    DockIcon(.chatCircle)
-                }
-                if let project { Text(project).truncationMode(.middle) }
-                Spacer(minLength: 0)
-                if targeted {
-                    DockIconLabel("Split beside", icon: .squareSplitHorizontal).layoutPriority(1)
-                } else if status != "Other" {
-                    Text(status).fontWeight(.medium).foregroundStyle(Color.dockAccent)
-                }
-            }
-            .font(.system(size: 11)).foregroundStyle(Color.dockSecondaryText)
-            .padding(.trailing, selectable ? 24 : 0)
-            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.dockPrimaryText)
-            if column != nil {
-                HStack(spacing: 12) {
-                    thumbnail.frame(maxWidth: .infinity)
+        HStack(spacing: 10) {
+            DockIcon(isOpen ? .columns : .chatCircle, size: 15)
+                .foregroundStyle(Color.dockSecondaryText).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).dockFont(.rowTitle, weight: .medium).foregroundStyle(Color.dockPrimaryText)
+                HStack(spacing: 6) {
                     if targeted {
-                        Divider()
-                        DockIcon(.plus).frame(maxWidth: .infinity)
+                        DockIconLabel("Split beside", icon: .squareSplitHorizontal).layoutPriority(1)
+                    } else if status != "Other" {
+                        Text(status).foregroundStyle(Color.dockAccent).layoutPriority(1)
                     }
-                }
-                .frame(height: 70).padding(10)
-                .dockWell(.sunken, stroke: active || targeted ? .dockAccent : nil)
+                    Text(metadata)
+                }.dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
             }
-            Text(metadata).font(.system(size: 11)).foregroundStyle(Color.dockSecondaryText)
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, selectable ? 28 : 0)
         .dockListRow(isHighlighted: active || targeted)
-        .scaleEffect(targeted && !reduceMotion ? 0.97 : 1)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: targeted)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -64,15 +40,9 @@ struct NavigatorEmpty: View {
     let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 10) {
-            ZStack(alignment: .bottomTrailing) {
-                DockIcon(.browsers, size: 44, color: .dockSecondaryText).padding(8)
-                DockIcon(.magnifyingGlass, size: 26, color: .dockAccent)
-            }.accessibilityHidden(true)
-            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.dockPrimaryText)
+        DockEmptyState(title: title, icon: .magnifyingGlass) {
             Button(actionTitle, action: action).buttonStyle(.dockSecondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.dockPadding(.vertical, 8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

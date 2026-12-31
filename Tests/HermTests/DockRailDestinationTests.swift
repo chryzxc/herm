@@ -5,6 +5,17 @@ import Testing
 struct DockRailDestinationTests {
     private typealias Item = DockRailItem
 
+    @Test func workspaceIsOptionalAndSharesTheSavedRailOrder() {
+        let original = "calendar,plugin:gone,github"
+        let workspace = Item.builtIn(.workspace)
+        #expect(!Item.pins(DockRailDestination.defaultPins).contains(workspace))
+        let pinned = Item.toggling(workspace, in: original)
+        #expect(Item.ordered(pinned) == Item.ordered(original) + [workspace])
+        let moved = Item.moving(workspace, to: 0, in: Item.ordered(pinned))
+        #expect(Item.raw(moved) == "workspace," + original)
+        #expect(Item.toggling(workspace, in: Item.raw(moved)) == original)
+    }
+
     @Test func tasksStartsPinnedAndCanBeUnpinned() {
         let defaults = DockRailDestination.defaultPins
         #expect(

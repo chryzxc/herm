@@ -23,8 +23,10 @@ struct NavigatorStage<Row: Identifiable, Tile: View>: View {
 
     private func contents(_ stage: [Row], history: [String: [Row]], width: CGFloat) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if !stage.isEmpty {
+                    Text("Open now").dockFont(.body, weight: .semibold)
+                        .dockPadding(8).accessibilityAddTraits(.isHeader)
                     let weights = stage.map { row -> CGFloat in
                         let index = (column(row) ?? 0) - 1
                         return shares.indices.contains(index) ? shares[index] : 1
@@ -38,13 +40,11 @@ struct NavigatorStage<Row: Identifiable, Tile: View>: View {
                 ForEach(history.keys.sorted(), id: \.self) { id in
                     let group = history[id] ?? []
                     HStack {
-                        Text(group.first.map(host) ?? id).font(.system(size: 12, weight: .semibold))
-                        Text("\(group.count)").font(.system(size: 11)).foregroundStyle(Color.dockSecondaryText)
+                        Text(group.first.map(host) ?? id).dockFont(.body, weight: .semibold)
+                        Text("\(group.count)").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                         Color.dockBorderLight.frame(height: 1)
-                    }.accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 232), spacing: 12)], spacing: 4) {
-                        ForEach(group) { row in tile(row).id(row.id) }
-                    }
+                    }.dockPadding(8).accessibilityAddTraits(.isHeader)
+                    ForEach(group) { row in tile(row).id(row.id) }
                 }
             }
         }

@@ -20,10 +20,16 @@ struct WorkspaceNavigator: View {
         let project: String?
         let branch: String?
         let column: Int?
-        let mounted: DockModel?
         var state: String { session.isWorking ? "Working" : session.hasUnreadUpdate ? "Unread" : "Other" }
-        var metadata: String {
-            [branch, session.modelName, "\(session.messageCount) messages"].compactMap { $0 }.joined(separator: " · ")
+        func metadata(showColumn: Bool) -> String {
+            let count = session.messageCount
+            let position = showColumn ? column.map { "Column \($0)" } : nil
+            return [
+                position, column == nil ? nil : host, project, branch, session.modelName,
+                count == 1 ? "1 message" : "\(count) messages",
+            ]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
 
@@ -74,7 +80,7 @@ struct WorkspaceNavigator: View {
                     ?? path.map { URL(fileURLWithPath: $0, isDirectory: true).lastPathComponent }
                 return Row(
                     id: key, drag: drag, host: name, session: session, project: project, branch: workspace?.branch,
-                    column: columns.firstIndex(of: key).map { $0 + 1 }, mounted: mounted)
+                    column: columns.firstIndex(of: key).map { $0 + 1 })
             }
         }
         var result = collect(primary.sessions, gateway: nil)
@@ -138,10 +144,13 @@ private struct NavigatorBrowser: View {
 
     var body: some View {
         let visible = all.filter { matches($0) }
-        let bounds = NSScreen.main?.visibleFrame.size ?? CGSize(width: 920, height: 760)
+        let bounds =
+            NSApp.keyWindow?.screen?.visibleFrame.size ?? NSScreen.main?.visibleFrame.size
+            ?? CGSize(width: 920, height: 760)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Workspace overview").dockFont(.pageTitle, weight: .semibold)
+                Text("Workspace").dockFont(.pageTitle, weight: .semibold)
+                Text(coverage(all)).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(1)
                 Spacer()
 
                 if panes.panels.isEmpty, let saved = panes.lastLayout {
@@ -149,7 +158,6 @@ private struct NavigatorBrowser: View {
                         .buttonStyle(.dockSecondary).disabled(!canSplit)
                 }
             }
-            Text(coverage(all)).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
             ScrollView(.horizontal) { breadcrumbs(all) }.fixedSize(horizontal: false, vertical: true)
             DockSearchField(
                 placeholder: "Search chats, projects or hosts", text: $query, focus: $searching, onEscape: close
@@ -177,7 +185,7 @@ private struct NavigatorBrowser: View {
                         DockMenu {
                             ForEach(recent) { row in Button("\(row.host) · \(row.drag.title)") { open(row) } }
                         } label: {
-                            Text("Recent").dockFont(.body)
+                            filterLabel("Recent")
                         }
                     }
                 }
@@ -201,7 +209,7 @@ private struct NavigatorBrowser: View {
             ScrollView(.horizontal) { layoutPicker(all) }.fixedSize(horizontal: false, vertical: true)
         }
         .dockPadding(14)
-        .frame(width: min(860, max(340, bounds.width - 120)), height: min(650, max(410, bounds.height - 110)))
+        .frame(width: min(700, max(340, bounds.width - 120)), height: min(600, max(410, bounds.height - 110)))
         .onExitCommand(perform: close)
     }
 
@@ -224,9 +232,9 @@ private struct NavigatorBrowser: View {
             (host == nil || host == gateway.id) && gateway.hasOlderSidebarSessions(profileID: nil)
         }
         let base: Int? = includesPrimary ? primary.sessionHistoryLastTotal : 0
-        let total = base.map { String(max(local, $0) + remote) + (partial ? "+" : "") } ?? "unknown"
-        let branchCount = scoped.filter { $0.branch != nil }.count
-        return "\(scoped.count) loaded / \(total) total · \(branchCount) with branch"
+        guard let base else { return "\(scoped.count) loaded" }
+        let total = max(local, base) + remote
+        return "\(scoped.count) of \(total)\(partial ? "+" : "") chats"
     }
 
     @ViewBuilder private func breadcrumbs(_ all: [Row]) -> some View {
@@ -236,32 +244,39 @@ private struct NavigatorBrowser: View {
                     host = hostID(current)
                     branch = nil
                     project = nil
-                }.buttonStyle(.dockLink)
+                }.buttonStyle(.dockHover)
                 if let name = current.project {
-                    Text("/")
+                    DockIcon(.caretRight, size: 10).accessibilityHidden(true)
                     Button(name) {
                         host = hostID(current)
                         branch = nil
                         project = name
-                    }.buttonStyle(.dockLink)
+                    }.buttonStyle(.dockHover)
                 }
-                Text("/")
-                Button(current.drag.title) { open(current) }.buttonStyle(.dockLink)
+                DockIcon(.caretRight, size: 10).accessibilityHidden(true)
+                Button(current.drag.title) { open(current) }.buttonStyle(.dockHover)
                 if let conversation = panes.commandConversation {
                     let workspace = SessionMessageTabs.shared.workspace(WorkspaceIdentity.session(conversation))
                     if let tab = workspace.tabs.first(where: { $0.id == workspace.selection }),
                         let name = tab.content.navigatorTitle
                     {
-                        Text("/")
+                        DockIcon(.caretRight, size: 10).accessibilityHidden(true)
                         Button(name) {
                             reveal(tab.id)
                             close()
-                        }.buttonStyle(.dockLink)
+                        }.buttonStyle(.dockHover)
                     }
                 }
                 if project != nil { Button("Clear project") { project = nil }.buttonStyle(.dockSecondary) }
-            }.lineLimit(1)
+            }.lineLimit(1).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
         }
+    }
+
+    private func filterLabel(_ title: String) -> some View {
+        HStack(spacing: 4) {
+            Text(title).dockFont(.body)
+            DockIcon(.caretDown, size: 10).foregroundStyle(Color.dockSecondaryText)
+        }.dockHoverInset()
     }
 
     @ViewBuilder private func filter(_ title: String, values: [String], selection: Binding<String?>) -> some View {
@@ -273,7 +288,7 @@ private struct NavigatorBrowser: View {
             DockMenu {
                 ForEach(options, id: \.self) { value in Button(value) { selection.wrappedValue = value } }
             } label: {
-                Text(title).dockFont(.body)
+                filterLabel(title)
             }
         }
     }
@@ -295,7 +310,7 @@ private struct NavigatorBrowser: View {
                     }
                 }
             } label: {
-                Text("Branch").dockFont(.body)
+                filterLabel("Branch")
             }
         }
     }
@@ -318,7 +333,7 @@ private struct NavigatorBrowser: View {
                     }
                 }
             } label: {
-                Text("Host").dockFont(.body)
+                filterLabel("Host")
             }
         }
     }
@@ -331,21 +346,16 @@ private struct NavigatorBrowser: View {
             open(row)
         } label: {
             NavigatorTile(
-                title: row.drag.title, host: row.host, project: row.project,
-                status: row.state, metadata: row.metadata, column: row.column,
+                title: row.drag.title,
+                status: row.state, metadata: row.metadata(showColumn: panes.panels.count > 1),
+                isOpen: row.column != nil,
                 active: active || chosen, targeted: target == row.id, selectable: selectable
-            ) {
-                if let live = NavigatorLivePreview(row.mounted, for: row.id) {
-                    live
-                } else {
-                    DockIconLabel("Preview hidden", icon: .eyeSlash).dockFont(.metadata)
-                }
-            }
+            )
         }
         .buttonStyle(.dockHover)
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityHint("Open chat on \(row.host)")
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: .trailing) {
             if selectable {
                 Button {
                     toggle(row)
@@ -441,6 +451,7 @@ private struct NavigatorBrowser: View {
                         NavigatorLayoutGlyph(shares: [0.6, 0.4])
                         Text("Chat + tool")
                     }
+                    .dockHoverInset()
                 }
             }
         }.dockFont(.metadata)

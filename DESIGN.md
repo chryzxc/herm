@@ -5501,9 +5501,10 @@ container and do not insert a status row above it.
 #### Split session panes
 
 The icon rail keeps the selected destination when the Chats list collapses.
-Workspace overview groups loaded chats by gateway identity. Filter by state,
-host, reported model or a mounted branch; follow the current project and chat
-back to its open preview. Recent destinations keep their original gateway.
+Workspace overview opens from the rail’s destination menu and can be pinned to the
+rail. It lists open chats first, then loaded chats by gateway identity, as compact
+rows without transcript previews. Filter by state, host, reported model or a
+mounted branch; follow the current project and chat back to its open pane. Recent destinations keep their original gateway.
 Keep the loaded inventory in column, gateway and newest-first order. Typing,
 moving the cursor and dragging tiles reuse that order until the inventory changes.
 Drag one tile onto another to compare them without acknowledging unread replies,
