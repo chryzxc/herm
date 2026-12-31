@@ -222,8 +222,8 @@ final class SessionBrowserWorkspace: ObservableObject {
         let primaryAddress = agent.isActive ? agent.shownPage(session: key.sessionID)?.url : primary.address
         if primaryAddress == address { return .primary }
         if let tab = extras.first(where: { $0.address == address }) { return .extra(tab.id) }
-        guard let primaryAddress else { return nil }
-        if primaryAddress.isEmpty || primaryAddress == "about:blank" {
+        // Nil: the shared agent browser isn't on this chat's page, so leave it alone and use a new tab.
+        if let primaryAddress, primaryAddress.isEmpty || primaryAddress == "about:blank" {
             if agent.isActive {
                 agent.navigate(url, inShownSession: key.sessionID)
             } else {
@@ -367,6 +367,33 @@ final class SessionBrowserStore: ObservableObject {
     func presentAgentPreview(_ url: URL, owner key: SessionBrowserKey) -> AgentPreviewReveal.Selection? {
         guard let selection = workspace(for: key).openAgentPreview(url) else { return nil }
         presentation = key
+        return selection
+    }
+
+    /// Opens the page in a chat no window is showing and selects it in the layout its inspector
+    /// restores. `presentation` stays unset: it would select the blank primary tab instead.
+    func listAgentPreview(
+        _ url: URL, owner key: SessionBrowserKey, layouts: Set<String>, defaults: UserDefaults
+    ) -> AgentPreviewReveal.Selection? {
+        let store = WorkspacePresentationStore(defaults: defaults)
+        let workspace = workspace(for: key)
+        // The inspector restores saved tabs only into an empty list, then saves what is there.
+        workspace.restoreExtraTabs(store.loadBrowser(key)?.browserTabs ?? [])
+        guard let selection = workspace.openAgentPreview(url) else { return nil }
+        if var browser = store.loadBrowser(key) {
+            browser.selectedBrowser = nil
+            store.saveBrowser(browser, for: key)
+        }
+        for identity in layouts {
+            var layout = store.load(identity) ?? InspectorPresentation(closed: SessionInspector.Section.allClosed)
+            layout.selectedExtra = selection.extraID
+            if selection == .primary { layout.selected = SessionInspector.Section.browser.rawValue }
+            store.save(layout, identity: identity)
+        }
+        if selection == .primary {
+            let raw = defaults.string(forKey: SessionBrowserKey.openSessionsKey) ?? ""
+            defaults.set(key.settingOpen(true, in: raw), forKey: SessionBrowserKey.openSessionsKey)
+        }
         return selection
     }
 }

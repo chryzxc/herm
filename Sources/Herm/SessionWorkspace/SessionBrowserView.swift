@@ -41,6 +41,8 @@ final class AgentPreviewReveal {
     private let workspace: String
     private let key: SessionBrowserKey
     private(set) var selection: Selection?
+    /// Visible windows get the first offer; a covered or minimized one takes it if none accepts.
+    var allowsHiddenHost = false
 
     init?(url: URL, owner: DockModel) {
         guard let key = owner.browserSessionKey else { return nil }
@@ -88,13 +90,15 @@ enum AgentPreviewAddress {
 extension DockModel {
     func presentAgentPreview(
         _ address: String?, inHerm: Bool, external: (URL) -> Void = { ExternalOpen.open($0) },
-        reveal: (AgentPreviewReveal) -> Void = {
-            NotificationCenter.default.post(name: .hermOpenAgentPreview, object: $0)
+        reveal: (AgentPreviewReveal) -> Void = { request in
+            NotificationCenter.default.post(name: .hermOpenAgentPreview, object: request)
+            guard request.selection == nil else { return }
+            request.allowsHiddenHost = true
+            NotificationCenter.default.post(name: .hermOpenAgentPreview, object: request)
         }
     ) {
-        if let url = AgentPreviewAddress.resolve(
-            address, allowLocalHTML: sharesMacWorkspace && secondaryGatewaySettings == nil)
-        {
+        let isLocal = sharesMacWorkspace && secondaryGatewaySettings == nil
+        if let url = AgentPreviewAddress.resolve(address, allowLocalHTML: isLocal) {
             if !inHerm && !url.isFileURL {
                 external(url)
                 return
@@ -103,6 +107,8 @@ extension DockModel {
                 reveal(request)
                 if request.selection != nil { return }
             }
+            // No window can show it now: the chat's inspector has it when the user comes back.
+            if isLocal, let key = browserSessionKey, listAgentPreview(url, owner: key) { return }
         }
         appendSystemEvent(
             SystemEvent(label: "Browser", tone: .attention),

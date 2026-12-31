@@ -76,6 +76,23 @@ struct InspectorRevealTests {
     }
 
     @MainActor
+    @Test func previewOpensItsOwnTabWhileTheAgentBrowserShowsAnotherChat() throws {
+        let agent = AgentBrowser(profileID: "first")
+        agent.show(session: "chat")
+        agent.browserDidStart(endpoint: "http://127.0.0.1:9")
+        defer { agent.stop() }
+        let workspace = SessionBrowserWorkspace(key: .init(profileID: "first", sessionID: "background"), agent: agent)
+        let url = try #require(URL(string: "https://example.invalid/preview"))
+        let selection = workspace.openAgentPreview(url)
+        let tab = try #require(workspace.extras.first)
+        defer { workspace.closeTab(tab.id) }
+        #expect(selection == .extra(tab.id))
+        #expect(agent.pendingURL == nil)
+        #expect(workspace.openAgentPreview(url) == selection)
+        #expect(workspace.extras.count == 1)
+    }
+
+    @MainActor
     @Test func secondarySSHTerminalReceiptReportsUnavailableWithoutReveal() {
         var backend = GatewayConnectionSettings()
         backend.mode = .ssh
@@ -224,15 +241,14 @@ struct InspectorRevealTests {
     }
 
     @MainActor
-    @Test func missingInspectorAndInvalidURLReportFailureWithoutExternalFallback() {
+    @Test func invalidURLReportsFailureWithoutExternalFallback() {
         let owner = DockModel(initialSessionID: "preview-chat", loadArchives: false)
         let address = "https://example.com/preview"
         let rejectExternal: (URL) -> Void = { _ in Issue.record("Unexpected external open") }
-        owner.presentAgentPreview(address, inHerm: true, external: rejectExternal, reveal: { _ in })
-        #expect(owner.messages.last?.text == "Herm couldn’t show this page in this chat’s Browser tab.")
         owner.presentAgentPreview("file:///example", inHerm: true, external: rejectExternal) { _ in
             Issue.record("Invalid URL offered to an inspector")
         }
+        #expect(owner.messages.last?.text == "Herm couldn’t show this page in this chat’s Browser tab.")
         let messageCount = owner.messages.count
         var openedURL: URL?
         owner.presentAgentPreview(address, inHerm: false) {

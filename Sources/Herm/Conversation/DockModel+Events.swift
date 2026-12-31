@@ -1483,10 +1483,7 @@ extension DockModel {
             appendSystemEvent(SystemEvent(label: "Notice"), text: payload["message"] as? String ?? "")
         case "preview.open":
             guard params["herm_trace_replayed"] as? Bool != true, targetsInspectorOwner(),
-                payloadSessionID == nil || payloadSessionID == currentSessionID,
-                [params["profile"], rawPayload["profile"]].compactMap({ $0 as? String }).allSatisfy({
-                    Self.normalizedProfileID($0) == browserProfileID
-                })
+                payloadSessionID == nil || payloadSessionID == currentSessionID
             else { break }
             presentAgentPreview(payload["url"] as? String, inHerm: AgentBrowser.opensInHerm())
         case "pane.reveal":

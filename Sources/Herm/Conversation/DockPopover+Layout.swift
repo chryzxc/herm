@@ -143,7 +143,7 @@ extension DockPopover {
 
     private func handleAgentPreviewReveal(_ request: AgentPreviewReveal) {
         let canPresent =
-            hostPresentation.isVisible && !isGlobalSurfaceActive && openGroupRoom == nil
+            (hostPresentation.isVisible || request.allowsHiddenHost) && !isGlobalSurfaceActive && openGroupRoom == nil
             && expandedReviewRouter.layers.isEmpty
             && (sessionWorkspaceMode == .chat || sessionWorkspaceMode == .explorer)
         request.present(in: model, canPresent: canPresent) { key in

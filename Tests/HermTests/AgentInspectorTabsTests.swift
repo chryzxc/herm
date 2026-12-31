@@ -67,6 +67,30 @@ struct AgentInspectorTabsTests {
         }
     }
 
+    /// "chat" is open but no window hosts it here; "background" isn't the open chat.
+    @Test(arguments: ["chat", "background"])
+    func aPageOpenedWithoutAWindowWaitsInItsChat(session: String) throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).html")
+        try Data("<title>Draft</title>".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let key = SessionBrowserKey(profileID: "first", sessionID: session)
+        defer { SessionBrowserStore.shared.remove(key) }
+        try withModel { model, defaults in
+            send(model, "preview.open", ["url": file.path], session: session, replayed: true)
+            #expect(SessionBrowserStore.shared.workspace(for: key).extras.isEmpty)
+            let saved = "https://example.invalid/saved"
+            WorkspacePresentationStore(defaults: defaults)
+                .saveBrowser(InspectorPresentation(browserTabs: [saved]), for: key)
+            for _ in 0..<2 { send(model, "preview.open", ["url": file.path], session: session) }
+            let tabs = SessionBrowserStore.shared.workspace(for: key).extras
+            #expect(tabs.map(\.address) == [saved, file.resolvingSymlinksInPath().absoluteString])
+            let layout = WorkspacePresentationStore(defaults: defaults)
+                .load(WorkspaceIdentity.session(profileID: "first", sessionID: session))
+            #expect(layout?.selectedExtra == tabs.last?.id)
+            #expect(!model.messages.contains { $0.systemEvent?.label == "Browser" })
+        }
+    }
+
     @Test func aClosedTabStaysClosedUntilTheNextTurn() throws {
         try withModel { model, defaults in
             send(model, "tool.start", ["name": "browser_navigate"], session: "chat")

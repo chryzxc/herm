@@ -3799,8 +3799,11 @@ file refreshes that tab. Give WebKit read access only to the requested HTML
 file and keep its website data separate from the shared browser.
 An agent-requested web preview selects its matching Browser tab in the owning
 chat and expands the existing inspector. If narrow Explorer hides it, switch
-that chat to Chat mode first. If no matching host can present the tab, show
-the unavailability in the owning chat; do not redirect an in-app preview.
+that chat to Chat mode first. A covered or minimized window still takes the tab.
+When the chat is in the background or no window can present it, open the page in
+that chat's workspace and select it for the next time its inspector appears. Show
+the unavailability in the owning chat only if the page cannot open at all; do not
+redirect an in-app preview.
 
 
 Bot and activity previews share the message reading tab strip and its workspace
