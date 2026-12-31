@@ -2,7 +2,8 @@ import SwiftUI
 
 struct SessionSubagentJournalRequest: Equatable {
     var workerID: String?
-    var showFiles = false
+    enum Page { case overview, activity, files }
+    var page = Page.overview
     let id = UUID()
 }
 
@@ -189,9 +190,8 @@ struct SessionSubagentJournal: View {
     @GestureState private var dragWidth: CGFloat = 0
     @State private var openEvent: String?
     @State private var query = ""
-    private enum Page { case overview, activity, files }
     @State private var conversationKey: SessionSubagentArchive.Key?
-    @State private var page = Page.overview
+    @State private var page = SessionSubagentJournalRequest.Page.overview
     private var showsActivity: Bool { page == .activity }
     @State private var showsBrief = false
     @State private var showsResult = false
@@ -253,19 +253,7 @@ struct SessionSubagentJournal: View {
 
     var body: some View {
         Group {
-            if page == .files {
-                VStack(spacing: 0) {
-                    controls()
-                        .dockPadding(.horizontal, DockSpacing.inspectorInset)
-                        .dockPadding(.top, DockSpacing.inspectorInset)
-                    SessionWorkerFileView(
-                        reports: trace.journalWorkers, revision: isVisible ? trace.workerRevision : nil,
-                        preferredWorker: selectedID, botMode: botMode, open: select
-                    )
-                    .id(WorkspaceIdentity.session(model))
-                    .id(model.sessionResumeGeneration)
-                }
-            } else if let selected {
+            if let selected {
                 journal(selected)
             } else if trace.isLoading {
                 DockLoadingState(title: "Loading subagents…").dockPadding(DockSpacing.inspectorInset)
@@ -287,11 +275,12 @@ struct SessionSubagentJournal: View {
                 .dockPadding(DockSpacing.inspectorInset)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(Color.dockPrimaryText)
         .background(Color.dockCanvas)
         .onChange(of: request, initial: true) { _, request in
             select(request.workerID)
-            if request.showFiles { page = .files }
+            page = request.page
         }
         .background { SessionTraceWindowVisibilityObserver(visibility: visibility) }
         .onChange(of: isVisible, initial: true) { _, visible in
@@ -341,9 +330,11 @@ struct SessionSubagentJournal: View {
     }
 
     private func expanded(close: @escaping () -> Void) -> some View {
-        DockExpandedPage(title: "Subagents", subtitle: "Work journal", close: close) {
+        DockExpandedPage(title: "Subagents", subtitle: "Work journal", windowBottomPadding: 0, close: close) {
+            EmptyView()
+        } content: {
             SessionSubagentJournal(
-                model: model, request: .init(workerID: selected?.id, showFiles: page == .files), botMode: botMode,
+                model: model, request: .init(workerID: selected?.id, page: page), botMode: botMode,
                 allowsExpand: false,
                 onViewTimeline: { workerID, rowID in
                     close()
@@ -365,7 +356,6 @@ struct SessionSubagentJournal: View {
         conversationKey = nil
         query = ""
         selectedID = id
-        page = .overview
         showsBrief = false
         showsResult = false
         openEvent = nil
@@ -401,10 +391,26 @@ struct SessionSubagentJournal: View {
                 .overlay(alignment: .trailing) {
                     if wide { resizeHandle(base: base, maximum: maximum) }
                 }
-                if !wide {
+                VStack(spacing: 0) {
+                    controls(workerID: worker.id, timeline: page == .files ? nil : prepared?.workerRow)
+                        .dockPadding(.horizontal, DockSpacing.inspectorInset)
+                        .dockPadding(.vertical, 8)
                     Color.dockBorderLight.frame(height: DockLayout.hairline)
+                    if page == .files {
+                        SessionWorkerFileView(
+                            reports: trace.journalWorkers, revision: isVisible ? trace.workerRevision : nil,
+                            preferredWorker: worker.id, botMode: botMode,
+                            open: { id in
+                                select(id)
+                                page = .overview
+                            }
+                        )
+                        .id(WorkspaceIdentity.session(model))
+                        .id(model.sessionResumeGeneration)
+                    } else {
+                        details(worker, prepared: prepared, group: group)
+                    }
                 }
-                details(worker, prepared: prepared, group: group)
             }
         }
     }
@@ -428,12 +434,12 @@ struct SessionSubagentJournal: View {
             }
     }
 
-    private func controls(workerID: String? = nil, timeline row: SessionTraceRow? = nil) -> some View {
+    private func controls(workerID: String, timeline row: SessionTraceRow?) -> some View {
         HStack(spacing: 8) {
             DockSegmentedPicker(
                 selection: $page, options: [(.overview, "Overview"), (.activity, "Activity"), (.files, "Files")])
             Spacer(minLength: 0)
-            if let row, let workerID {
+            if let row {
                 journalIcon(.arrowUpRight, label: "View worker in Timeline") {
                     onViewTimeline(workerID, row.id)
                 }
@@ -448,10 +454,9 @@ struct SessionSubagentJournal: View {
         _ worker: HermesSubagent, prepared: SessionSubagentJournalProjection.History?,
         group: SessionSubagentJournalProjection.Group
     ) -> some View {
-        let isRunning = SessionSubagentJournalProjection.Group(worker, connected: trace.connected) == .running
+        let status = SessionSubagentJournalProjection.Group(worker, connected: trace.connected)
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                controls(workerID: worker.id, timeline: prepared?.workerRow)
                 if let key = archiveKey {
                     Button("Open worker conversation") { conversationKey = key }
                         .buttonStyle(.dockLink)
@@ -468,11 +473,11 @@ struct SessionSubagentJournal: View {
                     DockObservedPane(model: botMode) { roster in
                         let bot = roster.botsByID[profile]
                         SessionSubagentIdentity(
-                            worker: worker, showsActivity: showsActivity, isRunning: isRunning, bot: bot,
+                            worker: worker, showsActivity: showsActivity, status: status, bot: bot,
                             avatar: bot.flatMap { roster.avatarImages[$0.id] })
                     }
                 } else {
-                    SessionSubagentIdentity(worker: worker, showsActivity: showsActivity, isRunning: isRunning)
+                    SessionSubagentIdentity(worker: worker, showsActivity: showsActivity, status: status)
                 }
                 if showsActivity {
                     DockSearchField(placeholder: "Search activity", text: $query)

@@ -4,7 +4,7 @@ struct SessionSubagentIdentity: View {
     let worker: HermesSubagent
     let showsActivity: Bool
     /// Off when the connection is gone and the last status may be old.
-    var isRunning = false
+    let status: SessionSubagentJournalProjection.Group
     var bot: BotSummary?
     var avatar: Data?
 
@@ -21,13 +21,13 @@ struct SessionSubagentIdentity: View {
         if let name = worker.name, !name.isEmpty { return name }
         if let bot { return bot.name }
         if let role = worker.role, !role.isEmpty { return role }
-        return showsActivity ? SessionTraceProjection.taskTitle(worker.goal) : nil
+        return showsActivity ? SessionTraceProjection.taskTitle(worker.goal) : status.title
     }
 
     var body: some View {
         HStack(spacing: 10) {
             SubagentAvatar(
-                worker: worker, bot: bot, imageData: avatar, state: isRunning ? .running : .unknown, size: 36,
+                worker: worker, bot: bot, imageData: avatar, state: status == .running ? .running : .unknown, size: 36,
                 showsStatus: false)
             VStack(alignment: .leading, spacing: 4) {
                 if let heading {

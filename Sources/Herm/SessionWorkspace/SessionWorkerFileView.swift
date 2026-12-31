@@ -17,7 +17,9 @@ struct SessionWorkerFileView: View {
             if let map, map.pages.isEmpty {
                 DockEmptyState(
                     title: "No reported files", detail: "Hermes has not reported file access for these workers.",
-                    icon: .files)
+                    icon: .files
+                )
+                .dockPadding(DockSpacing.inspectorInset)
             } else if let map {
                 if let botMode {
                     DockObservedPane(model: botMode) { roster in
@@ -27,10 +29,15 @@ struct SessionWorkerFileView: View {
                     content(map)
                 }
             } else {
-                DockLoadingState(title: "Preparing file map…")
+                DockLoadingState(title: "Preparing file map…").dockPadding(DockSpacing.inspectorInset)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: preferredWorker) { _, _ in
+            anchor = nil
+            selection = nil
+            detailPage = 0
+        }
         .task(id: revision) {
             guard revision != nil else { return }
             let input = reports
@@ -91,7 +98,7 @@ struct SessionWorkerFileView: View {
                             }
                         }
                         connectors(page, map: map, focus: focus)
-                            .frame(width: max(40, min(200, width - 238, width * 0.28)))
+                            .frame(width: max(40, min(200, width - 310, width * 0.28)))
                         column(page.paths) { path in
                             let count = map.writers[path] ?? 0
                             let subtitle = count == 0 ? "Read only" : (count == 1 ? "1 writer" : "\(count) writers")
