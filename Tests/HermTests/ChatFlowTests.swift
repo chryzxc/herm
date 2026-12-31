@@ -140,6 +140,23 @@ struct ChatFlowTests {
         #expect(GatewaySidebarSession.preservingOrder(nil, in: rows, limit: 1).first?.id == rows[0].id)
     }
 
+    @Test func pointerOrderNeverHidesNewerSessionsBehindShowMore() {
+        let rows = ["new", "a", "b", "c"].map {
+            GatewaySidebarSession(
+                gatewayID: nil,
+                session: HermesSession(
+                    id: $0, profileID: nil, title: $0, preview: "", startedAt: nil, messageCount: 1,
+                    source: HermesFeatureIDs.sessionSource))
+        }
+        let held = [rows[1].id, rows[2].id]
+        func ids(_ limit: Int) -> [String] {
+            GatewaySidebarSession.preservingOrder(held, in: rows, limit: limit).map(\.session.id)
+        }
+        #expect(ids(2) == ["a", "b", "new"])
+        #expect(ids(1) == ["a", "new"])
+        #expect(ids(4) == ["a", "b", "new", "c"])
+    }
+
     @Test func streamingEditShiftsOnlyAnUnaffectedTrailingSelection() {
         let change = StreamingPassageChange(old: "🙂x tail", new: "🙂long tail")
         #expect(change.after == NSRange(location: 2, length: 4))

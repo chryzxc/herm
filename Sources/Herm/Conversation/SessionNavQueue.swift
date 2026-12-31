@@ -3395,7 +3395,6 @@ struct SessionNavQueue: View, Equatable {
                     }
                 }
                 .onHover { inside in
-                    guard hostVisible else { return }
                     if inside {
                         pointerOrder[type] = visible.map(\.id)
                     } else {
@@ -3405,11 +3404,14 @@ struct SessionNavQueue: View, Equatable {
                 .onDisappear { pointerOrder[type] = nil }
             }
             if hasConversationOverflow(count) {
+                        guard hostVisible else { return }
                 conversationExpansionButton(type: type, count: count, primaryCount: primary.count)
                     .dockPadding(.leading, 12)
             }
         }
     }
+                // A panel hidden under the pointer may never report the exit.
+                .onChange(of: hostVisible) { _, _ in pointerOrder[type] = nil }
 
     @ViewBuilder
     private func emptyConversations(

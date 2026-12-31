@@ -63,14 +63,15 @@ struct GatewaySidebarSession: Identifiable {
     var id: ID { ID(gatewayID: gatewayID, session: session.scopedID) }
 
     /// Freeze positions, not row values: completion and unread flags stay live.
+    /// Rows that newly rank inside the limit follow the held ones. They must never
+    /// wait behind Show more, so the result can briefly exceed the limit.
     static func preservingOrder(_ order: [ID]?, in rows: [Self], limit: Int) -> [Self] {
         guard let order else { return Array(rows.prefix(limit)) }
         var current = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var result = order.compactMap { current.removeValue(forKey: $0) }
-        for row in rows where result.count < limit {
-            if current.removeValue(forKey: row.id) != nil { result.append(row) }
-        }
-        return Array(result.prefix(limit))
+        var result = Array(order.compactMap { current.removeValue(forKey: $0) }.prefix(limit))
+        let held = Set(result.map(\.id))
+        result += rows.prefix(limit).filter { !held.contains($0.id) }
+        return result
     }
 
     /// The source inventories are already ordered newest-first. Merge their
