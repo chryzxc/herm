@@ -270,8 +270,12 @@ struct BotCapabilityCounts: Equatable, Sendable {
     }
 
     var label: String {
-        ["\(skills) skills", "\(toolsets) toolsets", mcpServers > 0 ? "\(mcpServers) MCP" : nil]
-            .compactMap { $0 }.joined(separator: " · ")
+        [
+            skills == 1 ? "1 skill" : "\(skills) skills",
+            toolsets == 1 ? "1 toolset" : "\(toolsets) toolsets",
+            mcpServers > 0 ? "\(mcpServers) MCP" : nil,
+        ]
+        .compactMap { $0 }.joined(separator: " · ")
     }
 }
 

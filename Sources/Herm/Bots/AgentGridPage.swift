@@ -147,41 +147,47 @@ private struct AgentRosterRow: View {
     var body: some View {
         let status = roster.activity.status(of: bot.id)
         let counts = roster.capabilityCounts[bot.id]
-        let configuration = AgentConfiguration(bot: bot, roster: roster, style: style)
+        let configuration = AgentConfiguration(bot: bot, roster: roster, style: style, summary: true)
         HStack(spacing: 4) {
             Button(action: inspect) {
                 HStack(alignment: .center, spacing: 10) {
                     DockIcon(selected ? .caretDown : .caretRight, size: 12, color: .dockSecondaryText)
                     BotAvatarView(
-                        bot: bot, imageData: nil, size: 40, animatesToolRing: true,
+                        bot: bot, imageData: nil, size: 36, animatesToolRing: true,
                         mood: roster.activity.mood(for: bot.id))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(bot.name).dockFont(.rowTitle).foregroundStyle(style.primaryText)
-                        if let role = bot.title ?? bot.description {
-                            Text(role).dockFont(.metadata).foregroundStyle(style.secondaryText)
-                        }
-                        if roster.inventory.availability == .ready, status == .blocked || status == .working {
-                            let tone: DockStatusTone = status == .blocked ? .attention : .working
-                            Text(status == .blocked ? "Waiting" : "Working")
-                                .dockStatusPill(tint: tone.color, compact: true)
-                        }
-                    }.lineLimit(1).frame(minWidth: 74, maxWidth: .infinity, alignment: .leading)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 16) {
-                            if !selected { configuration.frame(width: 210) }
-                            if let counts {
-                                HStack(spacing: 12) {
-                                    stat(.bookOpen, counts.skills, "skills")
-                                    stat(.stackSimple, counts.toolsets, "toolsets")
-                                    stat(.hardDrives, counts.mcpServers, "MCP")
-                                }.dockFont(.metadata).fixedSize()
+                        HStack(spacing: 6) {
+                            Text(bot.name).dockFont(.rowTitle).foregroundStyle(style.primaryText)
+                            if roster.inventory.availability == .ready, status == .blocked || status == .working {
+                                let tone: DockStatusTone = status == .blocked ? .attention : .working
+                                Text(status == .blocked ? "Waiting" : "Working")
+                                    .dockFont(.metadata, weight: .medium).foregroundStyle(tone.color)
+                                    .layoutPriority(1)
                             }
                         }
-                        if !selected { configuration.frame(width: 180) }
-                        Color.clear.frame(width: 0, height: 0)
-                    }.layoutPriority(1)
+                        if let role = [bot.title, bot.description].compactMap({ $0 }).first(where: {
+                            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        }) {
+                            Text(role).dockFont(.metadata).foregroundStyle(style.secondaryText)
+                        }
+                    }.lineLimit(1).frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
+                    if !selected {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 16) {
+                                configuration.frame(width: 200, alignment: .leading)
+                                Text(counts?.label ?? "")
+                                    .dockFont(.metadata).foregroundStyle(style.secondaryText)
+                                    .monospacedDigit().lineLimit(1)
+                                    .frame(width: 210, alignment: .leading)
+                            }
+                            configuration.frame(width: 180, alignment: .leading)
+                            Color.clear.frame(width: 0, height: 0)
+                        }.layoutPriority(1)
+                    }
                 }
-                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading).contentShape(Rectangle())
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .dockPadding(.horizontal, DockSpacing.control)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.dockHover)
             .focused(focus, equals: bot.id)
@@ -194,15 +200,6 @@ private struct AgentRosterRow: View {
             ).disabled(roster.inventory.availability != .ready)
         }.dockListRow(isHighlighted: selected)
     }
-
-    private func stat(_ icon: Ph, _ count: Int, _ noun: String) -> some View {
-        HStack(spacing: 4) {
-            DockIcon(icon, size: 12, color: Color.dockMetadataText)
-            Text("\(count)").foregroundStyle(count == 0 ? Color.dockMetadataText : style.primaryText)
-            Text(noun).foregroundStyle(Color.dockMetadataText)
-        }
-        .accessibilityElement(children: .combine)
-    }
 }
 
 private struct AgentConfiguration: View {
@@ -210,13 +207,15 @@ private struct AgentConfiguration: View {
     @ObservedObject var roster: BotModeModel
     let style: DockThemePalette
 
+    var summary = false
+
     var body: some View {
         let config = roster.runtimeConfigs[bot.id]
         let unavailable = roster.runtimeConfigUnavailable.contains(bot.id) || roster.inventory.availability != .ready
         let failed = config == nil && unavailable
         VStack(alignment: .leading, spacing: 4) {
             modelBlock(config, failed: failed)
-            fallbackLine(config, failed: failed)
+            if !summary { fallbackLine(config, failed: failed) }
         }
     }
 
@@ -234,13 +233,13 @@ private struct AgentConfiguration: View {
                     .dockFont(.body, weight: .medium)
                     .foregroundStyle(model == nil ? Color.dockMetadataText : style.primaryText)
                     .truncationMode(.middle)
-                Text(provider ?? (known ? "Profile default" : ""))
-                    .dockFont(.metadata)
-                    .foregroundStyle(Color.dockMetadataText)
+                if let provider {
+                    Text(provider).dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                }
             }
             .lineLimit(1)
             Spacer(minLength: 4)
-            if let effort = config?.reasoningEffort {
+            if !summary, let effort = config?.reasoningEffort {
                 HStack(spacing: 3) {
                     DockIcon(.brain, size: 11, color: Color.dockMetadataText)
                     Text(effort)
