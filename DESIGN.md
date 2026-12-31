@@ -1686,7 +1686,7 @@ Older sections are migrated to the template when they are next changed.
 
 ### Side activity notch
 
-Quiet’s menu can collect routine completions in the local Activity digest without delaying decisions. Show the reporting gateway, event kind, source and time. Open source follows the captured reference; Later keeps the digest intact.
+Quiet’s menu can collect routine completions in the local Activity digest without delaying decisions. Show the reporting gateway, event kind, source and time. Open source follows the captured reference; Later keeps the digest intact. Use regular body text for digest and task titles and regular metadata for details, times and quota windows, even inside buttons. Reserve stronger weights for controls, headers and quota values.
 
 Talk to Herm names the live call. Dictate into draft names the editable transcription. Before a screen-aware voice turn leaves the Mac, identify the captured app, gateway and profile. Include only checked window metadata, text and screenshot sources. Sending speech alone omits all screen context.
 

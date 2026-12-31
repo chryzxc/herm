@@ -345,7 +345,7 @@ struct EdgeQuotaPreview: View {
             }
             .frame(width: 38, height: 38)
             HStack(spacing: 4) {
-                Text(label).fontWeight(.semibold).foregroundStyle(Color.dockPrimaryText)
+                Text(label).foregroundStyle(Color.dockPrimaryText)
                 resetText(window).foregroundStyle(Color.dockSecondaryText).monospacedDigit()
             }
             .dockFont(.metadata)

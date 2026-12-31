@@ -37,26 +37,31 @@ struct EdgeDigestStackLabel: View {
                 }.frame(width: 17, height: 18).padding(.top, 7).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Button(action: open) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(earlier ? entry.kind.title : item.title)
-                                .dockFont(.body, weight: earlier ? .medium : .semibold)
-                                .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                            Text(timestamp).monospacedDigit().fixedSize()
-                                .foregroundStyle(Color.dockSecondaryText)
-                        }
-                        if !earlier || entry.unavailable {
-                            Text(item.detail).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                                .foregroundStyle(item.enabled ? Color.dockSecondaryText : Color.dockWarning)
-                        }
-                        if !earlier {
-                            Text(scope).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
-                        }
+                let content = VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(earlier ? entry.kind.title : item.title)
+                            .dockFont(.body)
+                            .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(timestamp).dockFont(.machineMetadata).monospacedDigit().fixedSize()
+                            .foregroundStyle(Color.dockSecondaryText)
                     }
-                    .contentShape(Rectangle())
+                    if !earlier || entry.unavailable {
+                        Text(item.detail).dockFont(.metadata).lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(item.enabled ? Color.dockSecondaryText : Color.dockWarning)
+                    }
+                    if !earlier {
+                        Text(scope).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
+                    }
                 }
-                .buttonStyle(.dockHover).disabled(!item.enabled)
+                .contentShape(Rectangle())
+                Group {
+                    if item.enabled {
+                        Button(action: open) { content }.buttonStyle(.dockHover)
+                    } else {
+                        content.accessibilityElement(children: .combine)
+                    }
+                }
                 .help("\(scope). \(item.summary)")
                 .accessibilityLabel("\(scope). \(item.summary)")
                 HStack(spacing: 6) {
@@ -64,7 +69,7 @@ struct EdgeDigestStackLabel: View {
                         Button(action: toggle) {
                             HStack(spacing: 4) {
                                 DockIcon(expanded ? .caretDown : .caretRight, size: 10)
-                                Text("\(count) updates").monospacedDigit()
+                                Text("\(count) updates").dockFont(.control).monospacedDigit()
                             }
                             .frame(minHeight: 24).contentShape(Rectangle())
                         }

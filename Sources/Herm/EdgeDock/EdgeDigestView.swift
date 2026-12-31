@@ -119,7 +119,7 @@ struct EdgeDigestView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 DockIconButton(icon: .caretLeft, label: "Back", action: back)
-                Text("Activity digest").dockFont(.body, weight: .semibold)
+                Text("Activity digest").dockFont(.body, weight: .medium)
                 Text("(\(coordinator.entries.count))").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 Spacer()
             }.dockPadding(.horizontal, 10).frame(height: 40)
