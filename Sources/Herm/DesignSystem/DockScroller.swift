@@ -71,10 +71,22 @@ extension NSScrollView {
 /// Draws the enclosing scroll view's scroller over its content. With "Show scroll bars: Always" a legacy
 /// scroller reserves its width inside the content, doubling the trailing inset of padded panes.
 private final class DockOverlayScrollerProbe: NSView {
+    private var styleObservation: NSKeyValueObservation?
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        styleObservation = nil
         // After the scroll view's own viewDidMoveToWindow restores the system style.
-        DispatchQueue.main.async { [weak self] in self?.enclosingScrollView?.scrollerStyle = .overlay }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, window != nil, let scroll = enclosingScrollView else { return }
+            // AppKit reapplies the system style whenever the preference changes. In Automatic
+            // mode that includes detecting a mouse after launch.
+            styleObservation = scroll.observe(\.scrollerStyle, options: .initial) { scroll, _ in
+                MainActor.assumeIsolated {
+                    if scroll.scrollerStyle != .overlay { scroll.scrollerStyle = .overlay }
+                }
+            }
+        }
     }
 }
 
