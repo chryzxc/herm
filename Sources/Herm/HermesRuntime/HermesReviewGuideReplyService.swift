@@ -7,7 +7,7 @@ struct HermesReviewGuideReplyService {
         let result: [String: Any]
         do {
             result = try await HermesControlRPC(client: client).sessionMessages(
-                sessionID: session.id, profileID: session.profileID, latest: true)
+                sessionID: session.id, profileID: session.profileID, latest: true, inlineImages: false)
         } catch HermesGateway.GatewayError.httpError(404) {
             // New conversations may not have persisted history while their first turn runs.
             var scope: [String: Any] = [:]

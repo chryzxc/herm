@@ -32,8 +32,7 @@ struct ReviewGuideView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if let reply = content.reply {
                         GenerativeUIIntegration.renderArtifact(reply)
-                        let references = ReviewGuideReferences.valid(
-                            in: GenerativeUIIntegration.plainText(reply), documents: coordinator.documents)
+                        let references = content.references
                         if !references.isEmpty {
                             Divider().overlay(Color.dockBorderLight)
                             DisclosureGroup("Referenced code (\(references.count))") {
@@ -109,11 +108,18 @@ struct ReviewGuideView: View {
                     let session = coordinator.session
                 else { return }
                 let client = model.controlRPCClient
+                // The reviewer can pause on tools between messages, so slow down gradually.
+                var delay = WorkspaceRefreshDelay(seconds: 3, maximum: 30)
                 while !Task.isCancelled {
-                    await content.refresh(session: session, client: client)
-                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    let previous = content.reply
+                    await content.refresh(session: session, client: client, documents: coordinator.documents)
+                    let changed = previous == nil || content.reply != previous
+                    do {
+                        try await Task.sleep(for: delay.next(changed: changed), tolerance: .milliseconds(500))
+                    } catch { return }
                 }
             }
+            .onChange(of: coordinator.documents) { _, _ in refreshID += 1 }
             .onDisappear { GeneratedHTMLCoordinator.shared.close() }
             .dockSheet(item: $selected) { reference in
                 if let document = coordinator.documents.first(where: { $0.path == reference.path }) {

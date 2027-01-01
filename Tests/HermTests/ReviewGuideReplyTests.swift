@@ -60,6 +60,7 @@ struct ReviewGuideReplyTests {
         await model.refresh(session: session("reviewer"), client: client)
         #expect(model.reply == "## Review\nCheck recovery.")
         #expect(client.paths.last?.contains("order=latest") == true)
+        #expect(client.paths.last?.contains("inline_images=false") == true)
         #expect(client.paths.last?.contains("profile=reviewer") == true)
     }
 
@@ -71,9 +72,12 @@ struct ReviewGuideReplyTests {
         let subscription = model.$reply.sink { publications.append($0) }
         await model.refresh(session: session(), client: client)
         let count = publications.count
+        var loadingUpdates = 0
+        let loading = model.$loading.dropFirst().sink { _ in loadingUpdates += 1 }
         await model.refresh(session: session(), client: client)
         #expect(publications.count == count)
-        withExtendedLifetime(subscription) {}
+        #expect(loadingUpdates == 0)
+        withExtendedLifetime((subscription, loading)) {}
     }
 
     @Test func blankRepliesKeepTheWaitingState() async {
