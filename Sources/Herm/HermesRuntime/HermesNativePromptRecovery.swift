@@ -29,7 +29,14 @@ enum HermesNativePromptRecovery {
     }
 
     static func isTranslatedApproval(_ serverID: String?, requestID: String) -> Bool {
-        serverID == "relay-prompt-" + requestID
+        serverID == relayPrefix + requestID
+    }
+
+    private static let relayPrefix = "relay-prompt-"
+
+    /// The relay renames a live prompt, but replays and snapshots keep its original ID.
+    static func canonicalID(_ requestID: String) -> String {
+        requestID.hasPrefix(relayPrefix) ? String(requestID.dropFirst(relayPrefix.count)) : requestID
     }
 
     static func pendingApprovalGeneration(

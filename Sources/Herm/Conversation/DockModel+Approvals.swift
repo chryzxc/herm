@@ -470,7 +470,7 @@ extension DockModel {
                 return true
             }
             // `clarify.settled` arrived but the acknowledgment was lost with the connection.
-            guard resolvedClarificationRequestIDs.contains(requestID) else { return false }
+            guard isClarificationResolved(requestID) else { return false }
             cleanupImageAttachments(images)
             if clarificationRequestID == requestID, sessionID == responseSessionID {
                 clearAnsweredClarification()

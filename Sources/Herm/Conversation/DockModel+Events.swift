@@ -1076,7 +1076,7 @@ extension DockModel {
             sessionID: ownerSessionID, requestID: clarification.requestID, params: params)
         clarification.profileID = attentionProfile(sessionID: ownerSessionID, params: params)
         if let requestID = clarification.requestID,
-            resolvedClarificationRequestIDs.contains(requestID)
+            isClarificationResolved(requestID)
         {
             return
         }
@@ -1227,7 +1227,12 @@ extension DockModel {
         }
     }
 
+    func isClarificationResolved(_ requestID: String) -> Bool {
+        resolvedClarificationRequestIDs.contains(HermesNativePromptRecovery.canonicalID(requestID))
+    }
+
     func markClarificationResolved(_ requestID: String) {
+        let requestID = HermesNativePromptRecovery.canonicalID(requestID)
         guard resolvedClarificationRequestIDs.insert(requestID).inserted else { return }
         resolvedClarificationRequestIDOrder.append(requestID)
         if resolvedClarificationRequestIDOrder.count > 256 {
@@ -1850,7 +1855,7 @@ extension DockModel {
             let clarification = retained?.requestID == received.requestID ? retained ?? received : received
             let question = clarification.question
             let requestID = clarification.requestID
-            if let requestID, resolvedClarificationRequestIDs.contains(requestID) {
+            if let requestID, isClarificationResolved(requestID) {
                 break
             }
             if let requestID, !requestID.isEmpty,

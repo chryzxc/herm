@@ -558,6 +558,39 @@ struct AttentionAnswerTests {
         #expect(model.messages.last?.id != questionID)
     }
 
+    /// The relay sends live questions without a sequence number, so the next event triggers a replay of
+    /// the same questions under their original IDs.
+    @Test func replayDoesNotRepeatAnsweredRelayQuestions() async throws {
+        let model = makeModel(
+            AttentionAnswerRPC(), gateway: GatewayConnectionSettings(mode: .ssh, sshHost: "fixture"))
+        defer { model.shutdown() }
+        func send(_ type: String, _ payload: [String: Any] = [:]) {
+            model.receiveGatewayEvent(
+                type, params: ["session_id": "current", "profile": "builder", "payload": payload])
+        }
+        let questions = [("one", "Which environment?", "Staging"), ("two", "Which region?", "West")]
+        send("message.start")
+        send("tool.start", ["id": "clarify-tool", "name": "clarify"])
+        for (id, question, answer) in questions {
+            let event = try #require(
+                HermesGateway.event(forServerRequest: [
+                    "id": "relay-prompt-" + id, "method": "clarify",
+                    "params": ["session_id": "current", "questions": [["qid": id, "question": question]]],
+                ]))
+            model.receiveGatewayEvent(event.type, params: event.params)
+            #expect(model.respondToClarification(answer))
+            try await waitUntil { !model.isRespondingToClarification }
+        }
+        send("tool.result", ["id": "clarify-tool", "result": "West"])
+        for (id, question, _) in questions {
+            send("clarify.request", ["prompt_id": id, "execution_generation": 7, "question": question])
+            send("clarify.settled", ["prompt_id": id, "execution_generation": 7])
+        }
+        #expect(model.messages.filter(\.hasBodyText).map(\.text) == questions.flatMap { [$0.1, $0.2] })
+        #expect(model.clarificationQuestion == nil)
+        #expect(model.status == .working)
+    }
+
     @Test func remoteCanonicalLiveApprovalUsesExactPromptAndGeneration() async throws {
         let rpc = AttentionAnswerRPC()
         let model = makeModel(rpc)

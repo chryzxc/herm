@@ -105,6 +105,7 @@ final class HermesGateway: NSObject {
     var timeoutTasks: [Int: Task<Void, Never>] = [:]
     private var reconnectTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
+    private var uploadsInFlight = 0
     /// The socket whose last ping got a pong; only then is Hermes "connected".
     private var liveSocket: URLSessionWebSocketTask?
     private var backendStartWaiters: [CheckedContinuation<Void, Error>] = []
@@ -1095,8 +1096,18 @@ final class HermesGateway: NSObject {
         case HermesFeatureIDs.ID.pluginsManage.rawValue:
             let action = params["action"] as? String ?? ""
             return ["install", "update", "update_all", "install_desktop"].contains(action) ? 300 : 45
-        default: return 15
+        default: return isUpload(method) ? 300 : 15
         }
+    }
+
+    private static func isUpload(_ method: String) -> Bool {
+        method == HermesFeatureIDs.ID.fileAttach.rawValue || method == HermesFeatureIDs.ID.imageAttachBytes.rawValue
+    }
+
+    nonisolated private static func frameText(_ body: [String: Any]) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: body)
+        guard let text = String(data: data, encoding: .utf8) else { throw GatewayError.malformedResponse }
+        return text
     }
 
     private func send(method: String, params: [String: Any]) async throws -> HermesGatewayResponse {
@@ -1107,8 +1118,19 @@ final class HermesGateway: NSObject {
         let id = nextID
         DebugLog.write("send: id=\(id) method=\(method)")
         let body: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params]
-        let data = try JSONSerialization.data(withJSONObject: body)
-        guard let text = String(data: data, encoding: .utf8) else { throw GatewayError.malformedResponse }
+        let isUpload = Self.isUpload(method)
+        if isUpload { uploadsInFlight += 1 }
+        defer { if isUpload { uploadsInFlight -= 1 } }
+        let text: String
+        if isUpload {
+            // Encoding tens of megabytes would stall the main actor.
+            nonisolated(unsafe) let upload = body
+            text = try await Task.detached(priority: .userInitiated) { try Self.frameText(upload) }.value
+            try Task.checkCancellation()
+            guard self.socket === socket, nativeAttempt == generation else { throw GatewayError.disconnected }
+        } else {
+            text = try Self.frameText(body)
+        }
         return try await waitForResponse(
             id: id, timeout: Self.requestTimeout(for: method, params: params), nativeGeneration: generation
         ) {
@@ -1221,8 +1243,12 @@ final class HermesGateway: NSObject {
         heartbeatTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 // A cancelled socket fails the pending ping, which ends the wait.
+                // A ping queues behind an attachment frame, so an upload's own timeout governs until it ends.
                 let deadline = Task {
-                    try? await Task.sleep(for: .seconds(10))
+                    repeat {
+                        try? await Task.sleep(for: .seconds(10))
+                    } while !Task.isCancelled
+                        && (self?.uploadsInFlight ?? 0) > 0
                     if !Task.isCancelled { current.cancel(with: .goingAway, reason: nil) }
                 }
                 let alive = await withCheckedContinuation { continuation in
