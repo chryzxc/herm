@@ -24,7 +24,7 @@ struct RichPlannerView: View {
         let checked = draft.done.count
         VStack(alignment: .leading, spacing: DockSpacing.group) {
             HStack(spacing: DockSpacing.control) {
-                DockProgressBar(fraction: count > 0 ? Double(checked) / Double(count) : 0)
+                RichProgress(completed: checked, count: count)
                 Text("\(checked) of \(count) checked locally")
                     .dockFont(.metadata).monospacedDigit().foregroundStyle(Color.dockSecondaryText)
             }
@@ -63,7 +63,7 @@ struct RichPlannerView: View {
         if filter == .all || !items.isEmpty {
             VStack(alignment: .leading, spacing: DockSpacing.tight) {
                 HStack(spacing: DockSpacing.control) {
-                    Text(group).dockFont(.rowTitle, weight: .semibold)
+                    Text(group).dockFont(.body, weight: .semibold)
                         .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
                     if !items.isEmpty && items.allSatisfy({ $0.minutes != nil }) {
@@ -77,7 +77,7 @@ struct RichPlannerView: View {
                         }.disabled(!canAdd)
                     }
                 }
-                Divider()
+                Divider().overlay(Color.dockBorderLight)
                 ForEach(items) { item in
                     if editing == .item(item.id) {
                         editor

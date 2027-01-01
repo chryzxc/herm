@@ -10,7 +10,7 @@ struct RichDocumentView: View {
     var readOnlySurfaces = false
     @Environment(\.richGlance) private var glance
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: DockSpacing.group) {
             ForEach(Array(document.segments.enumerated()), id: \.offset) { _, segment in
                 segmentView(segment)
             }
@@ -44,7 +44,7 @@ struct RichDocumentView: View {
                 MermaidDiagramView(source: source).environment(\.richGlance, glance || readOnlySurfaces)
             case .preview(let file): HermesInlinePreviewView(file: file)
             case .pending:
-                HStack(spacing: 8) {
+                HStack(spacing: DockSpacing.control) {
                     DockLoadingIndicator().controlSize(.small).frame(width: 16, height: 16)
                     Text("Preparing interactive view…").foregroundStyle(Color.dockSecondaryText)
                 }.dockFont(.body)
@@ -114,7 +114,7 @@ struct RichSurfaceView: View {
     }
 
     private var title: some View {
-        Text(surface.title).dockFont(.rowTitle, weight: .semibold).foregroundStyle(Color.dockPrimaryText)
+        Text(surface.title).dockFont(.conversation, weight: .semibold).foregroundStyle(Color.dockPrimaryText)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .accessibilityAddTraits(.isHeader)
@@ -125,7 +125,7 @@ struct RichSurfaceView: View {
             VStack(alignment: .leading, spacing: 3) {
                 let facts = [metadata.source, metadata.observedAt.map { "Observed " + $0 }].compactMap { $0 }
                 if metadata.fictional == true || !facts.isEmpty {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: DockSpacing.tight) {
                         if metadata.fictional == true {
                             Text("Fictional data").dockFont(.metadata, weight: .semibold).foregroundStyle(
                                 Color.dockWarning
@@ -197,7 +197,7 @@ struct RichSurfaceView: View {
     private var fullBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 12) {
+                HStack(spacing: DockSpacing.group) {
                     title
                     Spacer(minLength: 8)
                     HStack(spacing: DockSpacing.tight) {
@@ -211,9 +211,8 @@ struct RichSurfaceView: View {
                 provenance
             }
             .dockPadding(.horizontal, 16)
-            .dockPadding(.top, 14)
-            .dockPadding(.bottom, 4)
-            VStack(alignment: .leading, spacing: 16) {
+            .dockPadding(.vertical, DockSpacing.group)
+            VStack(alignment: .leading, spacing: DockSpacing.section) {
                 if surface.kind == .html {
                     Text(surface.fallback).dockFont(.conversation).foregroundStyle(Color.dockSecondaryText).fixedSize(
                         horizontal: false, vertical: true)
@@ -228,8 +227,8 @@ struct RichSurfaceView: View {
                 if let exportError { Text(exportError).foregroundStyle(Color.dockWarning) }
             }
             .dockPadding(.horizontal, 16)
-            .dockPadding(.top, 12)
-            .dockPadding(.bottom, 16)
+            .dockPadding(.top, DockSpacing.micro)
+            .dockPadding(.bottom, DockSpacing.section)
         }
         .dockFont(.body)
         .foregroundStyle(Color.dockPrimaryText)
@@ -273,7 +272,7 @@ struct RichSurfaceView: View {
                 if case .section(let section) = block.payload { return section.blocks }
                 return nil
             }.flatMap { $0 })
-        return VStack(alignment: .leading, spacing: 20) {
+        return VStack(alignment: .leading, spacing: DockSpacing.section) {
             ForEach(Array((surface.blocks ?? []).enumerated()), id: \.offset) { index, block in
                 if case .section(let section) = block.payload {
                     if !glance
@@ -281,15 +280,16 @@ struct RichSurfaceView: View {
                             surface.blocks?.contains { $0.id == id && $0.type.isVisual } == true
                         })
                     {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(section.title).dockFont(.body, weight: .semibold)
+                        VStack(alignment: .leading, spacing: DockSpacing.group) {
+                            Text(section.title).dockFont(.rowTitle, weight: .semibold)
                                 .accessibilityAddTraits(.isHeader)
                             Divider().overlay(Color.dockBorderLight)
                             ViewThatFits(in: .horizontal) {
                                 if section.paired == true {
-                                    HStack(alignment: .top, spacing: 16) { sectionBlocks(section) }.frame(minWidth: 608)
+                                    HStack(alignment: .top, spacing: DockSpacing.section) { sectionBlocks(section) }
+                                        .frame(minWidth: 608)
                                 }
-                                VStack(alignment: .leading, spacing: 12) { sectionBlocks(section) }
+                                VStack(alignment: .leading, spacing: DockSpacing.group) { sectionBlocks(section) }
                             }
                         }
                     }
@@ -349,6 +349,9 @@ struct RichSurfaceView: View {
         let key = RichVoicePreview.BlockKey(surface: surface.id, index: index)
         let position = voiceContext.map { $0.preview.position($0.position, for: key) } ?? .init()
         return blockContent(block, index: index)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .tint(Color.dockAccent)
+            .foregroundStyle(Color.dockPrimaryText)
             .environment(\.richVoicePosition, position)
             // The voice card scrolls, but its generated content stays read-only.
             .allowsHitTesting(!glance || block.type == .code || block.type == .table)
@@ -373,7 +376,7 @@ struct RichSurfaceView: View {
                     columns: block.columns ?? [], rows: block.rows ?? [], blockID: "legacy:\(index)",
                     state: presentation)
             case .sources:
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: DockSpacing.control) {
                     ForEach(Array((block.items ?? []).enumerated()), id: \.offset) { _, item in
                         if let url = RichResourcePolicy.url(item.url) {
                             if glance {
@@ -384,7 +387,12 @@ struct RichSurfaceView: View {
                                 Button {
                                     InAppBrowser.open(url)
                                 } label: {
-                                    DockIconLabel(item.title, icon: .arrowSquareOut)
+                                    VStack(alignment: .leading, spacing: DockSpacing.micro) {
+                                        DockIconLabel(item.title, icon: .arrowSquareOut)
+                                        if let host = url.host() {
+                                            Text(host).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                                        }
+                                    }
                                 }.buttonStyle(.dockLink)
                             }
                         }
@@ -392,13 +400,14 @@ struct RichSurfaceView: View {
                 }
             case .gallery:
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], alignment: .leading, spacing: 12
+                    columns: [GridItem(.adaptive(minimum: 140), spacing: DockSpacing.group)], alignment: .leading,
+                    spacing: 12
                 ) {
                     ForEach(Array((block.items ?? []).enumerated()), id: \.offset) { _, item in
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: DockSpacing.tight) {
                             if let url = RichResourcePolicy.url(item.url, image: true) {
                                 RichGalleryImage(url: url, title: item.title).id(url)
-                                Text(item.title).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
+                                Text(item.title).dockFont(.metadata, weight: .medium).lineLimit(2)
                             }
                         }
                     }
@@ -433,7 +442,7 @@ struct RichSourceDisclosure: View {
     }
     var body: some View {
         if !source.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: DockSpacing.control) {
                 Button {
                     expanded.toggle()
                 } label: {
@@ -441,7 +450,7 @@ struct RichSourceDisclosure: View {
                         expanded ? "Hide source" : "View source", icon: expanded ? .caretDown : .caretRight)
                 }.buttonStyle(.dockLink)
                 if expanded {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: DockSpacing.control) {
                         DockCopyButton(
                             source, label: "Copy source", accessibilityLabel: "Copy interactive source"
                         ).buttonStyle(.dockCompact)
@@ -454,7 +463,7 @@ struct RichSourceDisclosure: View {
                                 .dockPadding(4)
                         }.frame(maxHeight: 220)
                     }
-                    .dockCard(padding: 12)
+                    .dockPadding(DockSpacing.group).dockWell(.sunken)
                 }
             }
         }
@@ -492,18 +501,18 @@ private struct RichFormView: View {
     @ObservedObject var draft: RichFormDraft
     private var fields: [RichField] { block.fields ?? [] }
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: DockSpacing.group) {
             ForEach(fields) { field in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DockSpacing.tight) {
                     Text(field.label + (field.required == true ? " · Required" : ""))
-                        .foregroundStyle(Color.dockSecondaryText)
+                        .dockFont(.metadata, weight: .semibold).foregroundStyle(Color.dockSecondaryText)
                     fieldView(field)
                 }
             }
             Button {
                 Task { await context.submit(draft, surface: surface, fields: fields) }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: DockSpacing.tight) {
                     if draft.pending { DockLoadingIndicator().controlSize(.small) }
                     Text(draft.sent ? "Answer sent" : block.submitLabel ?? "Send answer")
                 }

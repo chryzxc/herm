@@ -17,6 +17,70 @@ struct RichExpansionTests {
             sourceDigest: digest)
     }
 
+    @Test func malformedTaskViewsAreRejected() {
+        func task(_ style: RichFacts.Style, _ values: [String]) -> RichFacts {
+            RichFacts(
+                items: values.enumerated().map {
+                    .init(id: String($0.offset), label: String($0.offset), value: $0.element)
+                }, style: style)
+        }
+        func pair(_ style: RichBreakdown.Style, _ a: Double, _ b: Double?) -> Bool {
+            RichBreakdown(items: [.init(id: "id", label: "A", value: a, second: b)], style: style).validate()
+        }
+        let windows = RichBreakdown(
+            items: [
+                .init(id: "a", label: "A", value: 540, second: 720),
+                .init(id: "b", label: "B", value: 610, second: 810),
+            ], style: .overlap)
+        #expect(windows.validate())
+        #expect(windows.sharedWindow == (610.0..<720.0))
+        #expect(RichBreakdown.time(610) == "10:10")
+        #expect(pair(.weather, -12, -3))
+        #expect(!pair(.weather, 12, -3))
+        #expect(!pair(.tests, 3.5, 2))
+        #expect(!pair(.tests, 0, 0))
+        #expect(!pair(.risk, 0, 5))
+        #expect(!pair(.risk, 2, 6))
+        #expect(!pair(.burndown, 10, 12))
+        #expect(!pair(.overlap, 12, 1441))
+        #expect(!pair(.dumbbell, 5, nil))
+        #expect(!pair(.unitPrice, 12, 0))
+        #expect(!pair(.focus, 1441, nil))
+        #expect(!pair(.focus, 2.5, nil))
+        #expect(!pair(.budget, 5, nil))
+        #expect(!pair(.scale, 0, nil))
+        #expect(!pair(.basket, .greatestFiniteMagnitude, nil))
+        #expect(!task(.habit, ["10----"]).validate())
+        #expect(!task(.status, ["Unverified"]).validate())
+        #expect(!task(.spelling, ["two words"]).validate())
+        #expect(task(.habit, ["110----"]).validate())
+        let sample = RichBreakdown(
+            items: [8.0, 3, 2, 4].enumerated().map {
+                .init(id: String($0.offset), label: "Sample", value: $0.element)
+            }, style: .summary)
+        #expect(sample.median == 3.5)
+        #expect(RichBreakdown.Item(id: "a", label: "Pack", value: 12, second: 4).pricePerUnit == 3)
+        #expect(pair(.clock, 23, 59))
+        #expect(!pair(.clock, 24, 0))
+        #expect(!pair(.clock, 10, 60))
+        #expect(!pair(.capacity, 7, 6))
+        #expect(!pair(.scatter, 1, nil))
+        #expect(!pair(.gantt, 3, 2))
+        #expect(!pair(.stars, 6, nil))
+        #expect(!pair(.votes, 1.5, nil))
+        #expect(!pair(.invoice, .greatestFiniteMagnitude, 2))
+        #expect(RichFacts.date("2024-02-29") != nil)
+        #expect(RichFacts.date("2025-02-29") == nil)
+        #expect(!task(.week, ["Monday"]).validate())
+        #expect(!task(.match, ["Same", "Same"]).validate())
+        #expect(!task(.chat, ["Only one speaker"]).validate())
+        #expect(!task(.palette, ["#12M45F"]).validate())
+        #expect(!task(.quadrant, ["incomplete"]).validate())
+        #expect(!task(.shortcuts, ["a b c d e f g"]).validate())
+        #expect(!task(.kanban, Array(repeating: "task", count: 7)).validate())
+        #expect(!RichBlockPayload.faq(task(.flashcards, ["Answer"])).validate())
+    }
+
     @Test func everyRegisteredExampleDecodesValidatesAndProjects() throws {
         #expect(Set(RichFeatureRegistry.local.map(\.id)).count == RichFeatureRegistry.local.count)
         for feature in RichFeatureRegistry.local {
@@ -356,6 +420,9 @@ struct RichLifecycleTests {
 
     @Test func graphPositionsAreStableAndDateSortingUsesActualInstants() {
         let positions = RichGraphLayout.positions(["a", "b", "c", "d"])
+        let narrow = RichGraphLayout.positions(["a", "b"], columns: 1)
+        #expect(narrow["a"]?.x == narrow["b"]?.x)
+        #expect(narrow["a"]?.y != narrow["b"]?.y)
         #expect(positions == RichGraphLayout.positions(["a", "b", "c", "d"]))
         #expect(Set(positions.values.map { "\($0.x),\($0.y)" }).count == 4)
         let data = RichDataset(

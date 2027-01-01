@@ -83,6 +83,11 @@ accent palettes. Legacy bot renderers and unskinned bot exports retain their
 old colors so previously saved avatars remain recognizable; live faces use
 the current palette.
 
+The `facts.palette` reply block shows swatches of the exact `#RRGGBB` values in
+the reply. Those swatches are content, so they keep the supplied color; the
+block's labels and borders use Dock roles. Its registry example holds four
+sample values.
+
 Contrast checks cover every family across all shipped themes and supported
 appearances. Native palette fixtures can be exported with
 `HERM_ACCENT_REVIEW_DIR=/tmp/herm-accent-review` when running

@@ -22,17 +22,17 @@ struct RichCommandView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DockSpacing.control) {
             Text(command.command).dockFont(.code, design: .monospaced)
-                .textSelection(.enabled).dockPadding(12).dockPadding(.bottom, 8)
+                .textSelection(.enabled).dockPadding(DockSpacing.group)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .dockWell(.raised, role: .pane)
+                .dockWell(.sunken)
             if !glance { actions }
         }
     }
 
     @ViewBuilder private var actions: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: DockSpacing.control) {
             Button {
                 do {
                     guard let router else { return }

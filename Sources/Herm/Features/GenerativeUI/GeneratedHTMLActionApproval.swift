@@ -1,6 +1,7 @@
 import AppKit
+import SwiftUI
 
-/// A renderer can request an action, but only this native sheet can authorize it.
+/// A renderer can request an action, but only this app-drawn sheet can authorize it.
 @MainActor
 final class GeneratedHTMLActionApproval {
     enum Action {
@@ -8,80 +9,90 @@ final class GeneratedHTMLActionApproval {
         case openLink(url: URL, source: String)
     }
 
-    private static var occupied = false
-    private var finish: ((Bool) -> Void)?
-    private weak var window: NSWindow?
-    private var alert: NSAlert?
+    /// The one request on screen. `respond` answers it once; afterwards it does nothing.
+    struct Request {
+        let title: String
+        let source: String
+        /// Exactly what will be sent or opened.
+        let text: String
+        let confirm: String
+        let respond: (Bool) -> Void
+
+        fileprivate init(_ action: Action, respond: @escaping (Bool) -> Void) {
+            switch action {
+            case .submitPrompt(let prompt, let conversation):
+                title = "Send message from widget?"
+                source = "Conversation: \(conversation)"
+                text = prompt
+                confirm = "Send message"
+            case .openLink(let url, let view):
+                title = "Open external link?"
+                source = "App view: \(view)"
+                text = url.absoluteString
+                confirm = "Open link"
+            }
+            self.respond = respond
+        }
+    }
+
+    private(set) static var current: Request?
     private var observer: NSObjectProtocol?
     private var lease: UUID?
 
     func approve(_ action: Action, window: NSWindow?) async -> Bool {
-        guard !Self.occupied, let window, window.isVisible, window.attachedSheet == nil else { return false }
-        Self.occupied = true
+        guard Self.current == nil, let window, window.isVisible, window.attachedSheet == nil else { return false }
         let lease = UUID()
         self.lease = lease
-        let alert = NSAlert()
-        let text: String
-        switch action {
-        case .submitPrompt(let prompt, let conversation):
-            alert.messageText = "Send message from widget?"
-            alert.informativeText = "Conversation: \(conversation)"
-            text = prompt
-        case .openLink(let url, let source):
-            alert.messageText = "Open external link?"
-            alert.informativeText = "App view: \(source)"
-            text = url.absoluteString
-        }
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        let confirm: String
-        switch action {
-        case .submitPrompt: confirm = "Send message"
-        case .openLink: confirm = "Open link"
-        }
-        alert.addButton(withTitle: confirm).keyEquivalent = ""
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: 140))
-        scroll.hasVerticalScroller = true
-        let view = NSTextView(frame: scroll.bounds)
-        view.isEditable = false
-        view.isSelectable = true
-        view.isVerticallyResizable = true
-        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        view.textContainer?.containerSize = NSSize(
-            width: scroll.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
-        view.textContainer?.widthTracksTextView = true
-        view.string = text
-        scroll.documentView = view
-        alert.accessoryView = scroll
-        self.window = window
-        self.alert = alert
         return await withCheckedContinuation { continuation in
-            finish = { [weak self] approved in
-                guard let self, self.lease == lease, self.finish != nil else { return }
+            var sheet: NSWindow?
+            let request = Request(action) { approved in
+                guard self.lease == lease else { return }
                 self.lease = nil
-                self.finish = nil
                 if let observer = self.observer { NotificationCenter.default.removeObserver(observer) }
                 self.observer = nil
-                self.alert = nil
-                self.window = nil
-                Self.occupied = false
+                Self.current = nil
+                if let sheet { window.endSheet(sheet) }
+                sheet = nil
                 continuation.resume(returning: approved)
             }
+            Self.current = request
             observer = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: window, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.invalidate() }
             }
-            alert.beginSheetModal(for: window) { [weak self] response in
-                guard self?.lease == lease else { return }
-                self?.finish?(response == .alertSecondButtonReturn)
-            }
+            let panel = DockDialogWindow.make(GeneratedHTMLApprovalDialog(request: request))
+            sheet = panel
+            window.beginSheet(panel)
         }
     }
 
     func invalidate() {
-        let alert = alert
-        let window = window
-        finish?(false)
-        if let alert, let window { window.endSheet(alert.window) }
+        if lease != nil { Self.current?.respond(false) }
+    }
+}
+
+private struct GeneratedHTMLApprovalDialog: View {
+    let request: GeneratedHTMLActionApproval.Request
+    @State private var approved = ApprovalFlag()
+
+    /// The button's action runs before the dialog closes, and closing is what answers the request.
+    private final class ApprovalFlag { var value = false }
+
+    var body: some View {
+        DockDialog(
+            title: request.title, fallback: "Cancel", confirmsOnReturn: false,
+            close: { request.respond(approved.value) },
+            actions: { Button(request.confirm) { approved.value = true } },
+            message: {
+                VStack(alignment: .leading, spacing: DockSpacing.control) {
+                    Text(request.source)
+                    ScrollView {
+                        Text(verbatim: request.text).textSelection(.enabled).foregroundStyle(Color.dockPrimaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading).dockPadding(DockSpacing.control)
+                    }
+                    .frame(height: 140).dockWell(.sunken)
+                }
+            })
     }
 }

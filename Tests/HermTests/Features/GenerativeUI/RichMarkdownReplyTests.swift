@@ -6,6 +6,15 @@ import Testing
 
 @MainActor
 struct RichMarkdownReplyTests {
+    @Test func descriptiveColumnGetsSpareWidth() {
+        let table = RichDataset.displayTable(
+            id: "cleanup", columns: ["Cache", "Status"], rows: [["oMLX inference cache", "✅ Cleared"]])
+        #expect(table.readingColumn == 0)
+        let notes = RichDataset.displayTable(
+            id: "notes", columns: ["ID", "Notes"], rows: [["A", "Detailed description"]])
+        #expect(notes.readingColumn == 1)
+    }
+
     private let source = """
         ## Export formats
 

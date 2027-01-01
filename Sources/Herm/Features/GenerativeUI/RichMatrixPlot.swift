@@ -162,7 +162,7 @@ struct RichMatrixPlotView: View {
         .frame(width: 158, height: 158)
         .overlay {
             VStack(spacing: DockSpacing.micro) {
-                Text(selected?.label ?? "Total").dockFont(.metadata).lineLimit(2)
+                Text(selected?.label ?? "Total").dockFont(.metadata, weight: .medium).lineLimit(2)
                     .foregroundStyle(palette.secondaryText)
                 Text(selected?.text[0] ?? plot.total.formatted(.number.precision(.significantDigits(1...12))))
                     .dockFont(.metric).lineLimit(1).minimumScaleFactor(0.6)
@@ -178,7 +178,7 @@ struct RichMatrixPlotView: View {
             ForEach(plot.rows) { row in
                 selectable(row) {
                     HStack(spacing: DockSpacing.control) {
-                        Circle().fill(color(row)).frame(width: 9, height: 9)
+                        Circle().fill(color(row)).frame(width: 8, height: 8).accessibilityHidden(true)
                         Text(row.label).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: DockSpacing.tight)
                         Text(row.text[0]).fontWeight(.semibold)
@@ -204,9 +204,9 @@ struct RichMatrixPlotView: View {
                 let start = width * plot.position(row.values[0])
                 let end = width * plot.position(row.values[1])
                 ZStack(alignment: .leading) {
-                    Rectangle().fill(palette.divider.opacity(0.48)).frame(height: 1)
-                    Rectangle().fill(palette.accent.opacity(0.65))
-                        .frame(width: end - start, height: 4).offset(x: start + 4.5)
+                    Rectangle().fill(palette.divider).frame(height: 1)
+                    DockMeterMark(tint: palette.accent.opacity(0.65))
+                        .frame(width: end - start, height: 6).offset(x: start + 4.5)
                     Circle().frame(width: 9, height: 9).offset(x: start)
                     Circle().frame(width: 9, height: 9).offset(x: end)
                 }

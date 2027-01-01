@@ -5,6 +5,42 @@ import Testing
 @testable import Herm
 
 struct RichChartTests {
+    @Test func densePlotsKeepTheViewportAndNeighboursButNotTheWholeHistory() {
+        let start = RichDatasetChartView.visibleRows(count: 1_000, offset: 0, width: 720)
+        let middle = RichDatasetChartView.visibleRows(count: 1_000, offset: 36_000, width: 720)
+        let end = RichDatasetChartView.visibleRows(count: 1_000, offset: 71_320, width: 720)
+        #expect(start.lowerBound == 0 && start.contains(10))
+        #expect(middle.contains(499) && middle.contains(511) && middle.count < 60)
+        #expect(end.upperBound == 1_000 && end.contains(989))
+        #expect(RichDatasetChartView.visibleRows(count: 5, offset: -50, width: 400) == 0..<5)
+    }
+
+    @Test func breakdownStylesRequireMeaningfulScales() throws {
+        func valid(_ style: String, _ values: [Double], target: Double? = nil) throws -> Bool {
+            var payload: [String: Any] = [
+                "style": style,
+                "items": values.enumerated().map {
+                    ["id": String($0.offset), "label": "Stage", "value": $0.element] as [String: Any]
+                },
+            ]
+            payload["target"] = target
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            return try JSONDecoder().decode(RichBreakdown.self, from: data).validate()
+        }
+        #expect(try !valid("boxplot", [1, 3, 2, 4, 5]))
+        #expect(try !valid("radar", [1, 2, 3], target: 2))
+        #expect(try !valid("waffle", [0, 0]))
+        #expect(try valid("waterfall", [8, -5]))
+        #expect(try !valid("waterfall", [Double.greatestFiniteMagnitude, Double.greatestFiniteMagnitude]))
+        #expect(try valid("funnel", [80, 20, 0]))
+        #expect(try !valid("funnel", [20, 30]))
+        #expect(try !valid("composition", [0, 0]))
+        #expect(try valid("composition", [0, 2, 4]))
+        #expect(try !valid("goals", [1], target: 0))
+        #expect(try valid("goals", [12], target: 10))
+        #expect(try !valid("bars", [1], target: 10))
+    }
+
     @Test func fallbackSelectsOneRegisteredExample() throws {
         for (request, id) in [
             ("How has traffic changed over time?", "dataset.line"),
@@ -20,6 +56,80 @@ struct RichChartTests {
             ("Summarize the code review", "findings"),
             ("Area chart of usage over time", "dataset.area"),
             ("Use a dot plot", "dataset.point"),
+            ("Show meeting overlap", "breakdown.overlap"),
+            ("Show temperature outlook", "breakdown.weather"),
+            ("Show risk matrix", "breakdown.risk"),
+            ("Show test suite breakdown", "breakdown.tests"),
+            ("Show sprint burndown", "breakdown.burndown"),
+            ("Show dumbbell chart", "breakdown.dumbbell"),
+            ("Show bill splitter", "breakdown.split"),
+            ("Show recipe scaler", "breakdown.scale"),
+            ("Show unit price comparison", "breakdown.unitPrice"),
+            ("Show shopping basket", "breakdown.basket"),
+            ("Show budget planner", "breakdown.budget"),
+            ("Show time budget", "breakdown.focus"),
+            ("Show leaderboard", "breakdown.standings"),
+            ("Show statistical summary", "breakdown.summary"),
+            ("Show habit tracker", "facts.habit"),
+            ("Show option shortlist", "facts.shortlist"),
+            ("Show priority sorter", "facts.order"),
+            ("Show seating plan", "facts.seating"),
+            ("Show spelling practice", "facts.spelling"),
+            ("Show packing list by bag", "facts.packing"),
+            ("Show service status", "facts.status"),
+            ("Show scatter plot", "breakdown.scatter"),
+            ("Show slope chart", "breakdown.slope"),
+            ("Show grouped bars", "breakdown.paired"),
+            ("Show stacked columns", "breakdown.stacked"),
+            ("Show bullet chart", "breakdown.bullet"),
+            ("Show population pyramid", "breakdown.pyramid"),
+            ("Show gantt chart", "breakdown.gantt"),
+            ("Show confidence band", "breakdown.band"),
+            ("Show capacity rings", "breakdown.capacity"),
+            ("Show itemized invoice", "breakdown.invoice"),
+            ("Show histogram", "breakdown.histogram"),
+            ("Show rank changes", "breakdown.ranks"),
+            ("Show star ratings", "breakdown.stars"),
+            ("Show poll results", "breakdown.votes"),
+            ("Show world clocks", "breakdown.clock"),
+            ("Show month calendar", "facts.month"),
+            ("Show weekly schedule", "facts.week"),
+            ("Show practice quiz", "facts.quiz"),
+            ("Show matching game", "facts.match"),
+            ("Show parallel translation", "facts.bilingual"),
+            ("Show quote collection", "facts.quote"),
+            ("Show dialogue transcript", "facts.chat"),
+            ("Show pros and cons", "facts.pros"),
+            ("Show swimlane diagram", "facts.swimlane"),
+            ("Show org chart", "facts.org"),
+            ("Show breadcrumb trail", "facts.breadcrumb"),
+            ("Show release notes", "facts.release"),
+            ("Show recipe ingredients", "facts.recipe"),
+            ("Show contact directory", "facts.contacts"),
+            ("Show tabbed guide", "facts.tabs"),
+            ("Show waterfall chart", "breakdown.waterfall"),
+            ("Show diverging bars", "breakdown.diverging"),
+            ("Show lollipop chart", "breakdown.lollipop"),
+            ("Show pareto chart", "breakdown.pareto"),
+            ("Show waffle chart", "breakdown.waffle"),
+            ("Show radial gauges", "breakdown.gauges"),
+            ("Show radar chart", "breakdown.radar"),
+            ("Show step chart", "breakdown.step"),
+            ("Show running total", "breakdown.cumulative"),
+            ("Show box plot", "breakdown.boxplot"),
+            ("Show flashcards", "facts.flashcards"),
+            ("Show searchable glossary", "facts.glossary"),
+            ("Show meeting agenda", "facts.agenda"),
+            ("Show route stops", "facts.route"),
+            ("Show keyboard shortcuts", "facts.shortcuts"),
+            ("Show color palette", "facts.palette"),
+            ("Show kanban board", "facts.kanban"),
+            ("Show priority matrix", "facts.quadrant"),
+            ("Show wording changes", "facts.revisions"),
+            ("Show guided walkthrough", "facts.walkthrough"),
+            ("Show the conversion funnel", "breakdown.funnel"),
+            ("Show progress toward our goals", "breakdown.goals"),
+            ("Draw a composition bar", "breakdown.composition"),
             ("Give me a cost breakdown", "breakdown"),
             ("List release milestones", "timeline"),
             ("Draw a dependency graph", "graph"),

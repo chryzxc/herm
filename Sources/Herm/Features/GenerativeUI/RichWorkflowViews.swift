@@ -16,7 +16,7 @@ struct RichCodeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if code.filename != nil || code.language != nil || !glance {
-                HStack(spacing: 8) {
+                HStack(spacing: DockSpacing.control) {
                     if let filename = code.filename {
                         Text(filename).dockFont(.metadata, weight: .semibold, design: .monospaced)
                             .foregroundStyle(Color.dockSecondaryText).lineLimit(1).truncationMode(.middle)
@@ -45,7 +45,7 @@ struct RichCodeView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dockWell(.sunken, role: .pane)
+        .dockWell(.sunken)
     }
 
     private var horizontalCode: some View {
@@ -63,18 +63,18 @@ struct RichFindingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(findings.items) { item in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: DockSpacing.group) {
                     DockIcon(icon(item.severity), size: 13, weight: .fill, color: color(item.severity))
                         .accessibilityLabel(item.severity.rawValue.capitalized)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.title).fontWeight(.semibold)
                         if let location = item.location {
                             Text(location).dockFont(.metadata, design: .monospaced)
-                                .foregroundStyle(Color.dockMetadataText)
+                                .foregroundStyle(Color.dockSecondaryText)
                         }
-                        Text(item.detail).foregroundStyle(Color.dockSecondaryText)
+                        Text(item.detail).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                         if let recommendation = item.recommendation {
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            HStack(alignment: .firstTextBaseline, spacing: DockSpacing.tight) {
                                 DockIcon(.arrowBendDownRight, size: 11, color: .dockMetadataText)
                                 Text(recommendation)
                             }
@@ -87,7 +87,7 @@ struct RichFindingsView: View {
                 }
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .dockPadding(.vertical, 10)
+                .dockPadding(.vertical, DockSpacing.group)
                 if item.id != findings.items.last?.id { Divider().overlay(Color.dockBorderLight) }
             }
         }
@@ -117,7 +117,7 @@ struct RichWorkflowView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(workflow.items.enumerated()), id: \.element.id) { index, item in
                 let last = index == workflow.items.count - 1
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: DockSpacing.group) {
                     VStack(spacing: 4) {
                         DockIcon(
                             item.status.icon, size: 14, weight: item.status.outlined ? .regular : .fill,
@@ -125,12 +125,12 @@ struct RichWorkflowView: View {
                         )
                         .frame(height: 16)
                         if !last {
-                            Rectangle().fill(Color.dockBorder).frame(width: 1.5).frame(maxHeight: .infinity)
+                            Rectangle().fill(Color.dockBorderLight).frame(width: 1).frame(maxHeight: .infinity)
                         }
                     }
                     .frame(width: 16)
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: DockSpacing.control) {
                             Text(item.title).fontWeight(.semibold)
                             Spacer(minLength: 8)
                             Text(item.status.rawValue.capitalized)
@@ -138,7 +138,7 @@ struct RichWorkflowView: View {
                         }
                         if let detail = item.detail { Text(detail).foregroundStyle(Color.dockSecondaryText) }
                         if let evidence = item.evidence {
-                            Text(evidence).dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                            Text(evidence).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -147,7 +147,7 @@ struct RichWorkflowView: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            Text("Reported snapshot").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+            Text("Reported snapshot").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 .dockPadding(.top, 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

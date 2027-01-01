@@ -31,7 +31,7 @@ struct RichGalleryImage: View {
                         .accessibilityLabel(title)
                 }
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: DockSpacing.control) {
                     DockIcon(.image, size: 24, color: .dockSecondaryText).accessibilityHidden(true)
                     if failed {
                         Text("Image preview unavailable")
@@ -47,11 +47,12 @@ struct RichGalleryImage: View {
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockSecondaryText)
                 .frame(maxWidth: .infinity, minHeight: 120)
-                .dockWell()
+                .dockWell(.sunken)
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: 160)
+        .clipShape(DockThemeShape(cornerRadius: DockLayout.paneRadius, role: .pane))
         .task(id: canLoad) {
             guard canLoad else { return }
             let result = await AttachmentThumbnailLoader.shared.galleryImage(at: url, loadRequested: loadRequested)

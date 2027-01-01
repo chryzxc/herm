@@ -12,6 +12,17 @@ struct RichDatasetChartView: View {
             selectedID: state.selection(RichSelectionIdentity.dataset(dataset.id)))
     }
 
+    nonisolated static let rowWidth: CGFloat = 72
+
+    nonisolated static func visibleRows(count: Int, offset: CGFloat, width: CGFloat) -> Range<Int> {
+        guard count > 0 else { return 0..<0 }
+        // Advance one block at a time, keeping a spare block on both sides of the viewport.
+        let block = 12
+        let first = Int(min(max(0, offset / rowWidth), CGFloat(count - 1))) / block * block
+        let visible = Int(min(CGFloat(count), ceil(max(0, width) / rowWidth)))
+        return max(0, first - block)..<min(count, first + block * 2 + visible)
+    }
+
     nonisolated static func axisLabels(_ labels: [String], thinned: Bool, compact: Bool = false) -> [String] {
         guard compact || (thinned && labels.count > 12) else { return labels }
         let limit = compact ? 5 : 8
@@ -43,26 +54,21 @@ struct RichDatasetPlot: View {
     }
 
     private var cartesianPlot: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DockSpacing.group) {
             if compact {
-                chart.dockPadding(.top, 4)
+                chart(dataset.rows[...]).dockPadding(.top, 4)
             } else {
                 GeometryReader { geometry in
                     ScrollView(.horizontal) {
-                        // A glance can't scroll sideways, so its marks share the visible width instead.
-                        chart.frame(
-                            width: glance
-                                ? geometry.size.width
-                                : max(geometry.size.width, CGFloat(dataset.rows.count) * 72 + 40)
-                        )
-                        .dockPadding(.top, 4)
-                        .dockPadding(.bottom, 12)
+                        scrollingChart(width: geometry.size.width)
+                            .dockPadding(.top, 4)
+                            .dockPadding(.bottom, 12)
                     }
                     .scrollIndicators(.never)
                 }.frame(height: 200)
             }
             if dataset.rows.isEmpty {
-                Text("No data supplied.").dockFont(.metadata).foregroundStyle(palette.metadataText)
+                Text("No data supplied.").dockFont(.metadata).foregroundStyle(palette.secondaryText)
             } else if glance {
                 if showsLegend { legend }
             } else {
@@ -116,7 +122,7 @@ struct RichDatasetPlot: View {
                 if let column = dataset.columns.first(where: { $0.id == series }) {
                     HStack(spacing: 5) {
                         Circle().fill(palette.chartSeries(offset, count: configuration.series.count))
-                            .frame(width: 7, height: 7)
+                            .frame(width: 8, height: 8).accessibilityHidden(true)
                         Text(column.title + (column.unit.map { " (" + $0 + ")" } ?? ""))
                             .dockFont(.metadata)
                             .foregroundStyle(palette.secondaryText)
@@ -126,9 +132,38 @@ struct RichDatasetPlot: View {
         }
     }
 
-    /// Every category, or about eight evenly spaced ones when a glance squeezes many into its width.
-    private var axisLabels: [String] {
-        RichDatasetChartView.axisLabels(dataset.rows.map { $0.values[labelIndex] }, thinned: glance, compact: compact)
+    /// Keep the full scale and scroll distance while limiting the marks built for dense plots.
+    @ViewBuilder private func scrollingChart(width: CGFloat) -> some View {
+        let count = dataset.rows.count
+        let fullWidth = max(width, CGFloat(count) * RichDatasetChartView.rowWidth + 40)
+        if !glance, count > 64, let domain = denseDomain() {
+            ChartViewport(count: count, width: width) { range in
+                chart(dataset.rows[range])
+                    .chartXScale(domain: domain.labels)
+                    .chartYScale(domain: domain.bounds)
+                    .frame(width: fullWidth)
+            }
+        } else {
+            chart(dataset.rows[...]).frame(width: glance ? width : fullWidth)
+        }
+    }
+
+    // Repeated categories or missing line points break the one-band-per-row mapping.
+    private func denseDomain() -> (labels: [String], bounds: ClosedRange<Double>)? {
+        let index = labelIndex
+        let labels = dataset.rows.map { $0.values[index] }
+        guard Set(labels).count == labels.count else { return nil }
+        var low = 0.0
+        var high = 0.0
+        for series in configuration.series {
+            guard let column = dataset.columns.firstIndex(where: { $0.id == series }) else { return nil }
+            for row in dataset.rows {
+                guard let value = Double(row.values[column]), value.isFinite else { return nil }
+                low = min(low, value)
+                high = max(high, value)
+            }
+        }
+        return (labels, low...(high > low ? high : 1))
     }
 
     /// One series with few bars reads better with values on the marks than against the axis.
@@ -136,12 +171,14 @@ struct RichDatasetPlot: View {
         configuration.series.count == 1 && dataset.rows.count <= (compact ? 7 : 12)
     }
 
-    private var chart: some View {
+    private func chart(_ rows: ArraySlice<RichDataset.Row>) -> some View {
         let selection = glance && !compact ? nil : selectedRow
+        let axisLabels = RichDatasetChartView.axisLabels(
+            rows.map { $0.values[labelIndex] }, thinned: glance, compact: compact)
         return Chart {
             ForEach(configuration.series, id: \.self) { series in
                 if let index = dataset.columns.firstIndex(where: { $0.id == series }) {
-                    ForEach(dataset.rows) { row in
+                    ForEach(rows) { row in
                         if let value = Double(row.values[index]) {
                             if configuration.style == "area" {
                                 AreaMark(
@@ -163,7 +200,7 @@ struct RichDatasetPlot: View {
                                 )
                                 .foregroundStyle(by: .value("Series", series))
                                 .symbol(by: .value("Series", series))
-                                .lineStyle(StrokeStyle(lineWidth: 2))
+                                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                             } else if configuration.style == "point" {
                                 PointMark(
                                     x: .value(dataset.columns[labelIndex].title, row.values[labelIndex]),
@@ -212,15 +249,15 @@ struct RichDatasetPlot: View {
                 AxisValueLabel {
                     if let label = value.as(String.self) {
                         Text(label).lineLimit(2).multilineTextAlignment(.center).frame(width: compact ? 44 : 68)
-                            .fixedSize(horizontal: false, vertical: true).foregroundStyle(palette.metadataText)
+                            .fixedSize(horizontal: false, vertical: true).foregroundStyle(palette.secondaryText)
                     }
                 }
             }
         }
         .chartYAxis {
             AxisMarks(position: .leading) { _ in
-                AxisGridLine().foregroundStyle(palette.divider.opacity(0.48))
-                AxisValueLabel().foregroundStyle(palette.metadataText)
+                AxisGridLine().foregroundStyle(palette.divider)
+                AxisValueLabel().foregroundStyle(palette.secondaryText)
             }
         }
         .frame(height: compact ? 108 : 184)
@@ -229,5 +266,24 @@ struct RichDatasetPlot: View {
                 selectedID = row.id
             }
         }
+    }
+}
+
+/// Own scrolling state below the domain calculation, inspector and full row picker.
+private struct ChartViewport<Content: View>: View {
+    let count: Int
+    let width: CGFloat
+    @ViewBuilder let content: (Range<Int>) -> Content
+    @State private var range: Range<Int>?
+
+    var body: some View {
+        let initial = RichDatasetChartView.visibleRows(count: count, offset: 0, width: width)
+        content(range.flatMap { $0.upperBound <= count ? $0 : nil } ?? initial)
+            .onGeometryChange(for: Range<Int>.self) { [count, width] geometry in
+                let offset = -geometry.frame(in: .scrollView(axis: .horizontal)).minX
+                return RichDatasetChartView.visibleRows(count: count, offset: offset, width: width)
+            } action: {
+                range = $0
+            }
     }
 }

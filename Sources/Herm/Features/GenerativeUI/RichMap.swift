@@ -100,7 +100,7 @@ struct RichMapView: View {
             }
         }
         .frame(height: 220)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(DockThemeShape(cornerRadius: DockLayout.paneRadius, role: .pane))
         .accessibilityLabel("Map of \(place.title)")
     }
 

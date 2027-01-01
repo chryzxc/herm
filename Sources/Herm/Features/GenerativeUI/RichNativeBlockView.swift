@@ -1,6 +1,18 @@
 import Charts
 import SwiftUI
 
+struct RichProgress: View {
+    let completed: Int
+    let count: Int
+
+    var body: some View {
+        DockProgressBar(
+            fraction: count > 0 ? Double(completed) / Double(count) : 0,
+            tint: count > 0 && completed == count ? .dockSuccess : .dockAccent,
+            height: 6, track: Color.dockAccent.opacity(0.12))
+    }
+}
+
 struct RichNativeBlockView: View {
     let block: RichBlock
     let surface: RichSurface
@@ -28,7 +40,7 @@ struct RichNativeBlockView: View {
                         } label: {
                             Text(item.label).dockFont(.body, weight: .semibold).multilineTextAlignment(.leading)
                         }.disclosureGroupStyle(DockDisclosureGroupStyle())
-                        if item.id != questions.items.last?.id { Divider() }
+                        if item.id != questions.items.last?.id { Divider().overlay(Color.dockBorderLight) }
                     }
                 }
             case .facts(let facts): RichFactsView(facts: facts)
@@ -61,33 +73,28 @@ struct RichNativeBlockView: View {
             }
         }
         .dockFont(.body)
-        .foregroundStyle(Color.dockPrimaryText)
     }
 
-    /// One quiet inset holding every value; tiles are separated by space, not boxes.
+    /// Keep metrics on the parent surface, with one column per value when space permits.
     private func metricsView(_ metrics: RichMetrics) -> some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 128), spacing: 20, alignment: .topLeading)],
+            columns: [GridItem(.adaptive(minimum: 124), spacing: DockSpacing.group, alignment: .topLeading)],
             alignment: .leading, spacing: 16
         ) {
             ForEach(metrics.items) { metric in
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Circle().fill(DockAccentColor.identity(for: metric.id).fill).frame(width: 6, height: 6)
-                            .accessibilityHidden(true)
-                        Text(metric.label).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                            .lineLimit(2)
-                    }
+                    Text(metric.label).dockFont(.metadata, weight: .medium)
+                        .foregroundStyle(Color.dockSecondaryText)
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text(metric.value).dockFont(.metric, weight: .semibold, design: .rounded)
                         if let unit = metric.unit {
-                            Text(unit).dockFont(.rowTitle, weight: .medium).foregroundStyle(Color.dockSecondaryText)
+                            Text(unit).dockFont(.metadata, weight: .medium).foregroundStyle(Color.dockSecondaryText)
                         }
                     }
                     .monospacedDigit()
                     .textSelection(.enabled)
                     if let comparison = metric.comparison {
-                        Text(comparison).dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                        Text(comparison).dockFont(.metadata, weight: .medium).foregroundStyle(Color.dockSecondaryText)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -95,8 +102,7 @@ struct RichNativeBlockView: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .dockPadding(14)
-        .dockWell(role: .pane)
+        .dockPadding(.vertical, DockSpacing.micro)
     }
 
     /// Options as columns against shared criteria rows; the chosen column is tinted.
@@ -117,7 +123,7 @@ struct RichNativeBlockView: View {
             ForEach(Array(comparison.criteria.enumerated()), id: \.offset) { row, criterion in
                 Divider().overlay(Color.dockBorderLight).gridCellUnsizedAxes(.horizontal)
                 GridRow {
-                    Text(criterion).foregroundStyle(Color.dockSecondaryText)
+                    Text(criterion).dockFont(.metadata, weight: .medium).foregroundStyle(Color.dockSecondaryText)
                         .dockPadding(.vertical, 8).dockPadding(.trailing, 12)
                     ForEach(comparison.options) { option in
                         Text(option.values.indices.contains(row) ? option.values[row] : "—")
@@ -130,7 +136,7 @@ struct RichNativeBlockView: View {
             }
         }
         .textSelection(.enabled)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: DockSpacing.group) {
             ViewThatFits(in: .horizontal) {
                 grid.frame(maxWidth: .infinity, alignment: .leading)
                 if glance {
@@ -156,7 +162,8 @@ struct RichNativeBlockView: View {
                     comparisonLabel(option, number: index + 1, isSelected: isSelected)
                     ForEach(Array(comparison.criteria.enumerated()), id: \.offset) { row, criterion in
                         HStack(alignment: .firstTextBaseline, spacing: DockSpacing.section) {
-                            Text(criterion).foregroundStyle(Color.dockSecondaryText)
+                            Text(criterion).dockFont(.metadata, weight: .medium).foregroundStyle(
+                                Color.dockSecondaryText)
                             Spacer(minLength: DockSpacing.control)
                             Text(option.values.indices.contains(row) ? option.values[row] : "—")
                                 .monospacedDigit().multilineTextAlignment(.trailing)
@@ -172,7 +179,6 @@ struct RichNativeBlockView: View {
                 }
             }
         }
-        .dockWell(.sunken, role: .pane)
     }
 
     private func comparisonLabel(_ option: RichComparison.Option, number: Int, isSelected: Bool) -> some View {
@@ -211,10 +217,10 @@ struct RichNativeBlockView: View {
     }
 
     private func checklistView(_ list: RichChoiceList) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DockSpacing.group) {
             let checked = list.items.filter { state.snapshot.checked.contains(blockID + ":" + $0.id) }.count
-            HStack(spacing: 10) {
-                DockProgressBar(fraction: list.items.isEmpty ? 0 : Double(checked) / Double(list.items.count))
+            HStack(spacing: DockSpacing.group) {
+                RichProgress(completed: checked, count: list.items.count)
                     .accessibilityLabel("Selected items")
                 Text("\(checked) of \(list.items.count) selected").dockFont(.metadata).monospacedDigit()
                     .foregroundStyle(Color.dockSecondaryText).fixedSize()
@@ -236,21 +242,21 @@ struct RichNativeBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(list.items.enumerated()), id: \.element.id) { index, item in
                 let last = index == list.items.count - 1
-                let row = HStack(alignment: .top, spacing: 12) {
+                let row = HStack(alignment: .top, spacing: DockSpacing.group) {
                     VStack(spacing: 0) {
                         Circle()
-                            .fill(selected == item.id ? Color.dockAccent : DockAccentColor.teal.fill)
+                            .fill(selected == item.id ? Color.dockAccent : Color.dockSecondaryText)
                             .frame(width: 9, height: 9)
                             .dockPadding(.top, 4)
                         if !last {
-                            Rectangle().fill(Color.dockBorder).frame(width: 1.5).frame(maxHeight: .infinity)
+                            Rectangle().fill(Color.dockBorderLight).frame(width: 1).frame(maxHeight: .infinity)
                                 .dockPadding(.top, 3)
                         }
                     }
                     .frame(width: 10)
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: DockSpacing.control) {
                             Text(item.title).fontWeight(.semibold).multilineTextAlignment(.leading)
                             Spacer(minLength: 8)
                             Text(item.date ?? "Step \(index + 1)").dockFont(.metadata).monospacedDigit()
@@ -293,58 +299,14 @@ private struct RichGraphView: View {
     @Binding var edgeSelection: String
     @Environment(\.richGlance) private var glance
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ScrollView([.horizontal, .vertical]) {
-                let positions = RichGraphLayout.positions(graph.nodes.map(\.id))
-                ZStack(alignment: .topLeading) {
-                    Canvas { context, _ in
-                        for edge in graph.edges {
-                            guard let source = positions[edge.source], let target = positions[edge.target] else {
-                                continue
-                            }
-                            let (start, end) = RichGraphLayout.endpoints(from: source, to: target)
-                            var path = Path()
-                            path.move(to: start)
-                            if edge.source == edge.target {
-                                path.addCurve(
-                                    to: end, control1: CGPoint(x: start.x - 40, y: start.y - 65),
-                                    control2: CGPoint(x: end.x + 40, y: end.y - 65))
-                            } else {
-                                path.addLine(to: end)
-                            }
-                            context.stroke(
-                                path, with: .color(Color.dockBorder),
-                                style: StrokeStyle(lineWidth: 1, dash: edge.style == .dashed ? [5, 4] : []))
-                            let angle = atan2(end.y - start.y, end.x - start.x)
-                            var arrow = Path()
-                            arrow.move(to: end)
-                            arrow.addLine(to: CGPoint(x: end.x - 8 * cos(angle - 0.4), y: end.y - 8 * sin(angle - 0.4)))
-                            arrow.move(to: end)
-                            arrow.addLine(to: CGPoint(x: end.x - 8 * cos(angle + 0.4), y: end.y - 8 * sin(angle + 0.4)))
-                            context.stroke(arrow, with: .color(Color.dockSecondaryText), lineWidth: 1)
-                        }
-                    }
-                    ForEach(graph.nodes) { node in
-                        nodeLabel(node).lineLimit(2).frame(width: 140, height: 44)
-                            .overlay {
-                                if let status = node.status {
-                                    RoundedRectangle(cornerRadius: 8).strokeBorder(status.color, lineWidth: 1.5)
-                                        .allowsHitTesting(false)
-                                }
-                            }
-                            .background {
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(selection == node.id ? Color.dockAccent.opacity(0.12) : .clear)
-                            }
-                            .position(positions[node.id] ?? .zero)
-                            .accessibilityValue(node.status?.rawValue.capitalized ?? "")
-                            .accessibilityAddTraits(selection == node.id ? .isSelected : [])
-                    }
-                }.frame(width: 540, height: max(100, CGFloat((graph.nodes.count + 2) / 3) * 100))
-                    .dockPadding([.bottom, .trailing], 20)
-            }.frame(height: min(400, max(100, CGFloat((graph.nodes.count + 2) / 3) * 100) + 40))
+        VStack(alignment: .leading, spacing: DockSpacing.group) {
+            ViewThatFits(in: .horizontal) {
+                if graph.nodes.count >= 3 { diagram(columns: 3) }
+                if graph.nodes.count >= 2 { diagram(columns: 2) }
+                diagram(columns: 1)
+            }
             if let node = graph.nodes.first(where: { $0.id == selection }) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: DockSpacing.control) {
                     if let status = node.status {
                         Text(status.rawValue.capitalized).foregroundStyle(status.color).fixedSize()
                     }
@@ -358,10 +320,65 @@ private struct RichGraphView: View {
             if !glance, !graph.edges.isEmpty { connections }
         }
     }
+    @DockChromeTheme private var theme
+
+    private func diagram(columns: Int) -> some View {
+        let width = CGFloat(columns * 180)
+        let height = CGFloat((graph.nodes.count + columns - 1) / columns * 100)
+        return ScrollView(.vertical) {
+            let positions = RichGraphLayout.positions(graph.nodes.map(\.id), columns: columns)
+            ZStack(alignment: .topLeading) {
+                Canvas { context, _ in
+                    for edge in graph.edges {
+                        guard let source = positions[edge.source], let target = positions[edge.target] else {
+                            continue
+                        }
+                        let (start, end) = RichGraphLayout.endpoints(from: source, to: target)
+                        var path = Path()
+                        path.move(to: start)
+                        if edge.source == edge.target {
+                            path.addCurve(
+                                to: end, control1: CGPoint(x: start.x - 40, y: start.y - 65),
+                                control2: CGPoint(x: end.x + 40, y: end.y - 65))
+                        } else {
+                            path.addLine(to: end)
+                        }
+                        context.stroke(
+                            path, with: .color(Color.dockBorder),
+                            style: StrokeStyle(lineWidth: 1, dash: edge.style == .dashed ? [5, 4] : []))
+                        let angle = atan2(end.y - start.y, end.x - start.x)
+                        var arrow = Path()
+                        arrow.move(to: end)
+                        arrow.addLine(to: CGPoint(x: end.x - 8 * cos(angle - 0.4), y: end.y - 8 * sin(angle - 0.4)))
+                        arrow.move(to: end)
+                        arrow.addLine(to: CGPoint(x: end.x - 8 * cos(angle + 0.4), y: end.y - 8 * sin(angle + 0.4)))
+                        context.stroke(arrow, with: .color(Color.dockSecondaryText), lineWidth: 1)
+                    }
+                }
+                ForEach(graph.nodes) { node in
+                    nodeLabel(node).lineLimit(2).frame(width: 140, height: 44)
+                        .overlay {
+                            if let status = node.status {
+                                DockThemeShape(theme: theme, role: .control).stroke(status.color, lineWidth: 1)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .background {
+                            DockThemeShape(theme: theme, role: .control)
+                                .fill(selection == node.id ? Color.dockAccent.opacity(0.12) : .clear)
+                        }
+                        .position(positions[node.id] ?? .zero)
+                        .accessibilityValue(node.status?.rawValue.capitalized ?? "")
+                        .accessibilityAddTraits(selection == node.id ? .isSelected : [])
+                }
+            }.frame(width: width, height: height)
+        }.frame(width: width, height: min(400, height))
+    }
+
     @ViewBuilder private func nodeLabel(_ node: RichGraph.Node) -> some View {
         if glance {
             Text(node.title).dockFont(.body, weight: .medium).multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, maxHeight: .infinity).dockWell(.raised, role: .pane)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).dockWell(.sunken)
         } else {
             Button(node.title) {
                 selection = node.id
@@ -391,23 +408,31 @@ private struct RichTreeView: View {
     var body: some View { children(nil) }
     private func children(_ parent: String?) -> AnyView {
         AnyView(
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: DockSpacing.control) {
                 ForEach(tree.items.filter { $0.parent == parent }) { item in
                     if glance, tree.items.contains(where: { $0.parent == item.id }) {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: DockSpacing.control) {
                             Text(item.title + (item.value.map { ": " + $0 } ?? "")).fontWeight(.semibold)
-                            children(item.id).dockPadding(.leading, 12)
+                            children(item.id).dockPadding(.leading, DockSpacing.section)
+                                .overlay(alignment: .leading) { Divider().overlay(Color.dockBorderLight) }
                         }
                     } else if tree.items.contains(where: { $0.parent == item.id }) {
                         DisclosureGroup(
                             item.title + (item.value.map { ": " + $0 } ?? ""),
                             isExpanded: state.expanded(blockID + ":" + item.id)
                         ) {
-                            children(item.id).dockPadding(.leading, 12)
+                            children(item.id).dockPadding(.leading, DockSpacing.section)
+                                .overlay(alignment: .leading) { Divider().overlay(Color.dockBorderLight) }
                         }
                         .disclosureGroupStyle(DockDisclosureGroupStyle())
                     } else {
-                        Text(item.title + (item.value.map { ": " + $0 } ?? "")).textSelection(.enabled)
+                        HStack(alignment: .firstTextBaseline, spacing: DockSpacing.control) {
+                            Text(item.title)
+                            if let value = item.value {
+                                Spacer(minLength: 0)
+                                Text(value).monospacedDigit().foregroundStyle(Color.dockSecondaryText)
+                            }
+                        }.textSelection(.enabled)
                     }
                 }
             })
@@ -422,16 +447,20 @@ private struct RichImageComparisonView: View {
     private var zoom: Double { min(4, max(1, state.snapshot.numbers[blockID + ":zoom"] ?? 1)) }
     @Environment(\.richGlance) private var glance
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ScrollView([.horizontal, .vertical]) {
-                ZStack(alignment: .leading) {
-                    image(images.before)
-                    image(images.after).mask(alignment: .leading) { Rectangle().frame(width: 480 * fraction) }
-                }.frame(width: 480, height: 300).scaleEffect(zoom, anchor: .topLeading)
-                    .frame(width: 480 * zoom, height: 300 * zoom, alignment: .topLeading)
-                    .dockPadding([.bottom, .trailing], 20)
-            }.frame(height: 340)
-                .dockPadding(.bottom, 4)
+        VStack(alignment: .leading, spacing: DockSpacing.control) {
+            GeometryReader { proxy in
+                let scale = proxy.size.width / 480 * zoom
+                ScrollView([.horizontal, .vertical]) {
+                    ZStack(alignment: .leading) {
+                        image(images.before)
+                        image(images.after).mask(alignment: .leading) { Rectangle().frame(width: 480 * fraction) }
+                        Rectangle().fill(Color.dockAccent).frame(width: 2)
+                            .offset(x: 478 * fraction).allowsHitTesting(false).accessibilityHidden(true)
+                    }.frame(width: 480, height: 300).scaleEffect(scale, anchor: .topLeading)
+                        .frame(width: 480 * scale, height: 300 * scale, alignment: .topLeading)
+                }
+            }
+            .aspectRatio(480.0 / 300, contentMode: .fit).frame(maxWidth: 480)
             Text("\(images.before.title) / \(images.after.title)").foregroundStyle(Color.dockSecondaryText)
             if !glance {
                 DockSlider(value: state.number(blockID + ":fraction", default: 0.5), range: 0...1)
@@ -464,10 +493,10 @@ enum RichGraphLayout {
             CGPoint(x: end.x - dx * fraction, y: end.y - dy * fraction)
         )
     }
-    static func positions(_ ids: [String]) -> [String: CGPoint] {
+    static func positions(_ ids: [String], columns: Int = 3) -> [String: CGPoint] {
         Dictionary(
             ids.enumerated().map { index, id in
-                (id, CGPoint(x: 90 + (index % 3) * 180, y: 50 + (index / 3) * 100))
+                (id, CGPoint(x: 90 + (index % columns) * 180, y: 50 + (index / columns) * 100))
             }, uniquingKeysWith: { first, _ in first })
     }
 }

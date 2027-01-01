@@ -21,6 +21,12 @@
     "Sources/Herm/DesignSystem/DockMetadataPill.swift": {
       "var background: Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: 1) }": 1
     },
+    "Sources/Herm/Features/GenerativeUI/RichFeatureRegistry.swift": {
+      "##\"{\"id\":\"palette\",\"type\":\"facts\",\"payload\":{\"style\":\"palette\",\"items\":[{\"id\":\"0\",\"label\":\"Lagoon\",\"value\":\"#087F8C\"},{\"id\":\"1\",\"label\":\"Mist\",\"value\":\"#BEE9E8\"},{\"id\":\"2\",\"label\":\"Ink\",\"value\":\"#18314F\"},{\"id\":\"3\",\"label\":\"Apricot\",\"value\":\"#FFB677\"}]}}\"##": 1
+    },
+    "Sources/Herm/Features/GenerativeUI/RichTaskView.swift": {
+      ".fill(Color(nsColor: NSColor(hex: item.value)))": 1
+    },
     "Sources/Herm/Office/OfficeDaylight.swift": {
       "NSColor(srgbRed: CGFloat(v.x), green: CGFloat(v.y), blue: CGFloat(v.z), alpha: 1)": 1
     },

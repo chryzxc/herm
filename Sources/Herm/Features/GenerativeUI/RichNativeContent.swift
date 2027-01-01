@@ -16,6 +16,20 @@ struct RichDataset: Codable, Equatable, Sendable, Identifiable {
     let columns: [Column]
     let rows: [Row]
 
+    // Sample in source order so filtering and sorting never shift the columns.
+    var readingColumn: Int {
+        var best = 0
+        var longest = -1
+        for index in columns.indices where columns[index].type == .text {
+            let length = rows.prefix(10).map { $0.values[index].prefix(80).count }.max() ?? 0
+            if length > longest {
+                best = index
+                longest = length
+            }
+        }
+        return best
+    }
+
     static func legacyChart(id: String, points: [RichPoint]) -> Self {
         RichDataset(
             id: id,
@@ -271,7 +285,7 @@ enum RichBlockPayload: Equatable, Sendable {
         case .callout(let value): return value.validate()
         case .facts(let value): return value.validate()
         case .planner(let value): return value.validate()
-        case .faq(let value): return value.validate()
+        case .faq(let value): return value.style == nil && value.validate()
         case .breakdown(let value): return value.validate()
         case .map(let value): return value.validate()
         case .findings(let value): return value.validate()

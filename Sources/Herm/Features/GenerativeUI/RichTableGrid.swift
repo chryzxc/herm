@@ -44,6 +44,7 @@ struct RichTableGrid: View {
     var selection: Binding<String>?
     var markdown: RichMarkdownTable?
     var compactRows = false
+    private var expandingColumn: Int { projection.readingColumn(for: dataset) }
     @DockChromeTheme private var theme
     private var palette: DockThemePalette { DockThemePalette(theme: theme) }
     @Environment(\.markdownOpenURL) private var openLink
@@ -60,6 +61,17 @@ struct RichTableGrid: View {
             let descending: Bool
         }
         private var input: Input?
+        private var measured: RichDataset?
+        private var column = 0
+
+        func readingColumn(for dataset: RichDataset) -> Int {
+            if measured != dataset {
+                measured = dataset
+                column = dataset.readingColumn
+            }
+            return column
+        }
+
         private var rows: [RichDataset.Row] = []
 
         func rows(for dataset: RichDataset, query: String, sortColumn: Int?, descending: Bool) -> [RichDataset.Row] {
@@ -99,25 +111,28 @@ struct RichTableGrid: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .dockWell(.sunken, role: .pane)
-            HStack(spacing: DockSpacing.control) {
-                Text(
-                    glance && rows.count > RichVoicePreview.rowsPerPage
-                        ? "Rows \(page.lowerBound + 1)–\(page.upperBound) of \(rows.count)"
-                        : query.isEmpty || glance
-                            ? "\(rows.count) \(rows.count == 1 ? "row" : "rows")"
-                            : "\(rows.count) of \(dataset.rows.count) rows"
-                )
-                .dockFont(.metadata).monospacedDigit().foregroundStyle(palette.secondaryText)
-                Spacer(minLength: DockSpacing.control)
-                if sortColumn != nil, !glance {
-                    Button("Restore source order") {
-                        sortColumn = nil
-                        descending = false
-                    }.buttonStyle(.dockLink)
+            if dataset.rows.count > 10 || (!glance && sortColumn != nil)
+                || (glance && rows.count > RichVoicePreview.rowsPerPage)
+            {
+                HStack(spacing: DockSpacing.control) {
+                    Text(
+                        glance && rows.count > RichVoicePreview.rowsPerPage
+                            ? "Rows \(page.lowerBound + 1)–\(page.upperBound) of \(rows.count)"
+                            : query.isEmpty || glance
+                                ? "\(rows.count) \(rows.count == 1 ? "row" : "rows")"
+                                : "\(rows.count) of \(dataset.rows.count) rows"
+                    )
+                    .dockFont(.metadata).monospacedDigit().foregroundStyle(palette.secondaryText)
+                    Spacer(minLength: DockSpacing.control)
+                    if sortColumn != nil, !glance {
+                        Button("Restore source order") {
+                            sortColumn = nil
+                            descending = false
+                        }.buttonStyle(.dockLink)
+                    }
                 }
+                .frame(minHeight: 20)
             }
-            .frame(minHeight: 20)
         }
         .dockFont(.body)
         .foregroundStyle(palette.primaryText)
@@ -187,7 +202,7 @@ struct RichTableGrid: View {
     private func grid(_ rows: [RichDataset.Row], rowOffset: Int?) -> some View {
         Grid(
             alignment: .leadingFirstTextBaseline, horizontalSpacing: DockSpacing.section,
-            verticalSpacing: compactRows ? DockSpacing.micro : DockSpacing.control
+            verticalSpacing: compactRows ? DockSpacing.micro : DockSpacing.tight + DockSpacing.micro
         ) {
             GridRow {
                 if rowOffset != nil { Text("#").dockFont(.metadata).foregroundStyle(palette.secondaryText) }
@@ -196,7 +211,7 @@ struct RichTableGrid: View {
                         .gridColumnAlignment(alignment(column, index: index).horizontal)
                 }
             }
-            Divider().gridCellUnsizedAxes(.horizontal)
+            Divider().overlay(palette.divider).gridCellUnsizedAxes(.horizontal)
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                 let number = rowOffset.map { $0 + index }
                 let focused = number != nil && number == voicePosition.row
@@ -220,11 +235,7 @@ struct RichTableGrid: View {
             }
         }
         .dockPadding(compactRows ? DockSpacing.control : DockSpacing.group)
-        .dockPadding([.bottom, .trailing], compactRows ? DockSpacing.micro : DockSpacing.control)
     }
-
-    // Let descriptive text use the available reading width while numbers and short labels hug their content.
-    private var expandingColumn: Int { dataset.columns.lastIndex { $0.type == .text } ?? 0 }
 
     private func alignment(_ column: RichDataset.Column, index: Int) -> Alignment {
         switch markdown?.alignments[index] {
@@ -239,7 +250,8 @@ struct RichTableGrid: View {
         let sorted = sortColumn == index
         let label = column.title + (column.unit.map { " (\($0))" } ?? "")
         if glance {
-            Text(label).dockFont(.body, weight: .semibold).multilineTextAlignment(.leading)
+            Text(label).dockFont(.metadata, weight: .semibold).foregroundStyle(palette.secondaryText)
+                .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: index == expandingColumn ? .infinity : nil, alignment: alignment(column, index: index))
         } else {
@@ -253,10 +265,11 @@ struct RichTableGrid: View {
             sortColumn = index
         } label: {
             HStack(spacing: DockSpacing.micro) {
-                Text(label).dockFont(.body, weight: .semibold).multilineTextAlignment(.leading)
+                Text(label).dockFont(.metadata, weight: .semibold).foregroundStyle(palette.secondaryText)
+                    .multilineTextAlignment(.leading)
                 DockIcon(
                     sorted ? (descending ? .caretDown : .caretUp) : .caretUpDown,
-                    size: 12, color: sorted ? palette.primaryText : palette.metadataText)
+                    size: 11, color: sorted ? palette.accent : palette.metadataText)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: index == expandingColumn ? .infinity : nil, alignment: alignment(column, index: index))
@@ -297,7 +310,15 @@ struct RichTableGrid: View {
                     )
                     .frame(width: 32).accessibilityHidden(true)
                 }
-                Text(MarkdownMessageView.linkAffordances(in: markdown.cells[original][index]))
+                let content = markdown.cells[original][index]
+                let checked = value.hasPrefix("✅ ") && content.runs.first?.link == nil
+                if checked {
+                    DockIcon(.checkCircle, size: 14, color: palette.success).accessibilityHidden(true)
+                }
+                let label =
+                    checked
+                    ? AttributedString(content[content.characters.index(content.startIndex, offsetBy: 2)...]) : content
+                Text(MarkdownMessageView.linkAffordances(in: label))
                     .monospacedDigit().textSelection(.enabled)
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)

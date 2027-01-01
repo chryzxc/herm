@@ -46,20 +46,18 @@ struct WidgetLifecycleTests {
         let first = Task {
             await approval.approve(.submitPrompt(prompt: prompt, conversation: "test chat"), window: window)
         }
-        let sheet = try await waitForSheet(window)
-        let views = descendants(try #require(sheet.contentView))
-        #expect(views.compactMap { $0 as? NSTextView }.contains { $0.string == prompt })
-        #expect(views.compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains("test chat") })
-        let confirm = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Send message" })
-        confirm.performClick(nil)
+        _ = try await waitForSheet(window)
+        let request = try #require(GeneratedHTMLActionApproval.current)
+        #expect(request.text == prompt)
+        #expect(request.source.contains("test chat"))
+        #expect(request.confirm == "Send message")
+        request.respond(true)
         #expect(await first.value)
         let url = URL(string: "https://example.com/path?q=exact%20value")!
         let second = Task { await approval.approve(.openLink(url: url, source: "server"), window: window) }
         let sheet2 = try await waitForSheet(window)
-        let views2 = descendants(try #require(sheet2.contentView))
-        #expect(views2.compactMap { $0 as? NSTextView }.contains { $0.string == url.absoluteString })
-        let cancel = try #require(views2.compactMap { $0 as? NSButton }.first { $0.title == "Cancel" })
-        #expect(cancel.keyEquivalent == "\u{1b}")
+        let link = try #require(GeneratedHTMLActionApproval.current)
+        #expect(link.text == url.absoluteString)
         let escape = try #require(
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: sheet2.windowNumber,
@@ -67,7 +65,7 @@ struct WidgetLifecycleTests {
             )
         )
         let handled = sheet2.performKeyEquivalent(with: escape)
-        if !handled { cancel.performClick(nil) }
+        if !handled { link.respond(false) }
         #expect(handled)
         #expect(!(await second.value))
         let third = Task { await approval.approve(.openLink(url: url, source: "server"), window: window) }
@@ -151,15 +149,13 @@ struct WidgetLifecycleTests {
             window.close()
         }
         coordinator.load()
-        let sheet = try await waitForSheet(window)
-        let content = try #require(sheet.contentView)
-        let confirm = try #require(
-            descendants(content).compactMap { $0 as? NSButton }.first { $0.title == "Send message" })
+        _ = try await waitForSheet(window)
+        let request = try #require(GeneratedHTMLActionApproval.current)
         _ = try await web.evaluateJavaScript(
             "document.querySelector('iframe').contentWindow.postMessage({go:true},'*')")
         for _ in 0..<100 where window.attachedSheet != nil { try await Task.sleep(for: .milliseconds(20)) }
         #expect(window.attachedSheet == nil)
-        confirm.performClick(nil)
+        request.respond(true)
         try await Task.sleep(for: .milliseconds(100))
         #expect(submitted == 0)
     }
@@ -198,23 +194,18 @@ struct WidgetLifecycleTests {
         let secondOwner = GeneratedHTMLActionApproval()
         let action = GeneratedHTMLActionApproval.Action.submitPrompt(prompt: "first", conversation: "chat")
         let first = Task { await firstOwner.approve(action, window: firstWindow) }
-        let oldSheet = try await waitForSheet(firstWindow)
-        let oldContent = try #require(oldSheet.contentView)
-        let oldButton = try #require(
-            descendants(oldContent).compactMap { $0 as? NSButton }.first { $0.title == "Send message" })
+        _ = try await waitForSheet(firstWindow)
+        let oldRequest = try #require(GeneratedHTMLActionApproval.current)
         #expect(!(await secondOwner.approve(action, window: secondWindow)))
         #expect(secondWindow.attachedSheet == nil)
         firstOwner.invalidate()
         #expect(!(await first.value))
         let next = Task { await firstOwner.approve(action, window: secondWindow) }
         let newSheet = try await waitForSheet(secondWindow)
-        oldButton.performClick(nil)
+        oldRequest.respond(true)
         try await Task.sleep(for: .milliseconds(100))
         #expect(secondWindow.attachedSheet === newSheet)
-        let newContent = try #require(newSheet.contentView)
-        let newButton = try #require(
-            descendants(newContent).compactMap { $0 as? NSButton }.first { $0.title == "Send message" })
-        newButton.performClick(nil)
+        try #require(GeneratedHTMLActionApproval.current).respond(true)
         #expect(await next.value)
         #expect(await secondOwner.approve(action, window: nil) == false)
     }
@@ -238,17 +229,15 @@ struct WidgetLifecycleTests {
             window.orderFrontRegardless()
             defer { window.orderOut(nil) }
             bridge.receive(["type": "hermes-inline-preview-intent", "id": 1, "prompt": "pending"])
-            let sheet = try await waitForSheet(window)
-            let content = try #require(sheet.contentView)
-            let button = try #require(
-                descendants(content).compactMap { $0 as? NSButton }.first { $0.title == "Send message" })
+            _ = try await waitForSheet(window)
+            let request = try #require(GeneratedHTMLActionApproval.current)
             if failure {
                 coordinator.webViewWebContentProcessDidTerminate(web)
             } else {
                 GeneratedHTMLWebView.dismantleNSView(web, coordinator: coordinator)
             }
             #expect(window.attachedSheet == nil)
-            button.performClick(nil)
+            request.respond(true)
             try await Task.sleep(for: .milliseconds(100))
             #expect(submitted == 0)
             let replacement = GeneratedHTMLActionApproval()
@@ -284,15 +273,13 @@ struct WidgetLifecycleTests {
         }
         let url = URL(string: "https://example.com/exact?q=a%20b")!
         bridge.receive(["jsonrpc": "2.0", "id": 1, "method": "ui/open-link", "params": ["url": url.absoluteString]])
-        let sheet = try await waitForSheet(window)
-        let content = try #require(sheet.contentView)
-        #expect(descendants(content).compactMap { $0 as? NSTextView }.contains { $0.string == url.absoluteString })
+        _ = try await waitForSheet(window)
+        let request = try #require(GeneratedHTMLActionApproval.current)
+        #expect(request.text == url.absoluteString)
         bridge.receive(["jsonrpc": "2.0", "id": 2, "method": "ui/open-link", "params": ["url": "https://example.org"]])
         #expect(replies.contains { $0["id"] as? Int == 2 && $0["error"] != nil })
-        let button = try #require(
-            descendants(content).compactMap { $0 as? NSButton }.first { $0.title == "Open link" })
-        button.performClick(nil)
-        button.performClick(nil)
+        request.respond(true)
+        request.respond(true)
         for _ in 0..<100 where opened.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         #expect(opened == [url])
     }
@@ -319,12 +306,10 @@ struct WidgetLifecycleTests {
         coordinator.load()
         for _ in 0..<100 where coordinator.state.loading { try await Task.sleep(for: .milliseconds(20)) }
         bridge.receive(["type": "hermes-inline-preview-intent", "id": 1, "prompt": "one approved message"])
-        let sheet = try await waitForSheet(window)
-        let content = try #require(sheet.contentView)
-        let confirm = try #require(
-            descendants(content).compactMap { $0 as? NSButton }.first { $0.title == "Send message" })
-        confirm.performClick(nil)
-        confirm.performClick(nil)
+        _ = try await waitForSheet(window)
+        let request = try #require(GeneratedHTMLActionApproval.current)
+        request.respond(true)
+        request.respond(true)
         for _ in 0..<100 where prompts.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         #expect(prompts == ["one approved message"])
     }
@@ -357,13 +342,11 @@ struct WidgetLifecycleTests {
             window.orderOut(nil)
             model.shutdown()
         }
-        let sheet = try await waitForSheet(window)
+        _ = try await waitForSheet(window)
         model.messages = [ChatMessage(id: message.id, role: .hermes, text: "Changed")]
         #expect(!context.isCurrent)
-        let content = try #require(sheet.contentView)
-        let confirm = try #require(
-            descendants(content).compactMap { $0 as? NSButton }.first { $0.title == "Send message" })
-        confirm.performClick(nil)
+        let request = try #require(GeneratedHTMLActionApproval.current)
+        request.respond(true)
         try await Task.sleep(for: .milliseconds(200))
         #expect(rpc.prompts == 0)
     }

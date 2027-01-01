@@ -115,16 +115,17 @@ struct RichConnectedRecordView: View {
                 ?? true,
             let record = router.resolve(target)
         {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: DockSpacing.group) {
                 // Status glyphs have no shared text baseline: the running one is a native view.
                 HStack(alignment: .top, spacing: DockSpacing.tight) {
                     if let status = record.status {
                         DockStatusIcon(state: status).dockPadding(.top, 2).accessibilityHidden(true)
                     }
-                    Text(record.title).fontWeight(.semibold).lineLimit(3)
+                    Text(record.title).dockFont(.rowTitle, weight: .semibold).lineLimit(3)
                     Spacer(minLength: DockSpacing.tight)
                     if let label = record.statusLabel {
-                        Text(label).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).fixedSize()
+                        Text(label).dockFont(.metadata, weight: .medium).foregroundStyle(Color.dockSecondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 // A plan's current step already leads its list.
