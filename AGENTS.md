@@ -112,6 +112,16 @@ user-visible changes. Do not commit or push unless asked.
   counted source/legacy exceptions must not be expanded to bypass the check.
   See `docs/color-system.md` for examples and source-color exceptions.
 
+- Never use a system-drawn control: no `Picker`, `Menu`, `.contextMenu`, `.alert`,
+  `.confirmationDialog`, `.sheet`, `.popover`, `Stepper`, `Slider`, `DatePicker`,
+  `ProgressView`, `List`, `Form` or AppKit equivalents. Use the `Dock*` replacement in
+  `docs/native-controls.md`, or extend one. Run `make native-control-contract`; do not
+  add an exception to pass it.
+- Keep left and right edges aligned with the neighbouring cards. A borderless control
+  that uses `.dockHoverInset()` also needs `.dockEdgeAligned()`; a disclosure holding
+  full-width rows uses `DockDisclosureGroupStyle(indentsContent: false)`. Check the
+  edges in a render, because no script catches this.
+
 - Full-window or expanded presentations use `DockExpandedPage` (see
   `docs/expanded-pages.md`). Never hand-roll a header for an expanded layer;
   it draws under the window controls.
@@ -131,7 +141,7 @@ user-visible changes. Do not commit or push unless asked.
 - Group inline toolbar icons with `DockToolGroup`. Use `.dockWorkspaceTab`
   and `DockTabCloseButton` for closable document and chat tabs. Retain native
   drag handling and stable close targets. For overlays use `.dockHUDPanel()`,
-  and use `.dockMenuSurface()` inside native popovers. Keep message actions
+  and use `.dockMenuSurface()` inside `.dockPopover`. Keep message actions
   on `MessageActionButtonStyle` and composer controls on `ComposerControlLabel`.
 - Over a canvas, document or map, use `DockFloatingToolbar` per related group.
   Put flexible gaps outside each group, keep content clear of tools at fit,
