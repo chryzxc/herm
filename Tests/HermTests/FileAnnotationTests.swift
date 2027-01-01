@@ -43,12 +43,13 @@ struct FileAnnotationTests {
     }
 
     @Test func renderedSelectionsMatchRawMarkdown() {
-        let doc = "Use **SQLite** for `local` storage, see [docs](https://x.y).\n- Step one"
-        #expect(FileAnnotationText.contains(doc, "Use SQLite for local storage"))
-        #expect(FileAnnotationText.contains(doc, "see docs"))
-        #expect(FileAnnotationText.contains(doc, "x.y).\n- Step one"))
-        #expect(!FileAnnotationText.contains(doc, "Use Postgres"))
-        #expect(!FileAnnotationText.contains(doc, "  **  "))
+        let doc = FileAnnotationText("Use **SQLite** for `local` storage, see [docs](https://x.y).\n- Step one")
+        #expect(doc.contains("Use SQLite for local storage"))
+        #expect(doc.contains("see docs"))
+        #expect(doc.contains("x.y).\n- Step one"))
+        #expect(!doc.contains("Use Postgres"))
+        #expect(!doc.contains("  **  "))
+        #expect(FileAnnotationText("Réviser **CAFÉ**").contains("cafe\u{301}"))
     }
 
     @Test func rangePicksOccurrenceNearestHint() {
@@ -99,7 +100,7 @@ struct FileAnnotationTests {
     }
 
     @MainActor
-    @Test func reconcileMarksSentNotesWhoseQuoteVanished() throws {
+    @Test func reconcileMarksSentNotesWhoseQuoteVanished() async throws {
         let store = FileManager.default.temporaryDirectory.appendingPathComponent("reviews-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: store) }
         let center = FilePreviewCenter(fileURL: store)
@@ -108,14 +109,35 @@ struct FileAnnotationTests {
         center.markSent("/p.md", baseline: "Use **SQLite**. Keep me.")
         center.add(FileAnnotation(quote: "Use SQLite", note: "draft"), to: "/p.md")
 
-        center.reconcile("/p.md", contents: "Use Postgres. Keep me.")
+        await center.reconcile("/p.md", preview: .text("Use Postgres.", truncated: true))
+        #expect(center.review("/p.md").annotations.allSatisfy { !$0.resolved })
+        await center.reconcile("/p.md", preview: .text("Use Postgres. Keep me.", truncated: false))
 
         let notes = center.review("/p.md").annotations
         #expect(notes.map(\.resolved) == [true, false, false])
         #expect(center.review("/p.md").baseline == "Use **SQLite**. Keep me.")
-        // Persisted: a fresh center reads the same review back.
+        // Reviews include document contents, not just the positions of annotations.
         center.flushSaves()
+        let attributes = try FileManager.default.attributesOfItem(atPath: store.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o600)
         #expect(FilePreviewCenter(fileURL: store).review("/p.md") == center.review("/p.md"))
+    }
+
+    @Test func privateSnapshotsReplaceOlderModesAndCleanUpFailedWrites() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: folder) }
+        let archive = folder.appendingPathComponent("notes.json")
+        try PrivateDataFile.write(Data("first".utf8), to: archive)
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: archive.path)
+        try PrivateDataFile.write(Data("latest".utf8), to: archive)
+        let attributes = try files.attributesOfItem(atPath: archive.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o600)
+        let invalid = folder.appendingPathComponent("occupied", isDirectory: true)
+        try files.createDirectory(at: invalid, withIntermediateDirectories: false)
+        #expect(throws: (any Error).self) { try PrivateDataFile.write(Data(), to: invalid) }
+        #expect(try files.contentsOfDirectory(atPath: folder.path).sorted() == ["notes.json", "occupied"])
+        #expect(try Data(contentsOf: archive) == Data("latest".utf8))
     }
 
     @MainActor @Test func backgroundSavesRetainTheLastOrderedSnapshot() {

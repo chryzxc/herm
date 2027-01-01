@@ -415,6 +415,10 @@ No databases. `WorkspaceStore` persists preferences and display state. Session t
 projections come from Hermes. Herm keeps outgoing drafts and attachment copies in a private recovery
 folder scoped to the destination. It clears those copies when Hermes confirms delivery or cancellation.
 Kanban, GitHub, and Reminders data stay with their providers.
+`PrivateDataFile` writes file reviews (including document baselines), pin references and workspace
+snapshots to owner-only temporary files in the destination directory, then renames them into place.
+The preview worker normalizes a changed document once for all sent notes and applies results only
+to notes that are still unchanged.
 
 ## Test map
 

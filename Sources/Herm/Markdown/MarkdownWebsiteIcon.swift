@@ -29,7 +29,11 @@ enum MarkdownWebsiteIcon {
         cache.countLimit = 256
         return cache
     }()
-    private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+    private nonisolated static let maximumIconBytes = 256 * 1024
+
+    nonisolated static func acceptsIcon(_ response: HTTPURLResponse) -> Bool {
+        response.statusCode == 200 && response.expectedContentLength <= Int64(maximumIconBytes)
+    }
 
     static func host(for url: URL) -> String? {
         guard ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
@@ -81,17 +85,11 @@ enum MarkdownWebsiteIcon {
             var request = URLRequest(url: faviconURL)
             request.timeoutInterval = 5
             request.httpShouldHandleCookies = false
-            guard let (bytes, response) = try? await session.bytes(for: request),
-                (response as? HTTPURLResponse)?.statusCode == 200
+            guard
+                let thumbnail = await AttachmentThumbnailLoader.remoteThumbnail(
+                    request, maximumBytes: maximumIconBytes, maximumPixelSize: 48, accepts: acceptsIcon)
             else { return nil }
-            var data = Data()
-            do {
-                for try await byte in bytes {
-                    guard data.count < 256 * 1024 else { return nil }
-                    data.append(byte)
-                }
-            } catch { return nil }
-            guard let image = NSImage(data: data) else { return nil }
+            let image = NSImage(cgImage: thumbnail, size: .zero)
             cache.setObject(image, forKey: host as NSString)
             return image
         }
@@ -103,7 +101,8 @@ enum MarkdownWebsiteIcon {
         // shortcut: Use /favicon.ico; add HTML icon discovery when alternate icon paths are needed.
         guard let host = host(for: url), host.contains("."),
             !host.hasSuffix(".local"), !host.hasSuffix(".localhost"),
-            !host.hasSuffix(".internal"),
+            !host.hasSuffix(".internal"), !host.hasSuffix("."), !host.hasSuffix(".onion"),
+            host != "home.arpa", !host.hasSuffix(".home.arpa"),
             host.split(separator: ".").last?.contains(where: \.isLetter) == true,
             host.unicodeScalars.allSatisfy({
                 CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789.-").contains($0)
@@ -111,16 +110,6 @@ enum MarkdownWebsiteIcon {
         else { return nil }
         // Only the origin is sent; private paths, query strings and credentials stay local.
         return URL(string: "https://\(host)/favicon.ico")
-    }
-
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-        func urlSession(
-            _ session: URLSession, task: URLSessionTask,
-            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-            completionHandler: @escaping @Sendable (URLRequest?) -> Void
-        ) {
-            completionHandler(nil)
-        }
     }
 }
 

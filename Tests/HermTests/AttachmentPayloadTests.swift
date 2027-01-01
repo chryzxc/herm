@@ -4,6 +4,25 @@ import Testing
 @testable import Herm
 
 struct AttachmentPayloadTests {
+    @Test func attachmentPreviewKeepsOnlyTheVisiblePrefixButCanPasteTheWholeFile() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let text = String(repeating: "a", count: 256 * 1024 - 1) + "🧑🏽‍💻"
+        try Data(text.utf8).write(to: file)
+        #expect(ComposerContextPreview.preview(at: file)?.display == text)
+        try Data((text + "more").utf8).write(to: file)
+        let result = try #require(ComposerContextPreview.preview(at: file))
+        #expect(result.display == text + "\nPreview truncated.")
+        #expect(result.full == text + "more")
+        try Data([0xff]).write(to: file)
+        #expect(ComposerContextPreview.preview(at: file) == nil)
+        #expect(ComposerContextPreview.preview(at: file.deletingLastPathComponent()) == nil)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(AttachmentPayload.contextLimit + 1))
+        try handle.close()
+        #expect(ComposerContextPreview.preview(at: file) == nil)
+    }
+
     @Test func canonicalImagesAreExplicitAndUnusableReferencesCannotBecomeTextOnlyTurns() throws {
         let sendID = UUID()
         let first = try HermesPromptImage(

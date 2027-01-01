@@ -226,6 +226,10 @@ Select an object in **Canvas** to edit it or ask Herm for a change. In a generat
 
 ### Visual replies
 
+Herm fetches website icons over HTTPS without sending the linked page’s path,
+query or saved credentials. GitHub uses a built-in icon. For `.local` links or
+icons larger than 256 KiB, Herm shows a globe instead.
+
 Ask Herm to compare options, outline dependencies or summarize a test run. These examples show [native generated replies](docs/generative-ui.md) with sample trail data.
 
 Try “How did we split our time between reading, practice and review?” with your

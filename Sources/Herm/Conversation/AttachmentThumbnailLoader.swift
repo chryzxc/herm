@@ -90,27 +90,35 @@ actor AttachmentThumbnailLoader {
         guard loadRequested || RichResourcePolicy.previewsGalleryImageAutomatically(url) else { return nil }
         let key = "gallery|\(url.absoluteString)" as NSString
         if let entry = cache.object(forKey: key) { return entry.image }
+        guard
+            let image = await Self.remoteThumbnail(
+                URLRequest(url: url), maximumBytes: Self.maximumRemoteBytes, maximumPixelSize: Self.maximumPixelSize,
+                accepts: Self.acceptsGalleryImage)
+        else { return nil }
+        cache.setObject(Entry(image), forKey: key, cost: image.bytesPerRow * image.height)
+        return image
+    }
+
+    /// The same cookieless, redirect-free transport serves gallery images and small site icons.
+    static func remoteThumbnail(
+        _ request: URLRequest, maximumBytes: Int, maximumPixelSize: Int,
+        accepts: @Sendable (HTTPURLResponse) -> Bool
+    ) async -> CGImage? {
         do {
-            let (bytes, response) = try await Self.remoteSession.bytes(from: url)
-            guard let response = response as? HTTPURLResponse, Self.acceptsGalleryImage(response) else {
-                bytes.task.cancel()
-                return nil
-            }
+            let (bytes, response) = try await remoteSession.bytes(for: request)
+            defer { bytes.task.cancel() }
+            guard let response = response as? HTTPURLResponse,
+                response.expectedContentLength <= Int64(maximumBytes), accepts(response)
+            else { return nil }
             var data = Data()
             if response.expectedContentLength > 0 { data.reserveCapacity(Int(response.expectedContentLength)) }
             for try await byte in bytes {
-                guard data.count < Self.maximumRemoteBytes else {
-                    bytes.task.cancel()
-                    return nil
-                }
+                guard data.count < maximumBytes else { return nil }
                 data.append(byte)
             }
             try Task.checkCancellation()
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                let image = Self.thumbnail(from: source, maximumPixelSize: Self.maximumPixelSize)
-            else { return nil }
-            cache.setObject(Entry(image), forKey: key, cost: image.bytesPerRow * image.height)
-            return image
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            return thumbnail(from: source, maximumPixelSize: maximumPixelSize)
         } catch {
             return nil
         }

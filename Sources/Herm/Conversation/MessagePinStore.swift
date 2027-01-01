@@ -75,19 +75,12 @@ struct MessagePinStore {
         }
         stored[scope(profile, sessionID)] = pins.isEmpty ? nil : pins
         do {
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(stored).write(to: fileURL, options: .atomic)
+            try PrivateDataFile.write(JSONEncoder().encode(stored), to: fileURL)
             Self.cache(stored, at: fileURL)
             NotificationCenter.default.post(name: Self.didChange, object: fileURL)
         } catch {
             DebugLog.write("message pins: persistence failed")
             return false
-        }
-        do {
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-        } catch {
-            DebugLog.write("message pins: file permissions could not be updated")
         }
         return true
     }

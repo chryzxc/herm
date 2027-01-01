@@ -5779,8 +5779,10 @@ A newly mounted live reply always renders its first snapshot.
 
 Website links in native Markdown keep their underlined accent labels and a
 fixed-size inline site icon. GitHub uses the bundled theme-aware mark; other
-public websites load their HTTPS origin's `/favicon.ico` without cookies or
-redirects and retain a theme-aware globe when unavailable. Custom labels are
+public websites load their HTTPS origin's `/favicon.ico` without cookies, saved
+credentials or redirects. Local and reserved names such as `.local`, `.home.arpa`
+and `.onion` keep the theme-aware globe. Icon downloads stop at 256 KiB and
+ImageIO downsamples them to at most 48 pixels off the UI thread. Custom labels are
 preserved; bare GitHub PR and issue URLs may use `PR #123` and `Issue #123`.
 When an icon finishes loading, only its text run redraws.
 Fixed icon bounds preserve text layout and the link destination.
