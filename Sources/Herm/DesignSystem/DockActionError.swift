@@ -31,13 +31,9 @@ final class DockActionErrorCenter: ObservableObject {
     static func confirmModelSwitch(_ warning: String) async -> Bool {
         guard let window = NSApp?.keyWindow ?? NSApp?.mainWindow, window.attachedSheet == nil
         else { return false }
-        let alert = NSAlert()
-        alert.messageText = "Switch models with a large context?"
-        alert.informativeText = warning
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Switch Model")
-        let response = await alert.beginSheetModal(for: window)
-        return response == .alertSecondButtonReturn
+        return await DockDialogWindow.confirm(
+            "Switch models with a large context?", message: warning, action: "Switch Model", confirmsOnReturn: false,
+            on: window)
     }
 
     func dismiss(_ id: UUID) {

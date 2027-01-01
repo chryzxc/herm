@@ -35,7 +35,7 @@ mutation flows.
 - Linked metadata: `DockMetadataPill` with `navigationIcon`.
 - Structured navigation, icon controls, tabs, and chevron disclosures may use
   `.dockHover` when their visible label already communicates interaction.
-- Native menu items keep their menu presentation. Selectable text, static
+- Menu items use `DockMenu` and `.dockContextMenu` (see [native-controls.md](native-controls.md)). Selectable text, static
   labels, statuses, and read-only metadata remain non-interactive.
 
 Review the resting state first. Then check hover, keyboard focus, disabled and

@@ -937,6 +937,12 @@ struct DockArtworkFill: Codable, Equatable, Sendable {
             }.joined()
     }
 
+    /// A typed six-digit value, with or without `#`.
+    init?(typed: String) {
+        guard let digits = typed.wholeMatch(of: /#?([0-9A-Fa-f]{6})/)?.1 else { return nil }
+        hex = "#" + digits.uppercased()
+    }
+
     func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(hex)

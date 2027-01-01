@@ -104,6 +104,19 @@ extension DockMenu where Label == SwiftUI.Label<Text, Image> {
     }
 }
 
+/// A menu button's title and caret, so an outlined menu never reads as a plain action.
+struct DockMenuLabel: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        HStack(spacing: DockSpacing.tight) {
+            Text(title).lineLimit(1)
+            DockIcon(.caretDown, size: 11, color: Color.dockMetadataText)
+        }
+    }
+}
+
 /// A section header inside a `DockMenu`.
 struct DockMenuSection<Content: View>: View {
     let title: String
@@ -226,7 +239,8 @@ struct DockMenuPicker<Value: Hashable, Content: View>: View {
             }
         }
         .fixedSize()
-        if let label { LabeledContent(label) { menu } } else { menu }
+        .dockPadding(.horizontal, quietChip ? 0 : -DockSpacing.control)
+        if let label { DockLabeledRow(label) { menu } } else { menu }
     }
 
     private var triggerLabel: some View {
@@ -516,11 +530,13 @@ extension View {
 private struct DockContextMenuModifier<Menu: View>: ViewModifier {
     let menu: () -> Menu
     @State private var hovering = false
+    @State private var isOpen = false
 
     func body(content: Content) -> some View {
         content
             .onHover { hovering = $0 }
-            .overlay { DockRowContextMenu(hovering: hovering, menu: menu) }
+            .overlay { if hovering || isOpen { DockContextMenuHost(isOpen: $isOpen, menu: menu) } }
+            .accessibilityAction(.showMenu) { if !DockMenuContent.isEmpty(menu()) { isOpen = true } }
     }
 }
 
@@ -533,29 +549,59 @@ struct DockRowContextMenu<Menu: View>: View {
     @State private var isOpen = false
 
     var body: some View {
-        if hovering || isOpen {
-            SecondaryClickCatcher { isOpen = true }
-                .dockPopover(isPresented: $isOpen, arrowEdge: .bottom) {
-                    DockMenuPanel(content: menu())
-                        // Depth 1 makes nested DockMenus render as submenu rows.
-                        .environment(\.dockMenuDepth, 1)
-                        .environment(\.dockMenuDismiss, { isOpen = false })
-                }
-        }
+        if hovering || isOpen { DockContextMenuHost(isOpen: $isOpen, menu: menu) }
+    }
+}
+
+private struct DockContextMenuHost<Menu: View>: View {
+    @Binding var isOpen: Bool
+    let menu: () -> Menu
+
+    var body: some View {
+        SecondaryClickCatcher(hasMenu: { !DockMenuContent.isEmpty(menu()) }, onClick: { isOpen = true })
+            .dockPopover(isPresented: $isOpen, arrowEdge: .bottom) {
+                DockMenuPanel(content: menu())
+                    // Depth 1 makes nested DockMenus render as submenu rows.
+                    .environment(\.dockMenuDepth, 1)
+                    .environment(\.dockMenuDismiss, { isOpen = false })
+            }
+    }
+}
+
+enum DockMenuContent {
+    /// Whether every condition in a menu builder came out false, so a right-click never opens an empty panel.
+    /// Anything unrecognized counts as content.
+    static func isEmpty(_ content: Any) -> Bool {
+        if content is EmptyView { return true }
+        let mirror = Mirror(reflecting: content)
+        if mirror.displayStyle == .optional { return mirror.children.allSatisfy { isEmpty($0.value) } }
+        guard String(describing: type(of: content)).hasPrefix("Tuple"),
+            let value = mirror.children.first(where: { $0.label == "value" })?.value
+        else { return false }
+        return Mirror(reflecting: value).children.allSatisfy { isEmpty($0.value) }
     }
 }
 
 /// Transparent overlay that only claims secondary clicks; every other event
 /// falls through to the view underneath.
 private struct SecondaryClickCatcher: NSViewRepresentable {
+    let hasMenu: () -> Bool
     let onClick: () -> Void
 
-    func makeNSView(context: Context) -> NSView { CatcherView(onClick: onClick) }
-    func updateNSView(_ view: NSView, context: Context) { (view as? CatcherView)?.onClick = onClick }
+    func makeNSView(context: Context) -> NSView { CatcherView(hasMenu: hasMenu, onClick: onClick) }
+    func updateNSView(_ view: NSView, context: Context) {
+        guard let view = view as? CatcherView else { return }
+        view.hasMenu = hasMenu
+        view.onClick = onClick
+    }
 
     private final class CatcherView: NSView {
+        /// True while a catcher asks what lies beneath it, so catchers never find themselves.
+        private static var isProbing = false
+        var hasMenu: () -> Bool
         var onClick: () -> Void
-        init(onClick: @escaping () -> Void) {
+        init(hasMenu: @escaping () -> Bool, onClick: @escaping () -> Void) {
+            self.hasMenu = hasMenu
             self.onClick = onClick
             super.init(frame: .zero)
         }
@@ -568,7 +614,19 @@ private struct SecondaryClickCatcher: NSViewRepresentable {
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
-            Self.isSecondary(NSApp.currentEvent) ? super.hitTest(point) : nil
+            guard !Self.isProbing, let event = NSApp.currentEvent, Self.isSecondary(event),
+                let hit = super.hitTest(point), hasMenu(), !isOverText(event)
+            else { return nil }
+            return hit
+        }
+
+        /// Selectable text keeps its own Copy and Look Up menu.
+        private func isOverText(_ event: NSEvent) -> Bool {
+            guard let content = window?.contentView, event.window === window else { return false }
+            Self.isProbing = true
+            defer { Self.isProbing = false }
+            let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+            return content.hitTest(point) is NSText
         }
         override func rightMouseDown(with event: NSEvent) { onClick() }
         override func mouseDown(with event: NSEvent) {

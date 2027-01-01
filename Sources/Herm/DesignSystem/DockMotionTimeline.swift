@@ -13,11 +13,12 @@ final class DockMotionRecordingHost: Sendable {
 /// Not nested: closures can only infer a context type that does not depend on their own content.
 struct DockMotionContext { let date: Date }
 
-/// Decorative motion faster than 2 Hz. Use this instead of `TimelineView`.
+/// Decorative motion, and labels that count seconds. Use this instead of `TimelineView`.
 ///
 /// A `TimelineView` ticking at 4 Hz or more makes its hosting view lay out on every
 /// display refresh, whatever its rate: one 15 fps Bot face kept the whole window at
-/// 120 layouts a second, idle or scrolling. Plain state invalidates once per tick.
+/// 120 layouts a second, idle or scrolling. A 1 Hz one adds a layout after every other
+/// change in its window. Plain state invalidates once per tick.
 struct DockMotionTimeline<Content: View>: View {
     private let rate: Int
     private let paused: Bool

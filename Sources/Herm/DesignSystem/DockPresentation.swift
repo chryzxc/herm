@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// NSPopover places itself using the content size at show time; content that grows afterwards
-/// (async loads) can end up off-screen. Re-clamp the popover window into the visible screen on every layout.
+/// (async loads) can end up off-screen, and it follows its parent window past the screen edge without a layout.
+/// Re-clamp the popover window into the visible screen on every layout, move and resize.
 private struct PopoverScreenClamp: NSViewRepresentable {
     final class ClampView: NSView {
         override func layout() {
@@ -12,6 +13,17 @@ private struct PopoverScreenClamp: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            if let window {
+                for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+                    center.addObserver(self, selector: #selector(windowFrameChanged), name: name, object: window)
+                }
+            }
+            DispatchQueue.main.async { [weak self] in self?.clamp() }
+        }
+
+        @objc private func windowFrameChanged() {
             DispatchQueue.main.async { [weak self] in self?.clamp() }
         }
 

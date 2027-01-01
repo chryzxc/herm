@@ -4,6 +4,8 @@ import SwiftUI
 struct DockDisclosureGroupStyle: DisclosureGroupStyle {
     var alignment: VerticalAlignment = .center
     var animatesExpansion = true
+    /// Turn off when the body is a full-width block that should share the card edges around it.
+    var indentsContent = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
@@ -26,12 +28,13 @@ struct DockDisclosureGroupStyle: DisclosureGroupStyle {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.dockHover)
+            .dockEdgeAligned()
             .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
 
             DockRetainedDisclosureContent(isExpanded: configuration.isExpanded, animatesExpansion: animatesExpansion) {
                 configuration.content
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .dockPadding(.leading, 16 + DockSpacing.control)
+                    .dockPadding(.leading, indentsContent ? 16 : 0)
             }
         }
     }

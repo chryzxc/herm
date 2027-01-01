@@ -581,6 +581,8 @@ extension View {
             .tint(Color.dockAccent)
             .buttonStyle(.dockCompact)
             .toggleStyle(.dockCheckbox)
+            .textFieldStyle(.dockGlass)
+            .disclosureGroupStyle(DockDisclosureGroupStyle())
             .fontDesign((surface.chromeTheme ?? DockThemeRuntime.current).style.fontDesign)
             // Native controls (placeholders, carets, menus) follow the colour
             // scheme, not our tokens; pin it so a light skin under dark macOS
@@ -995,6 +997,12 @@ extension View {
         dockPadding(.horizontal, DockSpacing.control)
             .dockPadding(.vertical, DockSpacing.micro)
             .contentShape(Rectangle())
+    }
+
+    /// Lets a control's hover fill reach into the gutter so its text and icons line up with the content
+    /// above and below. Apply to any borderless control that pads its own label with `dockHoverInset`.
+    func dockEdgeAligned() -> some View {
+        dockPadding(.horizontal, -DockSpacing.control)
     }
 
     func dockHoverable(cornerRadius: CGFloat? = nil) -> some View {
@@ -2880,6 +2888,13 @@ struct DockProgressBar: View {
                 if fillsOnAppear, !hasAppeared { hasAppeared = true }
             }
     }
+}
+
+/// One capsule mark in a plotted track, such as a range or a centered bar. The caller places it;
+/// use `DockProgressBar` for a plain start-to-value meter.
+struct DockMeterMark: View {
+    var tint: Color = .dockAccent
+    var body: some View { Capsule().fill(tint) }
 }
 
 private struct DockProgressFill: Shape {

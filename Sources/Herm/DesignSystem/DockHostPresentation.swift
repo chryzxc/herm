@@ -18,6 +18,7 @@ final class DockHostPresentation: ObservableObject {
     @Published private(set) var isVisible = false
     @Published private(set) var isResizing = false
     private var displaysAsleep = false
+    private(set) weak var window: NSWindow?
     /// The observer that last reported. SwiftUI can attach a new observer before it dismantles
     /// the old one, so a late detach from the old observer must not hide the new one's window.
     private var owner: ObjectIdentifier?
@@ -41,6 +42,7 @@ final class DockHostPresentation: ObservableObject {
     }
 
     func update(window: NSWindow?) {
+        self.window = window
         let visible =
             !displaysAsleep
             && (window.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) } ?? false)

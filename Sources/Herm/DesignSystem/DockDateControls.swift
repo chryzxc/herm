@@ -6,7 +6,7 @@ struct DockTimePicker: View {
     private let calendar = Calendar.current
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 12) {
             DockOptionPicker(selection: part(.hour), options: (0..<24).map { ($0, String(format: "%02d", $0)) })
                 .accessibilityLabel("Hour")
             Text(":").foregroundStyle(Color.dockSecondaryText)
