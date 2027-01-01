@@ -1170,7 +1170,7 @@ struct VoiceStatusStrip: View {
         let _ = activityRevision
         HStack(spacing: 8) {
             if model.status == .working, let start = turnStart {
-                TimelineView(.dockMotion(rate: 1)) { context in
+                DockMotionTimeline(rate: 1) { context in
                     let elapsed = Int(context.date.timeIntervalSince(start))
                     let steps = model.voiceTurnToolCalls.filter { !$0.name.hasPrefix("__") }.count
                     chip(

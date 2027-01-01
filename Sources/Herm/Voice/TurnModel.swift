@@ -287,7 +287,7 @@ struct TurnModelSettingsView: View {
         case .downloading(let fraction):
             HStack(spacing: 8) {
                 if !compact {
-                    ProgressView(value: fraction)
+                    DockProgressBar(fraction: fraction, tint: .dockAccent)
                         .frame(width: 120)
                         .accessibilityLabel("Turn model download")
                     Text("\(Int(fraction * 100))%")
