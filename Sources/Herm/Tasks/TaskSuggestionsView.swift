@@ -107,6 +107,7 @@ struct TaskSuggestionsSection: View {
                 .dockHoverInset()
             }
             .buttonStyle(.dockHover)
+            .dockEdgeAligned()
             .help(isCollapsed ? "Show suggestions" : "Hide suggestions")
             .accessibilityLabel("\(title), \(items.count) to plan")
             // A fixed slot, so the spinner never moves the row.

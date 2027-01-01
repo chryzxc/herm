@@ -40,13 +40,17 @@ struct RepositoryClusterMap<Details: View>: View {
                 if narrow { DockSearchField(placeholder: "Find a file or folder", text: $query) }
                 HStack(spacing: 8) {
                     if map.folders.count > 1 {
-                        Picker("Source folder", selection: $folder) {
-                            Text("All folders").tag(String?.none)
-                            ForEach(map.folders.keys.sorted(), id: \.self) { name in
-                                Text("\(name.isEmpty ? "Root" : name) (\(map.folders[name]?.count ?? 0))")
-                                    .tag(Optional(name))
-                            }
-                        }.labelsHidden().pickerStyle(.menu).frame(maxWidth: 150)
+                        DockOptionPicker(
+                            selection: $folder,
+                            options: [(value: nil, title: "All folders")]
+                                + map.folders.keys.sorted().map { name in
+                                    (
+                                        value: name,
+                                        title: "\(name.isEmpty ? "Root" : name) (\(map.folders[name]?.count ?? 0))"
+                                    )
+                                },
+                            maxTitleWidth: 130
+                        ).accessibilityLabel("Source folder")
                     }
                     if !narrow { DockSearchField(placeholder: "Find a file or folder", text: $query) }
                     Toggle("Activity only", isOn: $activityOnly)

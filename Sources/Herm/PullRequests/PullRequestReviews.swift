@@ -490,7 +490,7 @@ struct PullRequestReviewView: View {
             }.dockPadding(.horizontal, horizontalPadding).dockPadding(.vertical, 20)
         }
         .dockFont(.body).foregroundStyle(Color.dockPrimaryText)
-        .confirmationDialog("Allow a deliberate retry?", isPresented: $confirmRetry) {
+        .dockConfirmation("Allow a deliberate retry?", isPresented: $confirmRetry) {
             Button("I checked; allow retry") { model.allowReviewRetry() }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -499,8 +499,8 @@ struct PullRequestReviewView: View {
             )
         }
         .task(id: record.headRevision) { if model.revision != record.headRevision { await model.refresh(record) } }
-        .confirmationDialog(
-            "\(model.event.title) on \(record.reference.title)?", isPresented: $confirm, titleVisibility: .visible
+        .dockConfirmation(
+            "\(model.event.title) on \(record.reference.title)?", isPresented: $confirm
         ) {
             Button("Submit review") { Task { if await model.submit(record) { onChanged() } } }
             Button("Cancel", role: .cancel) {}
@@ -614,10 +614,10 @@ struct PullRequestThreadListView: View {
             if let error = model.error, path != nil { Text(error).foregroundStyle(Color.dockWarning) }
         }
         .task(id: record.headRevision) { if model.revision != record.headRevision { await model.refresh(record) } }
-        .confirmationDialog(
+        .dockConfirmation(
             "Post reply to \(record.reference.title)?",
             isPresented: Binding(get: { pendingReply != nil }, set: { if !$0 { pendingReply = nil } }),
-            titleVisibility: .visible, presenting: pendingReply
+            presenting: pendingReply
         ) { id in
             Button("Post reply") {
                 pendingReply = nil
@@ -629,10 +629,10 @@ struct PullRequestThreadListView: View {
         } message: { id in
             Text(model.replies[id] ?? "")
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Change review thread on \(record.reference.title)?",
             isPresented: Binding(get: { pendingResolve != nil }, set: { if !$0 { pendingResolve = nil } }),
-            titleVisibility: .visible, presenting: pendingResolve
+            presenting: pendingResolve
         ) { id in
             Button("Confirm thread change") {
                 pendingResolve = nil

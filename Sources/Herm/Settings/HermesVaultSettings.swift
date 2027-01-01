@@ -122,7 +122,7 @@ private struct HermesVaultPage: View {
         .dockSheet(isPresented: Binding(get: { unlocking != nil }, set: { if !$0 { unlocking = nil } })) {
             if let source = unlocking { HermesVaultUnlockEditor(model: model, source: source, profile: profile) }
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Remove saved credential?",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
         ) {
@@ -137,7 +137,7 @@ private struct HermesVaultPage: View {
                 "Removes this credential from profile “\(profile)” for future fills, including active sessions. Existing website sign-ins remain signed in."
             )
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Change password-manager access?",
             isPresented: Binding(get: { changingSource != nil }, set: { if !$0 { changingSource = nil } })
         ) {
@@ -151,7 +151,7 @@ private struct HermesVaultPage: View {
             Text(
                 "Changes access for profile “\(profile)”, including active sessions. Disabling also locks the manager.")
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Lock password manager?",
             isPresented: Binding(get: { locking != nil }, set: { if !$0 { locking = nil } })
         ) {

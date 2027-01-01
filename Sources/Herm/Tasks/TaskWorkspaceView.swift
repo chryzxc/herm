@@ -79,7 +79,7 @@ struct TaskProjectReorderRow<Content: View>: View {
                 animation: reduceMotion ? nil : BotFolderMotion.spring
             )
         )
-        .contextMenu { moveActions }
+        .dockContextMenu { moveActions }
     }
 
     private var row: some View {

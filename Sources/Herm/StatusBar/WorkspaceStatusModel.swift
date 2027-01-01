@@ -189,15 +189,16 @@ final class WorkspaceStatusModel: ObservableObject {
     func monitorTerminals(in scope: TerminalProcessScope?, servers: Bool) async {
         if !servers || scope == nil, input.localServer != nil { update(\.localServer, nil) }
         guard let scope, servers else { return }
+        var delay = WorkspaceRefreshDelay(seconds: 15, maximum: 60)
         while !Task.isCancelled {
             let workspaces = TerminalWorkspaceStore.shared.tabs(
                 identity: scope.identity, directory: scope.directory)
             let roots = workspaces.flatMap { $0.tabs.sessions.map(\.shellProcessID) }.filter { $0 > 0 }
             let reachable = try? await LocalServerDiscovery.discover(roots: roots)
             guard !Task.isCancelled, terminalScope?.processes == scope else { return }
-            input.localServer = reachable?.first
-            rebuild()
-            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            let changed = input.localServer != reachable?.first
+            if changed { update(\.localServer, reachable?.first) }
+            do { try await Task.sleep(for: delay.next(changed: changed), tolerance: .seconds(1)) } catch { return }
         }
     }
 

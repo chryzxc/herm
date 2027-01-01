@@ -102,9 +102,9 @@ struct GitHubBranchCleanupView: View {
             if let error { Text(error).foregroundStyle(Color.dockWarning) }
         }
         .task(id: record.headRevision) { await load() }
-        .confirmationDialog(
+        .dockConfirmation(
             "Delete remote branch?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-            titleVisibility: .visible, presenting: pending
+            presenting: pending
         ) { target in
             Button("Delete branch", role: .destructive) {
                 pending = nil

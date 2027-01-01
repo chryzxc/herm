@@ -235,7 +235,7 @@ struct AtlasCanvas<Thumbnail: View>: View {
             preview(card.id)
             return .handled
         }
-        .contextMenu { Button("Preview and annotate") { preview(card.id) } }
+        .dockContextMenu { Button("Preview and annotate") { preview(card.id) } }
         .accessibilityAction(named: "Preview and annotate") { preview(card.id) }
         .accessibilityValue(order.map { "Selection \($0 + 1)" } ?? "Not selected")
         .accessibilityAddTraits(order == nil ? [] : .isSelected)

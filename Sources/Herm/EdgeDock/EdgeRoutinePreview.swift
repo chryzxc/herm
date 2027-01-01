@@ -121,7 +121,7 @@ struct EdgeRoutinePreview: View {
                     do { try await Task.sleep(for: .seconds(active ? 3 : 15)) } catch { return }
                 }
             }
-            .confirmationDialog(
+            .dockConfirmation(
                 "\(confirming ?? "Change") \(reference.job.name)?",
                 isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })
             ) {

@@ -271,7 +271,7 @@ struct PullRequestLandingView: View {
         .task(id: "\(record.id):\(record.headRevision ?? ""): \(record.refreshedAt?.timeIntervalSince1970 ?? 0)") {
             await load()
         }
-        .confirmationDialog(
+        .dockConfirmation(
             pending == .merge ? confirmedMethod.actionTitle : pending?.rawValue ?? "Confirm GitHub action",
             isPresented: Binding(
                 get: { pending != nil },
@@ -280,7 +280,7 @@ struct PullRequestLandingView: View {
                         pending = nil
                         confirmed = nil
                     }
-                }), titleVisibility: .visible,
+                }),
             presenting: confirmed.flatMap { snapshot in pending.map { ($0, snapshot, confirmedMethod) } }
         ) { request in
             Button(request.0 == .merge ? request.2.actionTitle : request.0.rawValue) {

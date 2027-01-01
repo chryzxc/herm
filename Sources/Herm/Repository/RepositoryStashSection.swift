@@ -59,8 +59,8 @@ struct RepositoryStashSection: View {
             }
         }
         .dockPadding(.top, 12)
-        .confirmationDialog(
-            "\(operation.rawValue) stash?", isPresented: $showingConfirmation, titleVisibility: .visible
+        .dockConfirmation(
+            "\(operation.rawValue) stash?", isPresented: $showingConfirmation
         ) {
             Button("\(operation.rawValue) Stash", role: operation == .drop ? .destructive : nil) {
                 if let selectedStash { perform(.updateStash(selectedStash, operation)) }
@@ -141,7 +141,7 @@ private struct RepositoryStashRow: View {
             .accessibilityLabel(
                 "\(stash.reference), \(stash.subject). \(isExpanded ? "Collapse" : "Show") stash changes"
             )
-            .contextMenu {
+            .dockContextMenu {
                 Button("Apply Stash", icon: .check) { requestOperation(.apply) }.disabled(actionsDisabled)
                 Button("Pop Stash", icon: .arrowUp) { requestOperation(.pop) }.disabled(actionsDisabled)
                 Button("Delete Stash…", icon: .trash, role: .destructive) { requestOperation(.drop) }.disabled(

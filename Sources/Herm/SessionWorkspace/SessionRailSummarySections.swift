@@ -473,7 +473,7 @@ private struct SessionRailPlanRow: View {
             .help("Open this plan in a file tab, in Plan view.")
             status
         }
-        .contextMenu {
+        .dockContextMenu {
             if plan.isLinked { Button("Remove from rail", icon: .minusCircle, action: onUnlink) }
         }
     }

@@ -78,22 +78,21 @@ struct SessionSubagentMap: View {
         TimelineView(.periodic(from: live ? .now : .distantFuture, by: 5)) { tick in
             let timeline = SessionWorkerTimeline(workers: workers, connected: connected, now: tick.date)
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    statusMenu(category, count: visible.count)
-                    Spacer(minLength: 4)
-                    if !showsNetwork, let domain = timeline.domain {
-                        Text("\(time(domain.start)) – \(time(domain.end))")
-                            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).monospacedDigit()
-                            .lineLimit(1).help("Time range shared by all worker bars")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        statusMenu(category, count: visible.count)
+                        Spacer(minLength: 0)
+                        layoutPicker
                     }
-                    DockToolGroup {
-                        DockIconButton(icon: .gitBranch, label: "Agent network", isOn: showsNetwork) {
-                            showsNetwork = true
-                        }
-                        DockIconButton(icon: .clock, label: "Worker timing", isOn: !showsNetwork) {
-                            showsNetwork = false
-                        }
+                    VStack(alignment: .leading, spacing: 8) {
+                        statusMenu(category, count: visible.count)
+                        layoutPicker
                     }
+                }
+                if !showsNetwork, let domain = timeline.domain {
+                    Text("\(time(domain.start)) – \(time(domain.end))")
+                        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).monospacedDigit()
+                        .lineLimit(1).help("Time range shared by all worker bars")
                 }
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
@@ -163,8 +162,15 @@ struct SessionSubagentMap: View {
 
     private func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .standard) }
 
+    private var layoutPicker: some View {
+        DockSegmentedPicker(selection: $showsNetwork, options: [(false, "Timing"), (true, "Network")], height: 24)
+            .fixedSize()
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Worker view")
+    }
+
     private func statusMenu(_ category: Status?, count: Int) -> some View {
-        Menu {
+        DockMenu(outlined: true) {
             Button("All workers (\(workers.count))") { filter = nil }
             ForEach(Status.allCases, id: \.self) { group in
                 let matches = workers.filter { status($0) == group }
@@ -176,7 +182,7 @@ struct SessionSubagentMap: View {
                 }
             }
         } label: {
-            Text("\(category?.title ?? "All workers") (\(count))").dockFont(.body, weight: .semibold)
+            DockMenuLabel("\(category?.title ?? "All workers") (\(count))")
         }
         .fixedSize()
         .help("Filter workers by status")

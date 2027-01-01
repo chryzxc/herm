@@ -898,7 +898,7 @@ struct BotStatusMotionTests {
             (.blocked, BotStatusMotion.blockedShakePeriod),
             (.finished, BotStatusMotion.finishedNudgePeriod),
         ] {
-            let loop = try #require(BotNotchFaceMotion.Host.loop(motion, size: 22, cue: 0, layer: layer))
+            let loop = try #require(BotFaceHostView.loop(motion, size: 22, cue: 0, layer: layer))
             let frames = try #require(loop.values as? [NSValue])
             #expect(loop.duration == duration)
             #expect(loop.repeatCount == .infinity)
@@ -906,7 +906,7 @@ struct BotStatusMotionTests {
             #expect(frames.first == frames.last)
             #expect(frames.contains { $0 != frames.first })
         }
-        #expect(BotNotchFaceMotion.Host.loop(.resting, size: 22, cue: 0, layer: layer) == nil)
+        #expect(BotFaceHostView.loop(.resting, size: 22, cue: 0, layer: layer) == nil)
     }
 }
 

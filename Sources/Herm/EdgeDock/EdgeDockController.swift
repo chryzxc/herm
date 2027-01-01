@@ -2682,9 +2682,18 @@ final class EdgeNotchState: ObservableObject {
     static func themeSurface(for side: EdgeDockSide) -> DockThemeSurface { side == .top ? .cameraNotch : .app }
     /// The window stays centered on the camera at the wider ear on both sides;
     /// the drawn island uses the real ears and shifts by this to keep the gap on the camera.
-    var islandEar: CGFloat { max(islandEars.left, islandEars.right) }
-    var islandShellOffset: CGFloat { (islandEars.right - islandEars.left) / 2 }
-    var islandShellWidth: CGFloat { notchSize.width + islandEars.left + islandEars.right }
+    var islandEar: CGFloat {
+        let ears = islandEars
+        return max(ears.left, ears.right)
+    }
+    var islandShellOffset: CGFloat {
+        let ears = islandEars
+        return (ears.right - ears.left) / 2
+    }
+    var islandShellWidth: CGFloat {
+        let ears = islandEars
+        return notchSize.width + ears.left + ears.right
+    }
     /// The shell at rest: the rail bar on an edge, the pill around the notch on top.
     var collapsedSize: CGSize {
         side == .top
@@ -2808,7 +2817,7 @@ struct EdgeNotchView: View {
                         height: state.notchSize.height, wakeStatus: state.wakeIndicatorStatus,
                         countdown: state.countdown, botAvatars: state.railBotAvatars, action: openDock
                     )
-                    .contextMenu { railMenu }
+                    .dockContextMenu { railMenu }
                     .accessibilityLabel("Herm, \(state.railActivity.title). Open Herm")
                     .accessibilityValue(state.wakeAccessibilityValue)
                     .accessibilityHint("Drag to a screen edge to dock it there")
@@ -2947,7 +2956,7 @@ struct EdgeNotchView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
-        .contextMenu { railMenu }
+        .dockContextMenu { railMenu }
         .accessibilityLabel("Herm, \(state.railActivity.title). Open Herm")
         .accessibilityValue(state.wakeAccessibilityValue)
         .accessibilityHint("Drag to move along either screen edge")

@@ -188,7 +188,7 @@ struct AtlasWorkspace: View {
                         DockIconButton(icon: .sidebarSimple, label: "Show inspector") {
                             if compact { compactInspector = true } else { showInspector = true }
                         }
-                        .popover(isPresented: $compactInspector) {
+                        .dockPopover(isPresented: $compactInspector) {
                             ScrollView { inspector.padding(12) }.frame(width: 284, height: 460).dockMenuSurface()
                         }
                     }.padding(8)
@@ -239,7 +239,7 @@ struct AtlasWorkspace: View {
             TextField("Note, alternative name or cluster", text: $note, axis: .vertical).textFieldStyle(.dockGlass)
             TextField("Source URL or reference", text: $address).textFieldStyle(.dockGlass)
             HStack {
-                Menu("Add card") {
+                DockMenu(outlined: true) {
                     ForEach([ArtifactAtlas.Kind.question, .finding, .source, .quote, .region], id: \.rawValue) { kind in
                         Button(kind.rawValue) { create(kind) }
                             .disabled(
@@ -248,6 +248,8 @@ struct AtlasWorkspace: View {
                                     : (kind == .source || kind == .quote) && address.isEmpty
                                         && (selected.first?.reference.isEmpty ?? true))
                     }
+                } label: {
+                    DockMenuLabel("Add card")
                 }.disabled(note.isEmpty)
                 Button("Cluster") {
                     sources.board.cluster(note)
@@ -257,10 +259,12 @@ struct AtlasWorkspace: View {
                     .disabled(note.isEmpty || selected.count < 2)
             }
             HStack {
-                Menu("Connect first → second") {
+                DockMenu(outlined: true) {
                     Button("Manual link") { sources.board.connect(.manual) }
                     Button("Supports") { sources.board.connect(.supports) }.disabled(!board.canCite)
                     Button("Contradicts") { sources.board.connect(.contradicts) }.disabled(!board.canCite)
+                } label: {
+                    DockMenuLabel("Connect first → second")
                 }.disabled(selected.count != 2)
                 Button("Rename") {
                     if let card = selected.first {

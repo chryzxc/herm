@@ -21,30 +21,24 @@ struct ChangeNavigator: View {
                 .padding(8)
                 Divider()
             }
-            ScrollViewReader { proxy in
-                List(files, id: \.self, selection: $selected) { file in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: (file as NSString).lastPathComponent).fontWeight(.medium)
-                            let parent = (file as NSString).deletingLastPathComponent
-                            if !parent.isEmpty {
-                                Text(verbatim: parent).font(.caption).foregroundStyle(Color.dockSecondaryText)
-                            }
-                        }.lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 2)
-                        if let volume = counts[file] {
-                            if volume.binary {
-                                Text("Binary").font(.caption).foregroundStyle(Color.dockSecondaryText)
-                            } else if volume.weight > 0 {
-                                totals(volume.added, volume.removed)
-                            }
+            DockSelectionList(items: files, selection: $selected) { file in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: (file as NSString).lastPathComponent).fontWeight(.medium)
+                        let parent = (file as NSString).deletingLastPathComponent
+                        if !parent.isEmpty {
+                            Text(verbatim: parent).font(.caption).foregroundStyle(Color.dockSecondaryText)
                         }
-                    }.tag(file).help(file)
-                }
-                .listStyle(.sidebar).scrollContentBackground(.hidden)
-                .onChange(of: selected, initial: true) { _, value in
-                    if let value { proxy.scrollTo(value) }
-                }
+                    }.lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 2)
+                    if let volume = counts[file] {
+                        if volume.binary {
+                            Text("Binary").font(.caption).foregroundStyle(Color.dockSecondaryText)
+                        } else if volume.weight > 0 {
+                            totals(volume.added, volume.removed)
+                        }
+                    }
+                }.help(file)
             }.frame(minHeight: 96)
         }.font(.system(size: 12)).foregroundStyle(Color.dockPrimaryText).background(Color.dockCanvas)
     }

@@ -261,12 +261,12 @@ struct GatewayTaskOverview: View {
                 }
             }
         }
-        .sheet(item: $selectedRow) { row in
+        .dockSheet(item: $selectedRow) { row in
             if let inspector {
                 inspector(row, row.original) { selectedRow = nil }
             }
         }
-        .sheet(item: $newTask) { request in
+        .dockSheet(item: $newTask) { request in
             GatewayTaskComposer(
                 destination: request.destination, projects: request.projects, projectID: request.projectID,
                 gatewayName: request.gatewayName)

@@ -213,7 +213,7 @@ struct BotChatsPage: View, Equatable {
         .onChange(of: visibleProfileClients) {
             if let editingProfile, !owns(editingProfile) { self.editingProfile = nil }
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Delete Agent?",
             isPresented: Binding(get: { pendingBotDeletion != nil }, set: { if !$0 { pendingBotDeletion = nil } }),
             presenting: pendingBotDeletion
@@ -231,7 +231,7 @@ struct BotChatsPage: View, Equatable {
                     + " This cannot be undone."
             )
         }
-        .alert(
+        .dockAlert(
             "Agent Deletion Needs Attention",
             isPresented: Binding(get: { botDeletionError != nil }, set: { if !$0 { botDeletionError = nil } })
         ) {

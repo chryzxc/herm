@@ -71,9 +71,9 @@ struct BranchPlanEditor: View {
                     }
                 }
                 if plan.decision {
-                    LabeledContent("Assumptions") { TextField("What must hold?", text: $branch.assumption) }
-                    LabeledContent("Cost") { TextField("Time or budget", text: $branch.cost) }
-                    LabeledContent("Risks") { TextField("What could go wrong?", text: $branch.risk) }
+                    DockLabeledRow("Assumptions") { TextField("What must hold?", text: $branch.assumption) }
+                    DockLabeledRow("Cost") { TextField("Time or budget", text: $branch.cost) }
+                    DockLabeledRow("Risks") { TextField("What could go wrong?", text: $branch.risk) }
                     if plan.choice == branch.id { tasks($branch) }
                 } else {
                     DisclosureGroup(

@@ -220,51 +220,9 @@ struct EdgeQuotaPreview: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(windows, id: \.window.id) { item in
-                listMeter(item.label, item.window)
+                QuotaWindowMeter(label: item.label, window: item.window)
             }
         }
-    }
-
-    private func listMeter(_ label: String, _ window: ProviderQuotaWindow) -> some View {
-        let remaining = Self.remainingPercent(window.remainingPercent)
-        let marker = QuotaForecasting.visibleDailyBudgetMarker(for: window)
-        return HStack(spacing: 8) {
-            Text(label)
-                .foregroundStyle(Color.dockSecondaryText)
-                .frame(minWidth: 18, alignment: .leading)
-                .fixedSize()
-            if let remaining {
-                DockProgressBar(fraction: remaining / 100, tint: Self.color(window.threshold), track: .dockBorder)
-                    .overlay(alignment: .leading) {
-                        if let marker {
-                            GeometryReader { geometry in
-                                RoundedRectangle(cornerRadius: 1)
-                                    .fill(Color.dockWarningFill)
-                                    .frame(width: 2, height: 9)
-                                    .offset(x: min(max(0, geometry.size.width * marker / 100), geometry.size.width - 2))
-                            }
-                            .frame(height: 9)
-                        }
-                    }
-                Text("\(Int(remaining.rounded()))%")
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-                    .frame(width: 34, alignment: .trailing)
-            } else {
-                Text(window.remainingDisplay ?? "Remaining unavailable")
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            ZStack(alignment: .trailing) {
-                Color.clear.frame(width: 54, height: 1)
-                resetText(window).monospacedDigit().foregroundStyle(Color.dockSecondaryText)
-            }
-            .frame(width: 54, alignment: .trailing)
-        }
-        .dockFont(.metadata)
-        .lineLimit(1)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Self.accessibilityLabel(label, window))
     }
 
     // MARK: Grid
@@ -346,7 +304,7 @@ struct EdgeQuotaPreview: View {
             .frame(width: 38, height: 38)
             HStack(spacing: 4) {
                 Text(label).foregroundStyle(Color.dockPrimaryText)
-                resetText(window).foregroundStyle(Color.dockSecondaryText).monospacedDigit()
+                Self.resetText(window).foregroundStyle(Color.dockSecondaryText).monospacedDigit()
             }
             .dockFont(.metadata)
             .lineLimit(1)
@@ -358,11 +316,17 @@ struct EdgeQuotaPreview: View {
 
     // MARK: Shared
 
+    /// Time until the window resets. `inSentence` spells it out where no other text explains the duration.
     @ViewBuilder
-    private func resetText(_ window: ProviderQuotaWindow) -> some View {
+    fileprivate static func resetText(_ window: ProviderQuotaWindow, inSentence: Bool = false) -> some View {
         if let resets = window.resetsAt {
             TimelineView(.periodic(from: .now, by: 60)) { timeline in
-                Text(resets > timeline.date ? Self.shortDuration(resets.timeIntervalSince(timeline.date)) : "Now")
+                let left = resets.timeIntervalSince(timeline.date)
+                if left > 0 {
+                    Text(inSentence ? "Resets in \(shortDuration(left))" : shortDuration(left))
+                } else {
+                    Text(inSentence ? "Resets now" : "Now")
+                }
             }
             .help(
                 "Resets \(resets.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))")
@@ -371,11 +335,11 @@ struct EdgeQuotaPreview: View {
         }
     }
 
-    private static func color(_ threshold: ProviderQuotaThreshold) -> Color {
+    fileprivate static func color(_ threshold: ProviderQuotaThreshold) -> Color {
         QuotaWorkspaceView.color(for: threshold)
     }
 
-    private static func accessibilityLabel(_ label: String, _ window: ProviderQuotaWindow) -> String {
+    fileprivate static func accessibilityLabel(_ label: String, _ window: ProviderQuotaWindow) -> String {
         var parts = [label == "5h" ? "5-hour window" : label == "7d" ? "Weekly window" : window.label]
         if let remaining = remainingPercent(window.remainingPercent) {
             parts.append("\(Int(remaining.rounded())) percent remaining")
@@ -432,6 +396,66 @@ struct EdgeQuotaPreview: View {
     nonisolated static func remainingPercent(_ remaining: Double?) -> Double? {
         guard let remaining, remaining.isFinite else { return nil }
         return min(100, max(0, remaining))
+    }
+}
+
+/// One allowance as a row: window, remaining bar and time until reset.
+struct QuotaWindowMeter: View {
+    let label: String
+    let window: ProviderQuotaWindow
+    /// Spells out "left" and "Resets in" where the row stands without a quota heading.
+    var detailed = false
+
+    var body: some View {
+        let remaining = EdgeQuotaPreview.remainingPercent(window.remainingPercent)
+        let marker = QuotaForecasting.visibleDailyBudgetMarker(for: window)
+        return HStack(spacing: 8) {
+            Text(label)
+                .foregroundStyle(Color.dockSecondaryText)
+                .frame(minWidth: 18, alignment: .leading)
+                .fixedSize()
+            if let remaining {
+                DockProgressBar(
+                    fraction: remaining / 100, tint: EdgeQuotaPreview.color(window.threshold), track: .dockBorder
+                )
+                .overlay(alignment: .leading) {
+                    if let marker {
+                        GeometryReader { geometry in
+                            RoundedRectangle(cornerRadius: 1)
+                                .fill(Color.dockWarningFill)
+                                .frame(width: 2, height: 9)
+                                .offset(x: min(max(0, geometry.size.width * marker / 100), geometry.size.width - 2))
+                        }
+                        .frame(height: 9)
+                    }
+                }
+                Text("\(Int(remaining.rounded()))%\(detailed ? " left" : "")")
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .frame(minWidth: 34, alignment: .trailing)
+                    .fixedSize()
+            } else {
+                Text(window.remainingDisplay ?? "Remaining unavailable")
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if detailed {
+                EdgeQuotaPreview.resetText(window, inSentence: true).monospacedDigit()
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .frame(minWidth: 112, alignment: .trailing)
+                    .layoutPriority(1)
+            } else {
+                ZStack(alignment: .trailing) {
+                    Color.clear.frame(width: 54, height: 1)
+                    EdgeQuotaPreview.resetText(window).monospacedDigit().foregroundStyle(Color.dockSecondaryText)
+                }
+                .frame(width: 54, alignment: .trailing)
+            }
+        }
+        .dockFont(.metadata)
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(EdgeQuotaPreview.accessibilityLabel(label, window))
     }
 }
 

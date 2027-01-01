@@ -362,8 +362,6 @@ struct EdgeNotchStatusIndicator: View {
             turnSlot: turns ? (activity.workingBotIDs.firstIndex(of: id) ?? 0) : nil,
             profileID: botAvatars?[id]?.bot.id ?? id
         )
-        .botFaceFrame(size * 1.4)
-        .frame(width: size, height: size)
         .opacity(m == .offline || m == .idle ? 0.55 : 1)
         // Face and badge share one box that fits the 28pt rail and the island
         // ear, so nothing hangs past the screen edge or the menu bar.

@@ -47,7 +47,7 @@ struct JourneyTimeline: View {
             }
             HStack {
                 TextField("Search topics, facts and sources", text: $search)
-                Slider(value: $fraction, in: 0...1).accessibilityLabel("History cutoff")
+                DockSlider(value: $fraction, range: 0...1).accessibilityLabel("History cutoff")
                     .help("Drag left to hide newer entries or right to show them again. Nothing is deleted.")
                 Text(history.last?.date?.formatted(date: .abbreviated, time: .omitted) ?? "No date")
             }

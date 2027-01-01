@@ -840,7 +840,7 @@ struct WorkflowIntegrationView: View {
                 }.buttonStyle(.dockSecondary).disabled(model.busy)
             }
             .interactiveDismissDisabled(hasPendingEdits || model.busy)
-            .confirmationDialog(
+            .dockConfirmation(
                 "Add custom server?",
                 isPresented: Binding(
                     get: { request?.0 == "Custom server" }, set: { if !$0 { request = nil } }
@@ -858,7 +858,7 @@ struct WorkflowIntegrationView: View {
             model.cancelActiveReads()
             Task { await model.cancelOAuth() }
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "\(request?.0 ?? "Change integration")?",
             isPresented: Binding(get: { request != nil && !showsCustomServer }, set: { if !$0 { request = nil } })
         ) {

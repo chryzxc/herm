@@ -49,11 +49,10 @@ struct DesignProperties: View {
             HStack {
                 Text(draft.node.kind.title).dockFont(.body, weight: .semibold)
                 Spacer()
-                ColorPicker(
-                    "Fill",
-                    selection: Binding(
-                        get: { Color(nsColor: draft.node.fill.color) },
-                        set: { draft.node.fill = DockArtworkFill(NSColor($0)) }), supportsOpacity: false
+                DockColorField(
+                    label: "Fill",
+                    color: Binding(
+                        get: { draft.node.fill.color }, set: { draft.node.fill = DockArtworkFill($0) })
                 )
                 .fixedSize()
             }
@@ -62,16 +61,15 @@ struct DesignProperties: View {
                     .lineLimit(1...5)
             }
             if draft.node.kind == .text {
-                Picker(
-                    "Typeface",
+                DockOptionPicker(
+                    label: "Typeface",
                     selection: Binding(
                         get: { draft.node.font ?? "sans-serif" },
-                        set: { draft.node.font = $0 })
-                ) {
-                    Text("Sans serif").tag("sans-serif")
-                    Text("Serif").tag("serif")
-                    Text("Monospace").tag("monospace")
-                }
+                        set: { draft.node.font = $0 }),
+                    options: [
+                        (value: "sans-serif", title: "Sans serif"), (value: "serif", title: "Serif"),
+                        (value: "monospace", title: "Monospace"),
+                    ])
                 HStack {
                     number("Size", $draft.node.size, fallback: 32)
                     Toggle("Bold", isOn: Binding(get: { draft.node.bold ?? false }, set: { draft.node.bold = $0 }))

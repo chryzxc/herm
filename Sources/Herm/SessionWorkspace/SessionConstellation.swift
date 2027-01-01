@@ -263,7 +263,7 @@ struct SessionWorkerPeek: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LabeledContent(title, value: status).fontWeight(.semibold)
+            DockLabeledRow(title, value: status).fontWeight(.semibold)
             if assignment != title, !assignment.isEmpty { Text(assignment).lineLimit(5) }
             if let detail, detail != assignment { Text(detail).lineLimit(6) }
             if !metrics.isEmpty { Text(metrics).foregroundStyle(Color.dockSecondaryText) }

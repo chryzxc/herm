@@ -86,7 +86,7 @@ struct DesignNavigation: View {
                 DockIconButton(icon: .minus, label: "Zoom out (⌘−)", hasBackground: false, style: style) {
                     zoom(0.8)
                 }.disabled(camera.scale <= 0.001)
-                Menu {
+                DockMenu {
                     Button(workspace.followingAgent ? "Stop following Herm" : "Follow Herm’s edits", icon: .crosshair) {
                         workspace.toggleFollow()
                     }
@@ -118,7 +118,7 @@ struct DesignNavigation: View {
                 } label: {
                     Text(percent).dockFont(.body).monospacedDigit().fixedSize().dockToolInset()
                 }
-                .menuStyle(.borderlessButton).fixedSize().frame(minWidth: 58)
+                .fixedSize().frame(minWidth: 58)
                 .accessibilityLabel("Zoom and view options").accessibilityValue(percent)
                 DockIconButton(icon: .plus, label: "Zoom in (⌘+)", hasBackground: false, style: style) {
                     zoom(1.25)
@@ -137,17 +137,16 @@ struct DesignNavigation: View {
     }
 
     private func layers(compact: Bool) -> some View {
-        Menu {
+        DockMenu {
             if scene.boards.count > 1 {
                 Button("Previous artboard", icon: .arrowLeft) { step(-1) }
                 Button("Next artboard", icon: .arrowRight) { step(1) }
                 Divider()
             }
             ForEach(scene.boards) { board in
-                Section {
-                    choice(board)
-                    ForEach(scene.layers(on: board.id).reversed()) { node in choice(node) }
-                }
+                if board.id != scene.boards.first?.id { Divider() }
+                choice(board)
+                ForEach(scene.layers(on: board.id).reversed()) { node in choice(node) }
             }
         } label: {
             if compact {
@@ -156,7 +155,7 @@ struct DesignNavigation: View {
                 DockIconLabel("Layers", icon: .stack).dockFont(.body).dockToolInset()
             }
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .fixedSize()
         .accessibilityLabel("Select artboard or layer")
     }
 

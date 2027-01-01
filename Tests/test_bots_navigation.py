@@ -46,7 +46,7 @@ class BotsNavigationTests(unittest.TestCase):
         self.assertIn('BotFolderMoveMenu(', chats)
         self.assertIn('Button("Edit Profile…"', chats)
         self.assertIn('Button("Delete Bot…", icon: .trash, role: .destructive)', chats)
-        self.assertIn('.confirmationDialog(', chats)
+        self.assertIn('.dockConfirmation(', chats)
 
 
 if __name__ == '__main__':

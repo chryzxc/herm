@@ -460,7 +460,7 @@ struct SessionSubagentJournal: View {
                 if let key = archiveKey {
                     Button("Open worker conversation") { conversationKey = key }
                         .buttonStyle(.dockLink)
-                        .popover(
+                        .dockPopover(
                             isPresented: Binding(
                                 get: { conversationKey == key }, set: { if !$0 { conversationKey = nil } }
                             )

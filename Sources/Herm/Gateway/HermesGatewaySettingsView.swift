@@ -55,7 +55,7 @@ struct HermesGatewaySettingsView: View {
                 do { try await Task.sleep(for: .seconds(15)) } catch { break }
             }
         }
-        .confirmationDialog("Restart Hermes gateway?", isPresented: $confirmsRestart) {
+        .dockConfirmation("Restart Hermes gateway?", isPresented: $confirmsRestart) {
             Button("Restart gateway", role: .destructive) {
                 Task { await service.restart() }
             }

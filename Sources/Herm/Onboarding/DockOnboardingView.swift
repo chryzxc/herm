@@ -67,7 +67,7 @@ struct DockOnboardingView: View {
                 }
             }.frame(width: 680, height: 560)
         }
-        .confirmationDialog("Enable Hermes Bots?", isPresented: $confirmsEnable) {
+        .dockConfirmation("Enable Hermes Bots?", isPresented: $confirmsEnable) {
             Button("Enable Bots plugin") { Task { await setup.enablePlugin() } }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -75,7 +75,7 @@ struct DockOnboardingView: View {
                 "This changes the Bots plugin in your default Hermes configuration. New sessions use the updated plugin set; existing sessions are not reconfigured. Hermes may require a gateway restart."
             )
         }
-        .confirmationDialog("Generate missing Herm faces?", isPresented: $confirmsFaces) {
+        .dockConfirmation("Generate missing Herm faces?", isPresented: $confirmsFaces) {
             Button("Generate missing faces") { Task { await setup.generateFaces() } }
             Button("Cancel", role: .cancel) {}
         } message: {

@@ -51,7 +51,7 @@ struct DockSkinImportActions: View {
                 .buttonStyle(.dockSecondary)
                 .accessibilityHint("Applies a copied T3 theme")
         }
-        .alert(
+        .dockAlert(
             "Skin import",
             isPresented: Binding(
                 get: { errorMessage != nil },

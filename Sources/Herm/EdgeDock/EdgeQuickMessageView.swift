@@ -57,7 +57,7 @@ struct EdgeQuickMessageView: View {
         .onChange(of: state.quickDraft) { _, text in
             if !text.isEmpty { state.quickResult = nil }
         }
-        .confirmationDialog("Have you checked the interrupted submission?", isPresented: $confirmingReview) {
+        .dockConfirmation("Have you checked the interrupted submission?", isPresented: $confirmingReview) {
             Button("I checked; allow deliberate retry") { state.confirmQuickDraftReview() }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -69,7 +69,7 @@ struct EdgeQuickMessageView: View {
             of: [UTType.fileURL.identifier, UTType.url.identifier, UTType.text.identifier], isTargeted: nil,
             perform: receiveDrop
         )
-        .confirmationDialog("Discard this quick draft?", isPresented: $confirmingDiscard) {
+        .dockConfirmation("Discard this quick draft?", isPresented: $confirmingDiscard) {
             Button("Discard draft", role: .destructive) { discard() }
             Button("Cancel", role: .cancel) {}
         } message: {

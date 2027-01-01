@@ -382,8 +382,8 @@ struct GitHubConversationView: View {
         .task(id: hostVisible) {
             if hostVisible { await model.loadIfNeeded() }
         }
-        .confirmationDialog(
-            "Post comment to \(model.reference.title)?", isPresented: $confirm, titleVisibility: .visible
+        .dockConfirmation(
+            "Post comment to \(model.reference.title)?", isPresented: $confirm
         ) {
             Button("Post comment") { Task { _ = await model.post() } }
             Button("Cancel", role: .cancel) {}

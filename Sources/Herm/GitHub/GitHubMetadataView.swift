@@ -283,8 +283,8 @@ struct GitHubMetadataEditor: View {
                 GitHubActionLabel(title: saving ? "Saving…" : "Review changes", isBusy: saving)
             }.buttonStyle(.dockPrimary).disabled(!loaded || busy || !hasChanges)
         }
-        .confirmationDialog(
-            "Save changes to \(model.reference.title)?", isPresented: $confirm, titleVisibility: .visible
+        .dockConfirmation(
+            "Save changes to \(model.reference.title)?", isPresented: $confirm
         ) {
             Button("Save \(section.rawValue.lowercased())") { Task { await save() } }
             Button("Cancel", role: .cancel) {}

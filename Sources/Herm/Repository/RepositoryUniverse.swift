@@ -95,9 +95,9 @@ struct RepositoryUniverse: View {
     }
 
     private var repositories: some View {
-        List(roots, id: \.self, selection: $selected) { path in
-            repository(path).tag(path)
-        }.scrollContentBackground(.hidden).onChange(of: selected) { browsing = false }
+        DockSelectionList(items: roots, selection: $selected, row: repository).onChange(of: selected) {
+            browsing = false
+        }
     }
 
     private func add(_ path: String) {

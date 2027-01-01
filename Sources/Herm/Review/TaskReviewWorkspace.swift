@@ -55,11 +55,9 @@ struct TaskReviewWorkspace: View {
                 Divider()
                 if width >= 680, !files.isEmpty {
                     FullscreenPanelSplitView(
-                        leading: List(files, id: \.self, selection: $selected) { file in
-                            Text(file).dockFont(.body).tag(file).help(file)
-                        }
-                        .listStyle(.sidebar)
-                        .scrollContentBackground(.hidden),
+                        leading: DockSelectionList(items: files, selection: $selected) { file in
+                            Text(file).dockFont(.body).lineLimit(1).truncationMode(.middle).help(file)
+                        },
                         trailing: diffPane, leadingFraction: nil, initialLeadingWidth: navigatorWidth,
                         minimumLeadingWidth: 220, maximumLeadingWidth: 360, minimumTrailingWidth: 400,
                         leadingWidth: $navigatorWidth)

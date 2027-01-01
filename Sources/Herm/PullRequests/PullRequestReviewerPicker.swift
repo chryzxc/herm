@@ -102,8 +102,8 @@ struct PullRequestReviewerPicker: View {
         }
         .task { await load() }
         .interactiveDismissDisabled(busy)
-        .confirmationDialog(
-            "Update reviewers for \(record.reference.title)?", isPresented: $confirm, titleVisibility: .visible
+        .dockConfirmation(
+            "Update reviewers for \(record.reference.title)?", isPresented: $confirm
         ) {
             Button("Save reviewers") { Task { await save() } }
             Button("Cancel", role: .cancel) {}

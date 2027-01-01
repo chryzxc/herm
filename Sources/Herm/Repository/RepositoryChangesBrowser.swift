@@ -145,7 +145,7 @@ struct RepositoryChangesBrowser: View {
                 .id(workflow.repository.path)
             commitsSection
         }
-        .confirmationDialog(
+        .dockConfirmation(
             discardTitle, isPresented: Binding(get: { discardRequest != nil }, set: { if !$0 { discardRequest = nil } })
         ) {
             Button(discardRequest?.count == 1 ? "Discard Changes" : "Discard All Changes", role: .destructive) {
@@ -208,7 +208,7 @@ struct RepositoryChangesBrowser: View {
                 }
                 .disabled(actionsDisabled || files.isEmpty)
             }
-            .contextMenu {
+            .dockContextMenu {
                 if staged {
                     Button("Commit Staged…", icon: .gitCommit) { isCommitPopoverPresented = true }
                         .disabled(actionsDisabled || files.isEmpty || workflow.changes?.conflictedCount ?? 0 > 0)
@@ -830,7 +830,7 @@ struct RepositoryChangesBrowser: View {
                     .help(fileStatusDescription(for: file))
             }
             .onHover { hoveredFileID = $0 ? file.id : (hoveredFileID == file.id ? nil : hoveredFileID) }
-            .contextMenu { fileContextMenu(file) }
+            .dockContextMenu { fileContextMenu(file) }
             if onSelectFile == nil && isExpanded { diffCard(for: file) }
         }
     }

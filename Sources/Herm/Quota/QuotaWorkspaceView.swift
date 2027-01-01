@@ -244,7 +244,7 @@ struct QuotaWorkspaceView: View {
         }
         .task { if !combined { try? await control.loadHermesProviderRows() } }
         .task { if !combined { await control.configEditor.load() } }  // rotation strategy for the credential menu
-        .confirmationDialog(
+        .dockConfirmation(
             "Disconnect \(disconnectCandidate?.row.name ?? "provider")?",
             isPresented: Binding(get: { disconnectCandidate != nil }, set: { if !$0 { disconnectCandidate = nil } }),
             presenting: disconnectCandidate
@@ -254,7 +254,7 @@ struct QuotaWorkspaceView: View {
         } message: { _ in
             Text("Hermes removes this provider's saved key and signed-in accounts for this profile.")
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Remove saved quota key?",
             isPresented: Binding(get: { legacyKeyCandidate != nil }, set: { if !$0 { legacyKeyCandidate = nil } }),
             presenting: legacyKeyCandidate
@@ -271,7 +271,7 @@ struct QuotaWorkspaceView: View {
         } message: { descriptor in
             Text("Herm removes the key it saved for \(descriptor.displayName) quota.")
         }
-        .alert(
+        .dockAlert(
             "Couldn't disconnect",
             isPresented: Binding(get: { disconnectError != nil }, set: { if !$0 { disconnectError = nil } })
         ) {
@@ -279,10 +279,9 @@ struct QuotaWorkspaceView: View {
         } message: {
             Text(disconnectError ?? "")
         }
-        .confirmationDialog(
+        .dockConfirmation(
             removalTitle,
             isPresented: Binding(get: { removalCandidate != nil }, set: { if !$0 { removalCandidate = nil } }),
-            titleVisibility: .visible,
             presenting: removalCandidate
         ) { snapshot in
             Button("Remove from Hermes", role: .destructive) {
@@ -751,7 +750,7 @@ struct QuotaWorkspaceView: View {
             }
         }
         .dockCard(padding: QuotaWorkspaceLayout.cardInset)
-        .contextMenu { providerActions(snapshot) }
+        .dockContextMenu { providerActions(snapshot) }
     }
 
     private func providerHeader(
@@ -1474,7 +1473,7 @@ struct QuotaWindowCell: View {
                     color: QuotaWorkspaceView.color(for: window.threshold),
                     budgetMarker: QuotaForecasting.visibleDailyBudgetMarker(for: window, now: now)
                 )
-                .contextMenu { Toggle("Show percentage used", isOn: $used) }
+                .dockContextMenu { Toggle("Show percentage used", isOn: $used) }
                 .accessibilityLabel(
                     "\(window.label), \(Int((used ? 100 - remaining : remaining).rounded())) percent \(used ? "used" : "remaining")"
                 )

@@ -46,10 +46,9 @@ struct QuotaPoolRotationSettings: View {
             }
         }
         .task(id: model.scope) { await model.load() }
-        .confirmationDialog(
+        .dockConfirmation(
             "Change account rotation?",
-            isPresented: Binding(get: { change != nil }, set: { if !$0 { change = nil } }),
-            titleVisibility: .visible, presenting: change
+            isPresented: Binding(get: { change != nil }, set: { if !$0 { change = nil } }), presenting: change
         ) { change in
             Button("Change Rotation") {
                 Task {

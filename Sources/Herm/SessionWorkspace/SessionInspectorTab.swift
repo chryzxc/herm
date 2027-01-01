@@ -149,7 +149,7 @@ struct SessionInspectorTab: View {
             of: [SessionInspectorTabDrag.pasteboardType.rawValue],
             delegate: SessionInspectorTabDropDelegate(isTargeted: $isDropTarget, reorder: reorder)
         )
-        .contextMenu {
+        .dockContextMenu {
             Button("Move tab left", icon: .arrowLeft) { moveLeft?() }.disabled(moveLeft == nil)
             Button("Move tab right", icon: .arrowRight) { moveRight?() }.disabled(moveRight == nil)
             if let toggle = tab.togglePin {

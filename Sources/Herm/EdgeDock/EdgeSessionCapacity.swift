@@ -115,7 +115,7 @@ struct EdgeSessionCapacity: View {
             }.dockFont(.body).dockPadding(10)
         }.foregroundStyle(Color.dockPrimaryText)
             .task(id: revision) { await load() }
-            .confirmationDialog(
+            .dockConfirmation(
                 "Change the session model?",
                 isPresented: Binding(
                     get: { confirmedModel != nil }, set: { if !$0 { confirmedModel = nil } })

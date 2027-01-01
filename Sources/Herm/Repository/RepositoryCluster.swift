@@ -32,9 +32,9 @@ struct RepositoryCluster: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ViewThatFits(in: .horizontal) {
-                lenses.pickerStyle(.segmented).fixedSize()
-                lenses.pickerStyle(.menu)
-            }
+                DockSegmentedPicker(selection: $lens, options: lenses).fixedSize(horizontal: true, vertical: false)
+                DockOptionPicker(selection: $lens, options: lenses)
+            }.accessibilityLabel("View")
             Text(
                 "Lexical index · \(indices.count)/\(paths.count) visible source files · \(indices.values.filter(\.partial).count) partial · capped inventory, not compiler resolution"
             )
@@ -123,11 +123,7 @@ struct RepositoryCluster: View {
             }
     }
 
-    private var lenses: some View {
-        Picker("View", selection: $lens) {
-            ForEach(Lens.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.labelsHidden()
-    }
+    private var lenses: [(value: Lens, title: String)] { Lens.allCases.map { ($0, $0.rawValue) } }
 
     private func architecture(_ map: RepositoryUniverseMap) -> some View {
         RepositoryClusterMap(

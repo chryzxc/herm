@@ -143,7 +143,7 @@ struct RepositoryCodeWorkspaceView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .confirmationDialog("Discard unsaved changes?", isPresented: $showsDiscardConfirmation) {
+        .dockConfirmation("Discard unsaved changes?", isPresented: $showsDiscardConfirmation) {
             Button("Discard Changes", role: .destructive) {
                 draft.text = draft.savedContents
                 RepositoryEditorDraftStore.shared.save(draft, for: draftKey)

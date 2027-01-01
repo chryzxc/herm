@@ -464,7 +464,7 @@ struct WorktreePicker: View {
         }
         .dockPadding(.horizontal, 8)
         .frame(height: 28)
-        .confirmationDialog("Start a task in a new worktree?", isPresented: $isConfirmingNewTask) {
+        .dockConfirmation("Start a task in a new worktree?", isPresented: $isConfirmingNewTask) {
             Button("Create Worktree") {
                 guard let newTask else { return }
                 isCreatingTask = true

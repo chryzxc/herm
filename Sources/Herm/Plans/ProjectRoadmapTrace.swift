@@ -292,15 +292,11 @@ struct RoadmapTrace: View {
             if timeline {
                 HStack {
                     if let date = draft.dates[selected.id] {
-                        let picker = DatePicker(
-                            "Proposed date",
-                            selection: Binding(
-                                get: { date }, set: { draft.dates[selected.id] = Calendar.current.startOfDay(for: $0) }),
-                            displayedComponents: .date)
-                        ViewThatFits(in: .horizontal) {
-                            picker.fixedSize()
-                            picker.labelsHidden()
-                        }
+                        DockDateField(
+                            label: "Proposed date",
+                            date: Binding(
+                                get: { date }, set: { draft.dates[selected.id] = Calendar.current.startOfDay(for: $0) })
+                        )
                         Button("Clear date") { draft.dates[selected.id] = nil }
                     } else {
                         DockIcon(.calendarBlank, size: 20, color: Color.dockSecondaryText)
@@ -312,10 +308,12 @@ struct RoadmapTrace: View {
                 Text("Click or drag across a row to propose a day.").foregroundStyle(Color.dockSecondaryText)
             } else {
                 HStack(spacing: 6) {
-                    Picker("Depends on", selection: $predecessor) {
-                        Text("Choose prerequisite").tag("")
-                        ForEach(map.ordered) { task in Text("\(task.title) [\(task.id)]").tag(task.id) }
-                    }.labelsHidden().frame(maxWidth: .infinity)
+                    DockOptionPicker(
+                        selection: $predecessor,
+                        options: [(value: "", title: "Choose prerequisite")]
+                            + map.ordered.map { (value: $0.id, title: "\($0.title) [\($0.id)]") },
+                        maxTitleWidth: 180
+                    ).accessibilityLabel("Depends on").frame(maxWidth: .infinity, alignment: .leading)
                     Button("Propose link") {
                         if draft.add(from: predecessor, to: selected.id, in: map) { predecessor = "" }
                     }.disabled(issue != nil)

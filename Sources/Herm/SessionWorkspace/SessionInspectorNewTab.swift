@@ -6,6 +6,7 @@ extension SessionInspector {
         case terminal = "Terminal"
         case files = "Files"
         case artifacts = "Artifacts"
+        case workflows = "Workflows"
         case design = "Design"
         case changes = "Source Control"
         case browser = "Browser"
@@ -20,7 +21,8 @@ extension SessionInspector {
 
         /// Opened on demand from the tab picker or a tab request.
         var isOnDemand: Bool {
-            self == .agentScreen || self == .design || self == .iosSimulator || self == .androidEmulator || isWorkspace
+            self == .workflows || self == .agentScreen || self == .design || self == .iosSimulator
+                || self == .androidEmulator || isWorkspace
         }
         /// Session surfaces the host renders (Talk, PRs, Issues).
         var isWorkspace: Bool { self == .talk || self == .pullRequests || self == .issues }
@@ -120,6 +122,7 @@ extension SessionInspector {
             switch self {
             case .timeline: .chartBarHorizontal
             case .artifacts: .files
+            case .workflows: .flowArrow
             case .design: .palette
             case .files: .folder
             case .changes: .gitBranch
@@ -198,6 +201,7 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
         (.section(.issues), "Browse this repository’s issues"),
         (.section(.diff), "Review the attached diff"),
         (.section(.github), "Follow the linked pull request or issue"),
+        (.section(.workflows), "Build or reuse a chat workflow"),
         (.section(.artifacts), "Explore this session’s outputs"),
         (.section(.timeline), "Inspect session activity"),
         (.section(.agentScreen), "Watch the agent’s desktop or take control"),

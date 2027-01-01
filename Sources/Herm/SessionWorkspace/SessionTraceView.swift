@@ -472,7 +472,7 @@ struct SessionTraceCanvas: View {
                 if let selectedRowID, rows.contains(where: { $0.id == selectedRowID && $0.failed }) {
                     Button("Trace failure") { inspectingFailure = true }
                         .buttonStyle(.dockSecondary)
-                        .popover(isPresented: $inspectingFailure) {
+                        .dockPopover(isPresented: $inspectingFailure) {
                             failurePath(selectedRowID).frame(width: 360, height: 260).dockMenuSurface()
                         }
                         .onChange(of: selectedRowID) { _, _ in inspectingFailure = false }

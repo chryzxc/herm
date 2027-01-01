@@ -63,6 +63,7 @@ struct MoASettingsView: View {
                     .dockHoverInset()
                 }
                 .buttonStyle(.dockLink)
+                .dockEdgeAligned()
                 .fixedSize()
             } else {
                 Text(preset).dockFont(.body, weight: .medium).foregroundStyle(Color.dockPrimaryText)

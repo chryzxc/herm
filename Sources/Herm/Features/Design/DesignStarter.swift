@@ -46,14 +46,14 @@ struct DesignStarter: View {
                     }
                 }
             }.fixedSize(horizontal: false, vertical: true)
-            Menu {
+            DockMenu {
                 ForEach(DesignFormat.allCases, id: \.self) { format in
                     Button(format.rawValue + " · " + format.dimensions) { workspace.addBoard(format: format) }
                 }
             } label: {
                 DockIconLabel("Add artboard", icon: .plus)
             }
-            .menuStyle(.borderlessButton).fixedSize()
+            .fixedSize()
         }.disabled(!workspace.editable)
     }
 

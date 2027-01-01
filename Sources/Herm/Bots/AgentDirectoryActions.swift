@@ -135,7 +135,7 @@ struct AgentFacesMenu: View {
         .disabled(isGeneratingFaces)
         .help("More agent actions")
         .accessibilityLabel("More agent actions")
-        .confirmationDialog(
+        .dockConfirmation(
             "Regenerate all Herm faces?",
             isPresented: Binding(get: { faceReplacement != nil }, set: { if !$0 { faceReplacement = nil } }),
             presenting: faceReplacement
@@ -155,7 +155,7 @@ struct AgentFacesMenu: View {
                         : " Accessories will be removed from their live faces too.")
             )
         }
-        .alert(
+        .dockAlert(
             "Generate Herm Faces",
             isPresented: Binding(
                 get: { faceGenerationResult != nil }, set: { if !$0 { faceGenerationResult = nil } })

@@ -622,7 +622,7 @@ struct EdgeTaskPreview: View {
                     .transition(DockMotion.reveal(from: .top, reduceMotion: reduceMotion))
                 }
             }
-            .contextMenu {
+            .dockContextMenu {
                 if task.phase == .working, task.gatewayID == nil, let steer {
                     Button("Steer a live subagent…", icon: .steeringWheel) { steer(task) }
                 }

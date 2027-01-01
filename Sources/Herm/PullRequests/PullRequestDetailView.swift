@@ -105,7 +105,7 @@ struct PullRequestDetailView: View {
                 inspectedActivityID = nil
                 mutationCoordinator.cancel()
             }
-            .confirmationDialog(
+            .dockConfirmation(
                 "Confirm GitHub change?",
                 isPresented: Binding(
                     get: { mutationCoordinator.pending != nil },

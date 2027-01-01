@@ -23,7 +23,7 @@ struct BrowserReviewTray: View {
                         BrowserReviewEditor(pins: pins, host: host, model: model)
                     }
             }
-            .alert(
+            .dockAlert(
                 "Leave this page?",
                 isPresented: Binding(
                     get: { pins.pendingNavigation != nil }, set: { if !$0 { pins.pendingNavigation = nil } }),

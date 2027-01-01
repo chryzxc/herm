@@ -114,7 +114,7 @@ struct GatewayConnectionSettingsView: View {
         }
         .onChange(of: model.draft.remoteURL) { _, _ in Task { await model.refreshAuthentication() } }
         .onChange(of: model.draft.mode) { _, _ in Task { await model.refreshAuthentication() } }
-        .confirmationDialog("Save main gateway and restart Herm?", isPresented: $confirmsRestart) {
+        .dockConfirmation("Save main gateway and restart Herm?", isPresented: $confirmsRestart) {
             Button("Save main gateway and restart", role: .destructive) {
                 Task { if await model.save() { onRestart() } }
             }
@@ -124,7 +124,7 @@ struct GatewayConnectionSettingsView: View {
                 "Herm will reopen with these settings as its main gateway. Enabled gateways will reconnect. Unsaved chat drafts will be cleared."
             )
         }
-        .confirmationDialog("Use Local and keep this gateway?", isPresented: $confirmsLocalAlongside) {
+        .dockConfirmation("Use Local and keep this gateway?", isPresented: $confirmsLocalAlongside) {
             Button("Use Local and restart Herm") {
                 Task { if await model.save(target: .localAndAlongside) { onRestart() } }
             }
@@ -134,7 +134,7 @@ struct GatewayConnectionSettingsView: View {
                 "Herm will restart with Local as the main gateway and keep your saved remote connection. Both will connect whenever Herm opens. Unsaved draft text will be cleared."
             )
         }
-        .confirmationDialog("Remove this saved connection?", isPresented: $confirmsRemoval) {
+        .dockConfirmation("Remove this saved connection?", isPresented: $confirmsRemoval) {
             Button("Remove saved connection", role: .destructive) {
                 model.removeSavedConnection()
             }
@@ -146,13 +146,13 @@ struct GatewayConnectionSettingsView: View {
                 Text("Herm will forget this gateway’s settings. Its chats stay on the gateway.")
             }
         }
-        .confirmationDialog("Disable this gateway?", isPresented: $confirmsDisable) {
+        .dockConfirmation("Disable this gateway?", isPresented: $confirmsDisable) {
             Button("Disable gateway", role: .destructive) { model.setEnabled(false) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This can interrupt running chats. The gateway's settings and saved chats are kept.")
         }
-        .confirmationDialog("Make this the main gateway?", isPresented: $confirmsMakeMain) {
+        .dockConfirmation("Make this the main gateway?", isPresented: $confirmsMakeMain) {
             Button("Make main and restart Herm") { if model.makeMain() { onRestart() } }
             Button("Cancel", role: .cancel) {}
         } message: {

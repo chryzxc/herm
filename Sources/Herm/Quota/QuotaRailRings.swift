@@ -233,7 +233,7 @@ private struct QuotaRailIndicator: View {
         .frame(width: 38, height: 38)
         .contentShape(Rectangle())
         .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.2), value: ring.isActive)
-        .contextMenu {
+        .dockContextMenu {
             Toggle("Show percentage used", isOn: $used)
             Divider()
             Button("Move up", icon: .arrowUp) { onMove(-1) }.disabled(!canMoveUp)

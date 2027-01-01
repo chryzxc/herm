@@ -492,6 +492,7 @@ struct OfficeDeskView: View {
                     Label(eventFilter?.filterTitle ?? "All events", icon: .funnel)
                         .dockHoverInset()
                 }
+                .dockEdgeAligned()
             }
             .dockPadding(14)
             replayBar

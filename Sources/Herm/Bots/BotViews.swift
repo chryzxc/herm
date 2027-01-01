@@ -46,6 +46,11 @@ final class BotCreationDraft: ObservableObject {
             && !isSettingModel
     }
 
+    func rereadModels(_ model: BotModeModel) async {
+        let choices = await model.newBotModelOptions(cloneFrom: cloneFrom)
+        if !Task.isCancelled, !choices.isEmpty { modelChoices = choices }
+    }
+
     func loadModels(_ model: BotModeModel) async {
         modelChoices = await model.newBotModelOptions(cloneFrom: cloneFrom)
         let offered = { (ref: BotRuntimeConfig.ModelRef) in
@@ -170,9 +175,12 @@ struct BotCreationFields: View {
                 ModalNote(text: error, icon: .warning, tone: .dockWarning)
             }
         }
-        .task(id: draft.cloneFrom) { await draft.loadModels(model) }
+        .task(id: draft.cloneFrom) {
+            await draft.loadModels(model)
+            await ModelCatalogReread.run { await draft.rereadModels(model) }
+        }
         .onDisappear { model.botCreationError = nil }
-        .alert(
+        .dockAlert(
             "Confirm Model",
             isPresented: Binding(
                 get: { draft.modelConfirmation != nil }, set: { if !$0 { draft.modelConfirmation = nil } })

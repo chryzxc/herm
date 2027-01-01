@@ -175,7 +175,7 @@ struct EdgeDigestView: View {
             }.dockFont(.body, weight: .medium).dockPadding(10)
         }
         .foregroundStyle(Color.dockPrimaryText)
-        .confirmationDialog(
+        .dockConfirmation(
             "Remove this update from the digest?",
             isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
             presenting: removal
@@ -185,7 +185,7 @@ struct EdgeDigestView: View {
         } message: { entry in
             Text("\(entry.kind.title) · \(entry.createdAt.formatted()). The source stays unchanged.")
         }
-        .confirmationDialog("Clear this digest?", isPresented: $confirmsClear) {
+        .dockConfirmation("Clear this digest?", isPresented: $confirmsClear) {
             Button("Clear digest", role: .destructive) { coordinator.clearDigest() }
             Button("Cancel", role: .cancel) {}
         } message: {

@@ -134,10 +134,10 @@ struct GroupChatSidebarRow: View {
         .dockTapAction(perform: onOpen)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .overlay { DockRowContextMenu(hovering: isHovered) { actions } }
-        .sheet(isPresented: $isEditing) {
+        .dockSheet(isPresented: $isEditing) {
             EditGroupChatSheet(store: store, botMode: botMode, room: room)
         }
-        .confirmationDialog("Disband \(room.name)?", isPresented: $isConfirmingDisband) {
+        .dockConfirmation("Disband \(room.name)?", isPresented: $isConfirmingDisband) {
             Button("Disband", role: .destructive) { Task { await store.disband(room.id) } }
         } message: {
             Text("This stops any running turns and permanently removes the room.")
@@ -1043,10 +1043,10 @@ struct GroupChatView: View {
             await store.watchRoom(roomID)
         }
         .dockSheet(item: $previewImage) { ChatImagePreviewModal(image: $0.image) }
-        .sheet(isPresented: $isEditing) {
+        .dockSheet(isPresented: $isEditing) {
             if let room { EditGroupChatSheet(store: store, botMode: botMode, room: room) }
         }
-        .confirmationDialog("Disband \(room?.name ?? "this group")?", isPresented: $isConfirmingDisband) {
+        .dockConfirmation("Disband \(room?.name ?? "this group")?", isPresented: $isConfirmingDisband) {
             Button("Disband", role: .destructive) {
                 Task {
                     await store.disband(roomID)

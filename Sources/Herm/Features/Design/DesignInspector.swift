@@ -94,7 +94,7 @@ struct DesignSurface: View {
             guard visible, let source = note.object as? DockModel, source === workspace.model else { return }
             Task { await workspace.refresh(live: !workspace.saving) }
         }
-        .sheet(isPresented: $sheet) {
+        .dockSheet(isPresented: $sheet) {
             fullPage.frame(minWidth: 640, minHeight: 460).modifier(ReviewSheetContext())
         }
     }
@@ -162,9 +162,9 @@ struct DesignSurface: View {
     private var toolbar: some View {
         HStack(spacing: 0) {
             DockFloatingToolbar {
-                Menu {
+                DockMenu {
                     Button("Artboard", action: workspace.addBoard)
-                    Menu("Artboard presets") {
+                    DockMenu("Artboard presets") {
                         ForEach(DesignFormat.allCases, id: \.self) { format in
                             Button(format.rawValue + " · " + format.dimensions) { workspace.addBoard(format: format) }
                         }
@@ -186,7 +186,7 @@ struct DesignSurface: View {
                         DockIconLabel("Add", icon: .plus).dockToolInset()
                     }
                 }
-                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Add").disabled(!workspace.editable)
+                .fixedSize().accessibilityLabel("Add").disabled(!workspace.editable)
                 DockToolDivider()
                 DockIconButton(icon: .arrowCounterClockwise, label: "Undo (⌘Z)", hasBackground: false, style: style) {
                     workspace.history(.undo)

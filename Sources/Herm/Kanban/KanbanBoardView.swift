@@ -983,7 +983,7 @@ struct GatewayKanbanBoard: View {
             verifiedTaskRoutes: verified
         )
         .equatable()
-        .confirmationDialog("Delete this Kanban task?", isPresented: $isConfirmingDelete, presenting: pendingDelete) {
+        .dockConfirmation("Delete this Kanban task?", isPresented: $isConfirmingDelete, presenting: pendingDelete) {
             request in
             Button("Delete task", role: .destructive) {
                 request.destination(in: sources)?.updateKanbanTask(request.task, action: .delete, scoped: true)

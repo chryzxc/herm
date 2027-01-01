@@ -447,6 +447,7 @@ struct SessionPullRequestRail: View {
             let workspace = repositoryPath
             var loader = SessionPlans.Loader()
             var lastRevision: UInt64?
+            var delay = WorkspaceRefreshDelay(seconds: 2, maximum: 8)
             while !Task.isCancelled {
                 let revision = model.messagesRevision
                 let texts = lastRevision == revision ? nil : model.messages.map(\.text)
@@ -466,8 +467,9 @@ struct SessionPullRequestRail: View {
                 guard !Task.isCancelled, model.navigationSessionID == id else { return }
                 loader = updated
                 lastRevision = revision
-                if plans?.sessionID != id || plans?.plans != found { plans = (id, found) }
-                try? await Task.sleep(for: .seconds(2), tolerance: .milliseconds(250))
+                let changed = plans?.sessionID != id || plans?.plans != found
+                if changed { plans = (id, found) }
+                try? await Task.sleep(for: delay.next(changed: changed || texts != nil), tolerance: .milliseconds(250))
             }
         }
         .task(id: hostVisible ? workflow.changes : nil) {
@@ -477,7 +479,7 @@ struct SessionPullRequestRail: View {
             lineSummary = lines
             lineSnapshot = snapshot
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Restore Session Checkpoint?",
             // The rail only begins a restore on confirm, so dismissing has nothing to cancel.
             isPresented: Binding(get: { checkpointForRestore != nil }, set: { if !$0 { checkpointForRestore = nil } })

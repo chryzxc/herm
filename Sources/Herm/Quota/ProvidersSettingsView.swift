@@ -123,7 +123,7 @@ struct ProvidersSettingsView: View {
             item in
             AddPoolAccountSheet(control: control, initialProvider: item.id, onAdded: { load() })
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Disconnect \(confirmingDisconnect?.row.name ?? "provider")?",
             isPresented: Binding(get: { confirmingDisconnect != nil }, set: { if !$0 { confirmingDisconnect = nil } }),
             presenting: confirmingDisconnect

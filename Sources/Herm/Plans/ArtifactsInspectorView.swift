@@ -488,7 +488,7 @@ struct ArtifactsInspectorView: View {
             isBrowserFocused = true
             showsNarrowDetail = true
         }
-        .contextMenu { artifactContextActions(record) }
+        .dockContextMenu { artifactContextActions(record) }
         .help(record.value)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(record.label), \(record.origin.rawValue.lowercased()) in \(record.sessionTitle)")

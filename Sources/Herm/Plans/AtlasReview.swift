@@ -126,10 +126,17 @@ extension AtlasWorkspace {
                         DockTabBar(options: AtlasLayout.allCases, selection: $review.layout, title: { $0.rawValue })
                             .disabled(!review.pins.isEmpty)
                         if review.layout != .columns {
-                            Slider(value: $review.fraction, in: 0...1).frame(width: 110)
+                            DockSlider(
+                                value: Binding(
+                                    get: { Double(review.fraction) }, set: { review.fraction = CGFloat($0) }),
+                                range: 0...1
+                            ).frame(width: 110)
                                 .accessibilityLabel("Second layer")
                         }
-                        Slider(value: $review.zoom, in: 1...3).frame(width: 90).accessibilityLabel("Shared zoom")
+                        DockSlider(
+                            value: Binding(get: { Double(review.zoom) }, set: { review.zoom = CGFloat($0) }),
+                            range: 1...3
+                        ).frame(width: 90).accessibilityLabel("Shared zoom")
                         Button("Draft revision") { prepareDraft(revision: true) }.buttonStyle(.dockPrimary)
                     }
                 }

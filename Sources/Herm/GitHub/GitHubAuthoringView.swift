@@ -123,10 +123,10 @@ struct GitHubAuthoringMenu<AdditionalActions: View>: View {
                 onChanged()
             }
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Change issue \(reference.title)?",
             isPresented: Binding(get: { pendingState != nil }, set: { if !$0 { pendingState = nil } }),
-            titleVisibility: .visible, presenting: pendingState
+            presenting: pendingState
         ) { requested in
             Button(requested == "open" ? "Reopen issue" : "Close issue") {
                 pendingState = nil
@@ -153,7 +153,8 @@ struct GitHubAuthoringMenu<AdditionalActions: View>: View {
                     ? "Reopen this issue on GitHub."
                     : "Close this issue as \(requested.replacingOccurrences(of: "_", with: " ")).")
         }
-        .alert("GitHub change failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        .dockAlert("GitHub change failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } }))
+        {
             Button("OK") { error = nil }
         } message: {
             Text(error ?? "")
@@ -289,8 +290,8 @@ struct GitHubItemEditor: View {
             }
         }
         .task(id: repositoryName) { await loadBranches() }
-        .confirmationDialog(
-            "\(action) on \(repository?.id ?? "GitHub")?", isPresented: $confirm, titleVisibility: .visible
+        .dockConfirmation(
+            "\(action) on \(repository?.id ?? "GitHub")?", isPresented: $confirm
         ) {
             Button(action) { Task { await save() } }
             Button("Cancel", role: .cancel) {}

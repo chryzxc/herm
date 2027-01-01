@@ -49,14 +49,20 @@ struct BotProfileEditorSheet: View {
         Group {
             if isEmbedded { embedded } else { modal }
         }
-        .task { await load() }
+        .task {
+            await load()
+            await ModelCatalogReread.run {
+                let choices = await model.modelOptions(for: bot)
+                if !Task.isCancelled, !choices.isEmpty { modelChoices = choices }
+            }
+        }
         .task(id: avatarImportURL) { await importAvatar() }
         .dockSheet(isPresented: $showsIntegrationSetup) {
             if let client = model.integrationClient {
                 WorkflowIntegrationView(destination: IntegrationDestination(profileID: bot.id), client: client)
             }
         }
-        .alert(
+        .dockAlert(
             "Confirm Model",
             isPresented: Binding(get: { pendingConfirmMessage != nil }, set: { if !$0 { pendingConfirmMessage = nil } })
         ) {

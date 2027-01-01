@@ -107,7 +107,7 @@ struct GatewayAPIServerSetupSheet: View {
         }
         .task { await model.load(profileID: nil) }
         .interactiveDismissDisabled(model.busy)
-        .confirmationDialog("\(startAction ?? "Restart gateway") on \(target.name)?", isPresented: $confirmedRestart) {
+        .dockConfirmation("\(startAction ?? "Restart gateway") on \(target.name)?", isPresented: $confirmedRestart) {
             if let startAction {
                 Button(startAction) {
                     Task {

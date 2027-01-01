@@ -19,6 +19,7 @@ struct BotDirectoryOrder {
     let gateway: String
     let canReorder: Bool
     private(set) var root: [Entry]
+    private let rootByID: [String: Entry]
     private(set) var siblings: [String: [String]]
     /// Latest activity per top-level entry, for merging several gateways by date.
     let activity: [String: Date]
@@ -59,6 +60,7 @@ struct BotDirectoryOrder {
             }
         }
         root = ordered(folders + sections.loose.map(Entry.item), parent: nil, activity: activity)
+        rootByID = Dictionary(root.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.activity =
             sort == .date ? Dictionary(root.map { ($0.id, activity($0)) }, uniquingKeysWith: { a, _ in a }) : [:]
         children[""] = root.map(\.id)
@@ -68,9 +70,8 @@ struct BotDirectoryOrder {
 
     /// The same directory showing only `ids` at the top level, in that order: one run of a mixed list.
     func restricted(to ids: [String]) -> BotDirectoryOrder {
-        let lookup = Dictionary(root.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var copy = self
-        copy.root = ids.compactMap { lookup[$0] }
+        copy.root = ids.compactMap { rootByID[$0] }
         copy.siblings[""] = copy.root.map(\.id)
         return copy
     }

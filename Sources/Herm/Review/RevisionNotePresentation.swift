@@ -150,8 +150,7 @@ struct RevisionNoteList: View {
                         set: { if $0 { store.selected.insert(note.id) } else { store.selected.remove(note.id) } }
                     )
                 ).disabled((note.disposition ?? .open) != .open)
-                Picker(
-                    "Status",
+                DockOptionPicker(
                     selection: Binding(
                         get: { note.disposition ?? .open },
                         set: { value in
@@ -159,10 +158,9 @@ struct RevisionNoteList: View {
                             store.notes[index].disposition = value
                             store.selected.remove(note.id)
                         }
-                    )
-                ) {
-                    ForEach(RevisionDisposition.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                }.labelsHidden()
+                    ),
+                    options: RevisionDisposition.allCases.map { (value: $0, title: $0.rawValue.capitalized) }
+                ).accessibilityLabel("Status")
                 Button("Locate") { locate?(note) }.buttonStyle(.dockSecondary)
             }
             if store.isStale(note) {

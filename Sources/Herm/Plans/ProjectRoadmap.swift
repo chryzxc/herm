@@ -77,9 +77,9 @@ struct ProjectRoadmap: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
-                navigation.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
-                navigation.pickerStyle(.menu)
-            }
+                DockSegmentedPicker(selection: $layout, options: layouts).fixedSize(horizontal: true, vertical: false)
+                DockOptionPicker(selection: $layout, options: layouts)
+            }.accessibilityLabel("Roadmap view")
             if let node = selected.flatMap({ map.node($0) }) ?? map.ordered.first {
                 if layout == .graph || layout == .schedule {
                     RoadmapTrace(map: map, draft: $draft, selected: node, timeline: layout == .schedule) {
@@ -106,11 +106,7 @@ struct ProjectRoadmap: View {
         .animation(DockMotion.animation(reduceMotion: reduceMotion), value: layout)
     }
 
-    private var navigation: some View {
-        Picker("Roadmap view", selection: $layout) {
-            ForEach(Layout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.labelsHidden()
-    }
+    private var layouts: [(value: Layout, title: String)] { Layout.allCases.map { ($0, $0.rawValue) } }
 }
 
 private struct RoadmapRows: View {

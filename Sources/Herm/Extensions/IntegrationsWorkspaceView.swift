@@ -36,7 +36,7 @@ struct IntegrationsWorkspaceView: View {
             state.profiles = profiles
         }
         .onDisappear { state.close() }
-        .confirmationDialog("Discard unsaved integration changes?", isPresented: $state.showsLeaveConfirmation) {
+        .dockConfirmation("Discard unsaved integration changes?", isPresented: $state.showsLeaveConfirmation) {
             Button("Keep editing", role: .cancel) { state.keepEditing() }
             Button("Discard changes", role: .destructive) { state.discardAndLeave() }
         } message: {

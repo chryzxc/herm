@@ -19,28 +19,37 @@ struct AtlasHeader: View {
         ViewThatFits(in: .horizontal) {
             HStack {
                 DockTabBar(options: AtlasPage.allCases, selection: $page, title: { $0.rawValue })
-                library.frame(width: 190)
+                library
                 Spacer(minLength: 4)
                 actions
             }
             HStack {
-                Picker("Page", selection: $page) {
-                    ForEach(AtlasPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.labelsHidden().frame(width: 98)
+                DockOptionPicker(
+                    selection: $page, options: AtlasPage.allCases.map { (value: $0, title: $0.rawValue) }
+                ).accessibilityLabel("Page")
                 Spacer(minLength: 4)
-                Menu("Board") {
-                    library
-                    actions
+                DockMenu(outlined: true) {
+                    DockMenuSection("Library") {
+                        DockMenuChoices(selection: $project) {
+                            ForEach(libraries, id: \.value) { DockMenuOption($0.title, value: $0.value) }
+                        }
+                    }
+                    Divider()
+                    Button("Clear selection (\(count))", action: clear).disabled(count == 0)
+                    Button("New draft", action: draft).disabled(count == 0)
+                } label: {
+                    DockMenuLabel("Board")
                 }.fixedSize()
             }
         }.padding(.horizontal, 12).padding(.bottom, 8)
     }
 
+    private var libraries: [(value: String, title: String)] {
+        [(value: "", title: "All projects")] + projects.map { (value: $0, title: $0) }
+    }
+
     private var library: some View {
-        Picker("Library", selection: $project) {
-            Text("All projects").tag("")
-            ForEach(projects, id: \.self) { Text($0).tag($0) }
-        }
+        DockOptionPicker(selection: $project, options: libraries, maxTitleWidth: 150).accessibilityLabel("Library")
     }
 
     @ViewBuilder private var actions: some View {

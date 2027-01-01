@@ -231,7 +231,7 @@ struct SessionFilesView: View {
         .accessibilityLabel(
             entry.isDirectory ? "\(isExpanded ? "Collapse" : "Expand") \(entry.path)" : "Open \(entry.path)"
         )
-        .contextMenu { contextMenu(for: entry) }
+        .dockContextMenu { contextMenu(for: entry) }
     }
 
     private func indentGuides(depth: Int) -> some View {

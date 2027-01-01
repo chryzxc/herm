@@ -331,7 +331,7 @@ private struct HermesAgentUpdateControls: View {
             case .updateFailed(let reason): agentUpdateFailedContent(reason)
             }
         }
-        .confirmationDialog("Update Hermes Agent?", isPresented: $isShowingAgentUpdateConfirmation) {
+        .dockConfirmation("Update Hermes Agent?", isPresented: $isShowingAgentUpdateConfirmation) {
             Button("Update Hermes Agent") {
                 guard agentUpdateService.canStartUpdate else { return }
                 isAgentUpdateOutputExpanded = false
@@ -486,7 +486,7 @@ private struct HermesAgentUpdateControls: View {
                     .dockFont(.body, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
                 Spacer()
-                TimelineView(.dockMotion(rate: 1)) { context in
+                DockMotionTimeline(rate: 1) { context in
                     Text(agentUpdateElapsedText(until: context.date))
                         .dockFont(.machineMetadata).monospacedDigit()
                         .foregroundStyle(Color.dockMetadataText)
@@ -575,6 +575,7 @@ private struct HermesAgentUpdateControls: View {
                 .dockHoverInset()
             }
             .buttonStyle(.dockHover)
+            .dockEdgeAligned()
 
             if isAgentUpdateOutputExpanded {
                 ScrollView {

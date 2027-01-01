@@ -46,22 +46,11 @@ struct VoiceRecognitionSettings: View {
                 detail: status.lastRoute.map { "Last used: \($0.label)." }
                     ?? "Automatic prefers Apple’s newer model when ready. Notch audio stays on this Mac."
             ) {
-                Picker("Recognizer", selection: $engine) {
-                    ForEach(VoiceRecognitionPreference.Engine.allCases, id: \.rawValue) { choice in
-                        Text(choice.title).tag(choice.rawValue)
-                    }
-                }
-                .labelsHidden()
+                enginePicker
             }
             Divider().overlay(Color.dockBorderLight)
             SettingsPreferenceRow(title: "Speech language", detail: languageDetail) {
-                Picker("Speech language", selection: $localeID) {
-                    Text("Match this Mac").tag("")
-                    ForEach(locales, id: \.identifier) { locale in
-                        Text(VoiceRecognitionPreference.localeTitle(locale)).tag(locale.identifier)
-                    }
-                }
-                .labelsHidden()
+                localePicker
                 retryButton
             }
             Divider().overlay(Color.dockBorderLight)
@@ -69,26 +58,34 @@ struct VoiceRecognitionSettings: View {
         }
     }
 
+    private var enginePicker: some View {
+        DockOptionPicker(
+            placeholder: preference.engine.title, selection: $engine,
+            options: VoiceRecognitionPreference.Engine.allCases.map { ($0.rawValue, $0.title) },
+            maxTitleWidth: 150
+        )
+        .accessibilityLabel("Recognizer")
+    }
+
+    private var localePicker: some View {
+        DockOptionPicker(
+            placeholder: localeID.isEmpty
+                ? "Match this Mac" : VoiceRecognitionPreference.localeTitle(preference.locale),
+            selection: $localeID,
+            options: [("", "Match this Mac")]
+                + locales.map { ($0.identifier, VoiceRecognitionPreference.localeTitle($0)) },
+            maxTitleWidth: 150
+        )
+        .accessibilityLabel("Speech language")
+    }
+
     private var quickRows: some View {
         VStack(alignment: .leading, spacing: 8) {
             VoiceQuickRow(title: "Recognizer") {
-                DockOptionPicker(
-                    placeholder: preference.engine.title, selection: $engine,
-                    options: VoiceRecognitionPreference.Engine.allCases.map { ($0.rawValue, $0.title) },
-                    maxTitleWidth: 150
-                )
-                .accessibilityLabel("Recognizer")
+                enginePicker
             }
             VoiceQuickRow(title: "Speech language") {
-                DockOptionPicker(
-                    placeholder: localeID.isEmpty
-                        ? "Match this Mac" : VoiceRecognitionPreference.localeTitle(preference.locale),
-                    selection: $localeID,
-                    options: [("", "Match this Mac")]
-                        + locales.map { ($0.identifier, VoiceRecognitionPreference.localeTitle($0)) },
-                    maxTitleWidth: 150
-                )
-                .accessibilityLabel("Speech language")
+                localePicker
             }
             if preference.engine == .automatic {
                 HStack(spacing: DockSpacing.control) {

@@ -40,6 +40,7 @@ struct SessionInspector: View {
     var workspaceSections: [Section] = []
     var workspaceContent: (Section) -> AnyView = { _ in AnyView(EmptyView()) }
     /// The workspace tab now showing, or nil when none is.
+    var openWorkflowBoard: (KanbanTaskSummary?) -> Void = { _ in }
     var onWorkspaceSection: (Section?) -> Void = { _ in }
     /// Voice is live; Talk is never persisted, so a remount (leaving full
     /// voice mode) must keep it open instead of ending the conversation.
@@ -351,7 +352,7 @@ struct SessionInspector: View {
                 self.reopenMonitor = nil
             }
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Close this terminal group?",
             isPresented: Binding(get: { closingExtra != nil }, set: { if !$0 { closingExtra = nil } })
         ) {
@@ -363,13 +364,13 @@ struct SessionInspector: View {
         } message: {
             Text("The foreground commands will stop. Other terminal groups stay open.")
         }
-        .confirmationDialog("Close the terminal?", isPresented: $closingTerminal) {
+        .dockConfirmation("Close the terminal?", isPresented: $closingTerminal) {
             Button("Close terminals", role: .destructive) { finishClose(.terminal) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The foreground commands will stop. Other terminal groups stay open.")
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Close this browser tab?",
             isPresented: Binding(get: { closingReview != nil }, set: { if !$0 { closingReview = nil } }),
             presenting: closingReview
@@ -789,6 +790,7 @@ struct SessionInspector: View {
                 terminal: isSSHTerminal || model.sharesMacWorkspace
                     || (folderScope != nil && terminalScope.map { $0 == checkedTerminal } == true),
                 screen: model.gateway?.desktopBase != nil && model.workflowSession != nil)
+                + (model.secondaryGatewaySettings == nil ? [.workflows] : [])
         }
         // Source Control needs the session's linked project, like Pull Requests and Issues.
         return Section.allCases.filter {
@@ -1419,6 +1421,9 @@ struct SessionInspector: View {
             } else {
                 Text("Design is available in local chats.").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
             }
+        case .workflows:
+            ChatWorkflowInspector(model: model, control: control, botMode: botMode, openBoard: openWorkflowBoard)
+                .id(WorkspaceIdentity.session(model))
         case .artifacts:
             ArtifactsInspectorView(
                 model: model, presentation: .page,
@@ -1565,6 +1570,7 @@ struct SessionInspector: View {
                             .dockHoverInset()
                         }
                         .buttonStyle(.dockHover)
+                        .dockEdgeAligned()
                         .disabled(isSwitchingBranch || workflow.branches.isEmpty)
                         .frame(maxWidth: .infinity, alignment: .leading)
 

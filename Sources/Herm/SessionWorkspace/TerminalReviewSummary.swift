@@ -56,7 +56,7 @@ struct TerminalReviewSummary: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .contextMenu {
+        .dockContextMenu {
             Button("Copy command") { copy(block.command) }
             if !block.output.isEmpty { Button("Copy output") { copy(block.output) } }
             Button("Copy block") { copy(block.copyText) }

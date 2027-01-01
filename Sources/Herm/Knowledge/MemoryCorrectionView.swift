@@ -50,7 +50,7 @@ struct MemoryCorrectionView: View {
                 content = ""
                 selected = nil
             }
-            .confirmationDialog(
+            .dockConfirmation(
                 "\(confirmation ?? "Change") memory entry?",
                 isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })
             ) {
