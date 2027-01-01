@@ -124,8 +124,8 @@ struct DockLayerMotionTests {
             if let motion = view as? DockLayerMotionView, case .botToolRing = motion.spec?.kind { return [motion] }
             return view.subviews.flatMap { rings(in: $0) }
         }
-        func workingAvatar(in view: NSView) -> BotNotchFaceMotion.Host? {
-            view as? BotNotchFaceMotion.Host ?? view.subviews.lazy.compactMap { workingAvatar(in: $0) }.first
+        func workingAvatar(in view: NSView) -> BotFaceHostView? {
+            view as? BotFaceHostView ?? view.subviews.lazy.compactMap { workingAvatar(in: $0) }.first
         }
         let host = NSHostingView(rootView: root(visible: true))
         let window = NSWindow(

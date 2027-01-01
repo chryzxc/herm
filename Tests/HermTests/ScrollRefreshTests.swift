@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import Testing
@@ -82,6 +83,18 @@ struct CallbackGapSummaryTests {
 @MainActor
 @Suite(.serialized)
 struct ScrollRedrawHoldTests {
+    @Test func otherWindowsNeitherDelayNorReleaseAScrollingWindow() {
+        let first = NSWindow()
+        let second = NSWindow()
+        defer { reset() }
+        DockScrollActivity.recordScroll(in: first, at: 10)
+        #expect(DockScrollActivity.remainingRedrawHold(in: second, at: 10) == 0)
+        DockScrollActivity.recordPress(in: second, at: 10)
+        #expect(DockScrollActivity.remainingRedrawHold(in: first, at: 10) > 0)
+        DockScrollActivity.recordPress(in: first, at: 10)
+        #expect(DockScrollActivity.remainingRedrawHold(in: first, at: 10) == 0)
+    }
+
     private func scroll() {
         DockScrollActivity.recordPress(at: -.infinity)
         DockScrollActivity.recordScroll(at: ProcessInfo.processInfo.systemUptime)

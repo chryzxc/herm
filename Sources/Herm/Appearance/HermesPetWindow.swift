@@ -420,6 +420,6 @@ private struct PetWindowContent: View {
             withAnimation(.easeOut(duration: 0.6)) { ring = 1 }
         }
         .onHover(perform: hover)
-        .contextMenu { Button("Attach to notch", action: recall).disabled(motion.attached) }
+        .dockContextMenu { Button("Attach to notch", action: recall).disabled(motion.attached) }
     }
 }

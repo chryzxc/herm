@@ -218,6 +218,7 @@ enum DockScrollActivity {
     private static var lastInputTimestamp: TimeInterval = -.infinity
     private static var lastPressTimestamp: TimeInterval = -.infinity
     private static let windowScrollTimestamps = NSMapTable<NSWindow, NSNumber>.weakToStrongObjects()
+    private static let windowPressTimestamps = NSMapTable<NSWindow, NSNumber>.weakToStrongObjects()
     private static let monitor: Any? = NSEvent.addLocalMonitorForEvents(
         matching: [
             .scrollWheel, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged,
@@ -225,14 +226,14 @@ enum DockScrollActivity {
         ]
     ) { event in
         let isScrollWheel = event.type == .scrollWheel
-        let windowNumber = isScrollWheel ? event.windowNumber : 0
+        let windowNumber = event.windowNumber
         MainActor.assumeIsolated {
             let now = ProcessInfo.processInfo.systemUptime
             lastInputTimestamp = now
             if isScrollWheel {
                 recordScroll(in: NSApp?.window(withWindowNumber: windowNumber), at: now)
             } else {
-                recordPress(at: now)
+                recordPress(in: NSApp?.window(withWindowNumber: windowNumber), at: now)
             }
         }
         return event
@@ -244,12 +245,19 @@ enum DockScrollActivity {
         HermPerformanceRecorder.mark("scrollWheel")
     }
 
-    static func recordPress(at timestamp: TimeInterval) { lastPressTimestamp = timestamp }
+    static func recordPress(in window: NSWindow? = nil, at timestamp: TimeInterval) {
+        lastPressTimestamp = timestamp
+        if let window { windowPressTimestamps.setObject(NSNumber(value: timestamp), forKey: window) }
+    }
 
     /// How long a redraw nobody asked for should wait. A recent click or key means
     /// the change is likely the reader's own, so it never waits behind momentum.
-    static func remainingRedrawHold(at timestamp: TimeInterval) -> TimeInterval {
+    static func remainingRedrawHold(in window: NSWindow? = nil, at timestamp: TimeInterval) -> TimeInterval {
         _ = monitor
+        if let window {
+            let press = windowPressTimestamps.object(forKey: window)?.doubleValue ?? -.infinity
+            return timestamp - press < 1 ? 0 : remainingSettle(in: window, at: timestamp)
+        }
         guard timestamp - lastPressTimestamp >= 1 else { return 0 }
         return max(0, lastScrollTimestamp + settleInterval - timestamp)
     }
@@ -296,19 +304,19 @@ final class DockScrollRedrawHold {
 
     init(limit: TimeInterval = 2) { self.limit = limit }
 
-    func run(_ update: @escaping @MainActor () -> Void) {
+    func run(in window: NSWindow? = nil, _ update: @escaping @MainActor () -> Void) {
         let start = ProcessInfo.processInfo.systemUptime
-        guard DockScrollActivity.remainingRedrawHold(at: start) > 0 else {
+        guard DockScrollActivity.remainingRedrawHold(in: window, at: start) > 0 else {
             pending?.cancel()
             pending = nil
             update()
             return
         }
         guard pending == nil else { return }
-        pending = Task { [limit] in
+        pending = Task { [limit, weak window] in
             while !Task.isCancelled {
                 let now = ProcessInfo.processInfo.systemUptime
-                let remaining = min(DockScrollActivity.remainingRedrawHold(at: now), start + limit - now)
+                let remaining = min(DockScrollActivity.remainingRedrawHold(in: window, at: now), start + limit - now)
                 guard remaining > 0 else { break }
                 do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
             }

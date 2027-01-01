@@ -7,6 +7,22 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct DockMotionTimelineTests {
+    @Test func mountedAgentsOutsideTheScrollViewportDoNotSubscribe() async throws {
+        guard #available(macOS 15.0, *) else { return }
+        _ = try await measure(
+            ScrollView {
+                VStack {
+                    DockMotionTimeline(rate: 6) { Face(date: $0.date) }.modifier(AgentRowMotion())
+                    Color.clear.frame(height: 600)
+                    DockMotionTimeline(rate: 8) { Face(date: $0.date) }.modifier(AgentRowMotion())
+                }
+            }, resetting: Counter()
+        ) {
+            #expect(DockMotionClock.shared.activeRates.contains(6))
+            #expect(!DockMotionClock.shared.activeRates.contains(8))
+        }
+    }
+
     /// The test process counts as hidden, so its clock drops to 1 Hz. The on-screen
     /// measurement is in docs/chat-performance.md.
     @Test func motionLaysTheWindowOutOncePerTickNotOncePerDisplayFrame() async throws {
@@ -42,6 +58,17 @@ struct DockMotionTimelineTests {
         #expect(!DockMotionClock.shared.activeRates.contains(9))
     }
 
+    /// A `TimelineView` in either label takes this from about 15 layouts to about 40.
+    @Test func elapsedLabelsAddNoLayoutPerOtherChange() async throws {
+        let layouts = try await measure(
+            VStack {
+                Ticker()
+                ResponseDurationLabel(startedAt: .now, finishedDuration: nil)
+                ConversationRoughElapsedTime(since: .now) { Text($0) }
+            }, resetting: Counter())
+        #expect(layouts <= 25, "\(layouts) layouts for 15 changes")
+    }
+
     /// Layout passes of the hosting view in one second.
     private func measure(
         _ view: some View, resetting ticks: Counter, whileVisible check: () -> Void = {}
@@ -66,6 +93,18 @@ struct DockMotionTimelineTests {
 }
 
 @MainActor private final class Counter { var count = 0 }
+
+private struct Ticker: View {
+    @State private var count = 0
+    var body: some View {
+        Text("\(count)").task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(66))
+                count += 1
+            }
+        }
+    }
+}
 
 private struct Face: View {
     let date: Date

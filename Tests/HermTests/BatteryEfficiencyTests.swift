@@ -8,6 +8,12 @@ import Testing
 
 @MainActor
 struct BatteryEfficiencyTests {
+    @Test func quietPanesBackOffAndReturnToFastChecksAfterAnEdit() {
+        var delay = WorkspaceRefreshDelay(seconds: 2, maximum: 8)
+        let intervals = [true, false, false, false, false, true].map { delay.next(changed: $0) }
+        #expect(intervals == [2, 2, 4, 8, 8, 2].map { Duration.seconds($0) })
+    }
+
     /// A composited Bot redraws its face 15 times a second inside its own host. Those ticks must stay
     /// there: escaping once meant re-measuring the whole window on every frame of every working Bot.
     @Test func compositedBotTicksNeverLayOutTheSurroundingWindow() async throws {
@@ -24,8 +30,7 @@ struct BatteryEfficiencyTests {
             (
                 "notch",
                 AnyView(
-                    BotNotchFaceMotion(face: AnyView(face), size: 22, mood: .tool, cue: 0, turnSlot: nil)
-                        .botFaceFrame(22))
+                    BotNotchFaceMotion(face: AnyView(face), size: 22, mood: .tool, cue: 0, turnSlot: nil))
             ),
             ("status", AnyView(face.botStatusMotion(.working, size: 34))),
             ("working avatar", AnyView(BotWorkingAvatarView(bot: bot, imageData: nil))),
@@ -49,6 +54,100 @@ struct BatteryEfficiencyTests {
         }
     }
 
+    /// The same promise for every face that brings its own clock, and proof that each still moves.
+    @Test(arguments: ["live", "working", "huddle", "ribbon", "stage"])
+    func hostedFacesKeepAnimatingWithoutLayingOutTheWindow(_ name: String) async throws {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let previous = DockThemeRuntime.current
+        DockThemeRuntime.current = .glass
+        defer { DockThemeRuntime.current = previous }
+        func bot(_ id: String) -> BotSummary {
+            BotSummary(
+                id: id, name: id, title: nil, description: nil, model: nil,
+                isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
+                isHidden: false, hasAvatar: false, isDefault: false)
+        }
+        let view: AnyView
+        switch name {
+        case "live": view = AnyView(BotAvatarView(bot: bot("pilot"), imageData: nil, mood: .tool, live: true))
+        case "working": view = AnyView(BotAvatarView(bot: bot("pilot"), imageData: nil, mood: .thinking))
+        case "huddle": view = AnyView(BotHuddle(lead: bot("pilot"), partners: [bot("helper"), bot("relay")]))
+        case "ribbon": view = AnyView(GroupChatterRibbon(colors: [.red]))
+        default:
+            let member = GroupRoom.Member(memberID: "pilot", profile: "pilot", handle: "pilot", displayName: nil)
+            view = AnyView(
+                GroupReplyStage(
+                    replying: [.init(member: member, mood: .thinking)], queued: [], title: "Pilot", detail: nil,
+                    onStop: nil, bot: { (bot($0.profile), nil) }, onTapFace: { _ in }))
+        }
+        let layouts = LayoutCounter()
+        let host = NSHostingView(
+            rootView: CountingLayout(counter: layouts) { view }.environment(\.dockHostVisible, true))
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 300, height: 90), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        // Other suites share the main thread, so the view can settle late. A real leak is never quiet.
+        for _ in 0..<4 {
+            layouts.count = 0
+            try await Task.sleep(for: .seconds(1))
+            if layouts.count <= 2 { break }
+        }
+        #expect(layouts.count <= 2, "\(name) laid out its window \(layouts.count) times")
+
+        var frames = Set<Data>()
+        for _ in 0..<20 {
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            frames.insert(try #require(bitmap.tiffRepresentation))
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        #expect(frames.count >= 2, "\(name) stopped animating")
+    }
+
+    /// Rows read these from the environment. A fresh but equal value must not run their bodies again.
+    @Test func sidebarUpdatesLeaveUnchangedRowsAlone() async throws {
+        let suite = "SidebarRows-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DockModel(defaults: defaults)
+        let gateways = GatewayWorkspaces()
+        let reminders = SidebarReminders(defaults: defaults)
+        let bodies = TickCounter()
+        func sidebar(_ title: String, gateway: String) -> some View {
+            VStack {
+                Text(title)
+                SidebarProbeRow(bodies: bodies).equatable()
+            }
+            .environment(\.sidebarPreview, SidebarPreviewSource(model: model, gateways: gateways))
+            .environment(
+                \.reminderScope,
+                SidebarReminderScope(store: reminders, gateway: gateway, profile: nil, showUndo: { _, _ in }))
+        }
+        let host = NSHostingView(rootView: sidebar("0", gateway: "one"))
+        host.frame = CGRect(x: 0, y: 0, width: 200, height: 80)
+        // The test host can run rows once more on its first update. Count from the settled view after it.
+        for _ in 0..<5 {
+            host.rootView = sidebar("warm-up", gateway: "one")
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let initial = bodies.ticks
+        #expect(initial > 0)
+        for update in 1...5 {
+            host.rootView = sidebar("\(update)", gateway: "one")
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(bodies.ticks == initial)
+        host.rootView = sidebar("5", gateway: "two")
+        host.layoutSubtreeIfNeeded()
+        #expect(bodies.ticks > initial)
+    }
+
     @Test func aVisibleBotKeepsItsCompositedWalkOnDeactivation() async throws {
         let previous = DockThemeRuntime.current
         DockThemeRuntime.current = .glass
@@ -65,8 +164,8 @@ struct BatteryEfficiencyTests {
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(30))
 
-        func artwork(in view: NSView) -> BotNotchFaceMotion.Host? {
-            view as? BotNotchFaceMotion.Host ?? view.subviews.lazy.compactMap { artwork(in: $0) }.first
+        func artwork(in view: NSView) -> BotFaceHostView? {
+            view as? BotFaceHostView ?? view.subviews.lazy.compactMap { artwork(in: $0) }.first
         }
         let layer = try #require(artwork(in: host)?.face.layer)
         let cadence = try #require(layer.animation(forKey: "bot.statusMotion")?.duration)
@@ -186,6 +285,19 @@ private actor MergedPullRequestFixture: GitHubIssueTransport {
 }
 
 @MainActor private final class TickCounter { var ticks = 0 }
+
+private struct SidebarProbeRow: View, Equatable {
+    let bodies: TickCounter
+    @Environment(\.sidebarPreview) private var preview
+    @Environment(\.reminderScope) private var reminders
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { true }
+
+    var body: some View {
+        bodies.ticks += 1
+        return Text(preview == nil || reminders == nil ? "missing" : "row")
+    }
+}
 
 private final class LayoutCounter: @unchecked Sendable { var count = 0 }
 

@@ -9,9 +9,10 @@ Rejects patterns that have caused frame drops, idle CPU, or battery drain:
   use a native layer animation for compositing-only effects.
 * `TimelineView(.animation...)`: same per-frame cost; use
   `DockMotionTimeline`.
-* `TimelineView(.periodic(... by: <1s))`: use `DockMotionTimeline`.
-* `TimelineView(.dockMotion(...))` above 2 Hz: any `TimelineView` that fast
-  lays out its whole window on every display refresh. Use `DockMotionTimeline`.
+* `TimelineView(.periodic(... by: <5s))` and `TimelineView(.dockMotion(...))`:
+  at 4 Hz or more it lays out its whole window on every display refresh, and at
+  1 Hz it adds a layout after every other change in the window. Use
+  `DockMotionTimeline`.
 * Indeterminate `ProgressView`: use `DockLoadingIndicator` so indeterminate
   states share the theme and visibility rules.
 * Allocate-and-use formatters (`ISO8601DateFormatter().date(...)`): building
@@ -52,8 +53,8 @@ LINE_RULES: list[tuple[re.Pattern[str], str]] = [
         'TimelineView(.animation) renders every display frame; use DockMotionTimeline(rate:paused:)',
     ),
     (
-        re.compile(r'\.dockMotion\s*\((?!\s*rate:\s*[12]\s*[,)])'),
-        'a TimelineView above 2 Hz lays out its window every display frame; use DockMotionTimeline(rate:paused:)',
+        re.compile(r'\.dockMotion\s*\('),
+        'a TimelineView this frequent adds window layouts; use DockMotionTimeline(rate:paused:)',
     ),
     (
         re.compile(r'\b(?:' + FORMATTERS + r')\(\)\s*\.'),
@@ -101,8 +102,8 @@ def violations(source: str) -> list[tuple[int, str]]:
             if pattern.search(line):
                 found.append((index + 1, message))
         periodic = PERIODIC.search(line)
-        if periodic and float(periodic.group(1)) < 1:
-            found.append((index + 1, 'sub-second TimelineView(.periodic) is motion; use DockMotionTimeline(rate:paused:)'))
+        if periodic and float(periodic.group(1)) < 5:
+            found.append((index + 1, 'a TimelineView this frequent adds window layouts; use DockMotionTimeline(rate:paused:)'))
         if PHASE_ANIMATOR.search(line):
             call = ' '.join(code(item) for item in lines[index : index + 3])
             if 'trigger:' not in call:

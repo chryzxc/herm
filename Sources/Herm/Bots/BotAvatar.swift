@@ -23,12 +23,6 @@ enum BotAvatarPresentation {
         hovered && animated && !hidden && status == .idle ? .happy : status
     }
 
-    /// A live dispatch can contain a still portrait or a finished Bot.
-    /// Uploaded images have no idle expression, even under an animated preset.
-    static func needsFaceClock(_ mood: BotMood, animated: Bool, appearance: BotAppearance?) -> Bool {
-        animated && (mood.moves || (mood == .idle && appearance?.idle == true))
-    }
-
     static func hue(for profileID: String) -> Double {
         profileID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? 0.68 : Double(seed(for: profileID) % 360) / 360
@@ -134,7 +128,6 @@ struct BotAvatarView: View {
     var statusMotion = true
     var live = false
     @Environment(\.dockBotIndicatorFrame) private var indicatorFrame
-    @Environment(\.dockBotIndicatorLive) private var indicatorLive
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.botActivityPresentation) private var activityPresentation
     @Environment(\.botActivity) private var activity
@@ -168,7 +161,7 @@ struct BotAvatarView: View {
         // modifiers, and the face's Canvas, mount once there is something to animate.
         let rests =
             herm && face == .idle && !hovering && !wasHovered && size <= BotStillFace.maximumSize
-            && indicatorFrame == nil && !indicatorLive && !(animated && appearance.idle) && !bot.isHidden
+            && indicatorFrame == nil && !(animated && appearance.idle) && !bot.isHidden
         Group {
             if rests {
                 BotStillFace(bot: bot, size: points)
@@ -194,12 +187,6 @@ struct BotAvatarView: View {
             if let indicatorFrame {
                 canvas(
                     herm: herm, mood: face, frame: indicatorFrame, showsToolRing: !nativeRing, appearance: appearance)
-            } else if indicatorLive {
-                let ticks = BotAvatarPresentation.needsFaceClock(
-                    face, animated: animated, appearance: herm ? appearance : nil)
-                DockBotFrameClock(isActive: ticks) {
-                    canvas(herm: herm, mood: face, frame: $0, showsToolRing: !nativeRing, appearance: appearance)
-                }
             } else {
                 standalone(herm: herm, mood: face, showsToolRing: !nativeRing, appearance: appearance)
                     .botStatusMotion(
@@ -219,7 +206,7 @@ struct BotAvatarView: View {
             BotGreeting(
                 eligible: hover && herm && !tracks && appearance.spins && statusMotion && status == .idle
                     && size >= 28
-                    && indicatorFrame == nil && !indicatorLive,
+                    && indicatorFrame == nil,
                 hovered: hovering, id: bot.id)
         )
         .modifier(
@@ -520,8 +507,6 @@ struct BotWorkingAvatarView: View {
                 mood: activity.mood, statusMotion: false),
             size: points, activity: activity, engaged: moves
         )
-        .id(points)
-        .botFaceFrame(points)
         .modifier(
             BotHoverReaction(
                 id: bot.id, size: points, mood: activity.mood, enabled: !bot.isHidden,
@@ -600,6 +585,7 @@ struct BotFacePose {
 /// faces take every other tick of the shared clock. Paused under Reduce Motion.
 struct BotMotion<Content: View>: View {
     let id: String
+    let size: CGFloat
     let animated: Bool
     let busy: Bool
     var idle = false
@@ -624,7 +610,7 @@ struct BotMotion<Content: View>: View {
     @ViewBuilder private func expression(moving: Bool, angle: Double) -> some View {
         if moving {
             let phase = Double(BotAvatarPresentation.seed(for: id) % 1000) / 100
-            DockMotionTimeline(rate: busy ? 15 : 10) { context in
+            BotFaceTimeline(size: size, rate: busy ? 15 : 10) { context in
                 content(.at(context.date.timeIntervalSinceReferenceDate + phase, busy: busy), angle)
             }
         } else {
@@ -667,7 +653,7 @@ private struct BotLiveImage: View {
         if loops, animated, busy {
             BotExpressionLoop(contents: image, frames: 1, id: id).frame(width: size, height: size)
         } else {
-            BotMotion(id: id, animated: animated, busy: busy) { pose, _ in
+            BotMotion(id: id, size: size, animated: animated, busy: busy) { pose, _ in
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()
@@ -696,6 +682,7 @@ struct BotHuddle: View {
     var leadActivity: BotChatActivity? = nil
     var partnerMoods: [String: BotMood] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dockWorkspaceScale) private var workspaceScale
 
     /// What each Bot is doing, keyed by Bot id, shown in its thought bubble.
     var lines: [String: String] = [:]
@@ -718,25 +705,45 @@ struct BotHuddle: View {
         let members = members(layout: layout)
         // Pause the schedule in place so the lead keeps its native view when partners join.
         let needsClock = !partners.isEmpty || (!leadDone && leadActivity == nil)
-        DockBotFrameClock(isActive: needsClock) { frame in
-            let turn = layout.turn(at: frame)
-            members
-                .environment(\.dockBotIndicatorFrame, frame)
-                .overlay(alignment: .topLeading) {
-                    Canvas { ctx, _ in
-                        sparks(ctx, active: turn.active, next: turn.next, phase: turn.phase, centers: layout.centers)
-                    }
-                    .frame(height: height + headroom)
-                    .allowsHitTesting(false)
-                }
+        let joining: Animation? = moves ? .spring(response: 0.45, dampingFraction: 0.7) : nil
+        // The window lays out only these empty slots. The faces and bubbles tick in the host above them.
+        row {
+            slot(leadSize)
+            ForEach(partners) { _ in slot(size) }
         }
-        .animation(moves ? .spring(response: 0.45, dampingFraction: 0.7) : nil, value: partners.map(\.id))
+        .animation(joining, value: partners.map(\.id))
         .fixedSize()
+        .overlay {
+            BotFaceHost(size: nil, isInteractive: true) {
+                DockBotFrameClock(isActive: needsClock) { frame in
+                    let turn = layout.turn(at: frame)
+                    members
+                        .environment(\.dockBotIndicatorFrame, frame)
+                        .overlay(alignment: .topLeading) {
+                            Canvas { ctx, _ in
+                                sparks(
+                                    ctx, active: turn.active, next: turn.next, phase: turn.phase,
+                                    centers: layout.centers)
+                            }
+                            .frame(height: height + headroom)
+                            .allowsHitTesting(false)
+                        }
+                }
+                .animation(joining, value: partners.map(\.id))
+                .fixedSize()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
         .accessibilityHidden(true)
     }
 
+    private func slot(_ size: CGFloat) -> some View {
+        let side = DockWorkspaceScale.points(size, scale: workspaceScale)
+        return Color.clear.frame(width: side, height: side)
+    }
+
     private func members(layout: DockBotHuddleLayout) -> some View {
-        HStack(alignment: .bottom, spacing: Self.gap) {
+        row {
             DockBotFrameReader { frame in
                 let turn = layout.turn(at: frame)
                 member(lead, index: 0, size: leadSize, active: turn.active, phase: turn.phase)
@@ -753,11 +760,15 @@ struct BotHuddle: View {
                         removal: .scale(scale: 0.1).combined(with: .opacity).combined(with: .offset(y: -10))))
             }
         }
-        .dockPadding(.leading, inset)
-        .dockPadding(.trailing, inset)
-        .dockPadding(.bottom, inset)
-        .frame(height: height, alignment: .bottom)
-        .dockPadding(.top, headroom)
+    }
+
+    private func row(@ViewBuilder _ content: () -> some View) -> some View {
+        HStack(alignment: .bottom, spacing: Self.gap, content: content)
+            .dockPadding(.leading, inset)
+            .dockPadding(.trailing, inset)
+            .dockPadding(.bottom, inset)
+            .frame(height: height, alignment: .bottom)
+            .dockPadding(.top, headroom)
     }
 
     /// Top of a member's avatar, in the huddle's coordinates.
@@ -968,7 +979,7 @@ struct BotFaceMark: View {
         return BotPointerTracking(enabled: animated && !loops && appearance.tracksPointer(in: mood), size: size) {
             pointer in
             BotMotion(
-                id: id, animated: animated, busy: mood.moves, idle: mood == .idle && appearance.idle,
+                id: id, size: size, animated: animated, busy: mood.moves, idle: mood == .idle && appearance.idle,
                 allowTurn: appearance.spins
             ) { pose, angle in
                 Canvas { ctx, _ in

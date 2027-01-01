@@ -282,7 +282,7 @@ struct HermesPetSettingsView: View {
             reload()
             Task { await pet.loadGallery() }
         }
-        .confirmationDialog("Apply companion changes to \(pet.profileLabel)?", isPresented: $confirming) {
+        .dockConfirmation("Apply companion changes to \(pet.profileLabel)?", isPresented: $confirming) {
             Button("Apply to Hermes") {
                 Task {
                     await pet.apply(enabled: enabled, slug: slug, scale: scale)

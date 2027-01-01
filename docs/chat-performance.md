@@ -65,9 +65,8 @@ both measures when comparing changes to history layout or Markdown mounting.
 
 A moving Bot face lives in its own `NSHostingView`. AppKit reports each 15 Hz
 expression tick there as a constraint change, which made SwiftUI lay out the
-whole surrounding window again, also during scrolling. `botFaceFrame` now hosts
-the face in an overlay, which never contributes to its parent's size. Use it
-instead of `.frame` for any view backed by `BotNotchFaceMotion.Host`.
+whole surrounding window again, also during scrolling. `BotFaceHost` hosts
+the face in an overlay, which never contributes to its parent's size.
 
 `BatteryEfficiencyTests.compositedBotTicksNeverLayOutTheSurroundingWindow`
 counts sizing calls on the parent layout over one second: about 50,000 before
@@ -79,6 +78,23 @@ Power Mode on, did not isolate a scroll-time change. The first run without the
 fix matched the runs with it, and the later ones coincided with heavy system
 load. With the fix, the worst history-paging steps still reached 27–112 ms in
 layout. Release and live frame delivery remain unmeasured.
+
+## Every Bot face and the chat list — 31 December 2026
+
+All moving faces now go through `Bots/BotFaceHost.swift`: chat rows, working
+avatars, huddles, group replies and the notch. Change hosting there, never at a
+call site. A face with its own expression clock uses `BotFaceTimeline`, which
+ticks in place when it is already hosted. Expressions stay at 15 Hz.
+`BatteryEfficiencyTests.hostedFacesKeepAnimatingWithoutLayingOutTheWindow`
+checks that each kind keeps moving without laying out its window.
+
+The sidebar passed a preview closure and a reminder scope through the
+environment. Both were new on every update, so every visible row ran again.
+They are now values compared by identity
+(`sidebarUpdatesLeaveUnchangedRowsAlone`). Each project header owns its hover
+and focus state, so pointing at one no longer updates the whole list.
+
+The gain in the running app has not been measured yet.
 
 ## Opening and returning to the workspace
 
@@ -1293,8 +1309,8 @@ persistence, SwiftUI layout, and real app frame pacing.
 | `.repeatForever(` | `DockMotionTimeline(rate:paused:)` + `DockMotionSchedule` |
 | `.phaseAnimator(` without `trigger:` | `trigger:`, or `DockMotionTimeline` |
 | `TimelineView(.animation…)` | `DockMotionTimeline(rate:paused:)` |
-| `TimelineView(.periodic(… by: <1))` | `DockMotionTimeline(rate:paused:)` |
-| `TimelineView(.dockMotion(…))` above 2 Hz | `DockMotionTimeline(rate:paused:)` |
+| `TimelineView(.periodic(… by: <5))` | `DockMotionTimeline(rate:paused:)` |
+| `TimelineView(.dockMotion(…))` | `DockMotionTimeline(rate:paused:)` |
 | `XFormatter().…` (allocate and use) | `ISO8601Parsing`, or a stored static formatter |
 | repeating `Timer` without `tolerance` | set `timer.tolerance` / pass `tolerance:` |
 
@@ -1572,3 +1588,35 @@ callback gaps were 64–67 ms across both versions. One changed run reached the
 buffer edge. The follow-up display-link pair traversed different distances,
 so it cannot establish a frame-rate gain. Physical frame delivery remains
 unverified.
+
+## Elapsed labels double the layouts of a running chat — 31 December 2026
+
+Older captures separate two cases. In seconds with no scroll or publication,
+those with a running session made about 200 host layouts a second; those
+without one made close to none, although the 15 Hz face clock ran in both.
+
+A five-second SwiftUI trace of a live Debug build with the clocks above already
+in place recorded 260 update passes. In 150 of them the only work was
+re-evaluating the elapsed labels' `TimelineView`s, usually one frame after a
+real change. A `TimelineView` with an entry due soon adds a pass after every
+other change in its window. The earlier 1–2 Hz row measured it alone.
+
+| Probe beside a view changing 15 times a second | Layouts per second |
+| --- | ---: |
+| Nothing else | 14.5 |
+| 1 Hz `TimelineView` | 39.5 |
+| 5 s `TimelineView` | 19.0 |
+| 30 s `TimelineView` | 14.5 |
+| 1 Hz display link setting plain state | 15.7 |
+
+- Labels that count seconds use `DockMotionTimeline(rate: 1)`. The rough
+  "2 minutes" label sleeps until its text changes. The perf contract rejects
+  `TimelineView` schedules under five seconds.
+- `SessionBrowserKey.isOpen` hashed the session once per remembered tab, up to
+  50 times per call and several calls per inspector redraw. That was 183 of
+  2,647 busy main-thread samples in one busy sample. It now hashes once.
+- `ConversationTranscriptStack` answers alignment queries without asking rows.
+- The notch reads its ear widths once per size calculation.
+
+Not measured: a paired capture of the app after these changes, or a Release
+build with several running sessions.

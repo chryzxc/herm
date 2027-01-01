@@ -66,11 +66,11 @@ struct BotGestureTests {
     @Test func interruptedLayerEasesOutTheVisibleTransform() {
         let start = CATransform3DMakeTranslation(4, 8, 0)
         let end = CATransform3DIdentity
-        let early = BotNotchFaceMotion.Host.blend(start, into: end, phase: 0.1)
+        let early = BotFaceHostView.blend(start, into: end, phase: 0.1)
         #expect(early.m41 > 3.8 && early.m42 > 7.6)
-        let middle = BotNotchFaceMotion.Host.blend(start, into: end, phase: 0.5)
+        let middle = BotFaceHostView.blend(start, into: end, phase: 0.5)
         #expect(middle.m41 == 2 && middle.m42 == 4)
-        #expect(CATransform3DIsIdentity(BotNotchFaceMotion.Host.blend(start, into: end, phase: 1)))
+        #expect(CATransform3DIsIdentity(BotFaceHostView.blend(start, into: end, phase: 1)))
     }
 
     @Test func appearanceAndChatKeepTheirSlotsWhenMotionIsPaused() async throws {
@@ -104,10 +104,12 @@ struct BotGestureTests {
             contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         defer { window.contentView = nil }
-        func faces(in view: NSView) -> [BotNotchFaceMotion.Host] {
-            if let face = view as? BotNotchFaceMotion.Host { return [face] }
+        func faces(in view: NSView) -> [BotFaceHostView] {
+            if let face = view as? BotFaceHostView { return [face] }
             return view.subviews.flatMap { faces(in: $0) }
         }
+        // The preset strip above has a moving face of its own while visible.
+        func working() -> [BotFaceHostView] { faces(in: host).suffix(moods.count) }
         if let directory = ProcessInfo.processInfo.environment["HERM_BOT_SNAPSHOT_DIR"] {
             window.orderBack(nil)
             defer { window.orderOut(nil) }
@@ -119,13 +121,13 @@ struct BotGestureTests {
             try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("bot-gestures.png"))
         }
         host.layoutSubtreeIfNeeded()
-        let original = faces(in: host).map(\.frame.size)
+        let original = working().map(\.frame.size)
         try #require(original.count == moods.count)
         host.rootView = preview(visible: false)
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(60))
-        #expect(faces(in: host).map(\.frame.size) == original)
-        #expect(faces(in: host).allSatisfy { $0.face.layer?.animation(forKey: "bot.statusMotion") == nil })
+        #expect(working().map(\.frame.size) == original)
+        #expect(working().allSatisfy { $0.face.layer?.animation(forKey: "bot.statusMotion") == nil })
     }
 
     @Test func hoverAcknowledgmentsAndWorkingBeatsAreStatusSpecific() {
@@ -141,7 +143,7 @@ struct BotGestureTests {
     }
 
     @Test func activityPausesForRequestsAndNeverReplaysWhileResuming() throws {
-        let host = BotNotchFaceMotion.Host(size: 40)
+        let host = BotFaceHostView(size: 40)
         let layer = try #require(host.face.layer)
         let running = BotChatActivity(mood: .thinking)
         host.applyWorking(enabled: true, activity: running, id: "sample")

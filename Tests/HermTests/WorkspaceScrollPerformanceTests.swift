@@ -181,7 +181,6 @@ struct WorkspaceScrollPerformanceTests {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .environment(\.dockBotIndicatorLive, true)
         .dockThemedRoot()
     }
 }

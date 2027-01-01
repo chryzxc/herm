@@ -23,8 +23,8 @@ struct BotWorkPortrait: View {
             Text([profile, gateway].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(Color.dockSecondaryText)
             if let description, !description.isEmpty { Text(description).lineLimit(5) }
             Divider()
-            LabeledContent("Live sessions", value: Self.availability(current: current, busy: busy))
-            if let capabilities { LabeledContent("Enabled", value: capabilities) }
+            DockLabeledRow("Live sessions", value: Self.availability(current: current, busy: busy))
+            if let capabilities { DockLabeledRow("Enabled", value: capabilities) }
             if let recent, !recent.isEmpty {
                 Divider()
                 Text("Recent session").fontWeight(.medium)

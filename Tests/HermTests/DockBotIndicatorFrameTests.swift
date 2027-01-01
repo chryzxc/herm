@@ -6,21 +6,6 @@ import Testing
 @testable import Herm
 
 struct DockBotIndicatorFrameTests {
-    @Test func liveDispatchTicksOnlyWhenTheFaceChanges() {
-        let appearances: [BotAppearance?] = [.herm, .puff, .scout, nil]
-        for mood in BotMood.allCases {
-            for appearance in appearances {
-                let idle = mood == .idle && appearance?.idle == true
-                let frame = DockBotIndicatorFrame(date: Date(timeIntervalSinceReferenceDate: 123), moves: true)
-                let pose = frame.face(id: "worker", busy: mood.moves, idle: idle)
-                #expect(
-                    BotAvatarPresentation.needsFaceClock(mood, animated: true, appearance: appearance)
-                        == (pose.t != BotFacePose.rest.t))
-                #expect(!BotAvatarPresentation.needsFaceClock(mood, animated: false, appearance: appearance))
-            }
-        }
-    }
-
     @Test func sameDateIsDeterministicAndMembersAreSeeded() {
         let frame = DockBotIndicatorFrame(date: Date(timeIntervalSinceReferenceDate: 123.25), moves: true)
         let first = frame.face(id: "alpha", busy: true)
@@ -98,7 +83,6 @@ struct DockBotIndicatorFrameTests {
             .components(separatedBy: "private func chip(")[0]
         #expect(crew.contains("BotNotchFaceMotion"))
         #expect(crew.contains("animated: false"))
-        #expect(!crew.contains("dockBotIndicatorLive"))
     }
 
     @Test func greetingAndNotchUseTheSameUprightTurn() {
@@ -138,7 +122,7 @@ struct DockBotIndicatorFrameTests {
     }
 
     @MainActor @Test func workingNotchFacesTakeTurns() throws {
-        let hosts = (0..<3).map { _ in BotNotchFaceMotion.Host(size: 22) }
+        let hosts = (0..<3).map { _ in BotFaceHostView(size: 22) }
         let starts = try hosts.enumerated().map { index, host in
             host.apply(.working, cue: 0, turnSlot: index)
             return try #require(host.turn).start
@@ -163,7 +147,7 @@ struct DockBotIndicatorFrameTests {
 
         var samples = [[Double](), [Double](), [Double]()]
         func probe(_ index: Int) -> some View {
-            BotMotion(id: "sample", animated: index == 2, busy: index == 2) { _, angle in
+            BotMotion(id: "sample", size: 22, animated: index == 2, busy: index == 2) { _, angle in
                 Color.primary.frame(width: 22, height: 22).opacity(0.2 + angle / 10)
                     .onChange(of: angle, initial: true) { _, value in samples[index].append(value) }
             }
@@ -210,7 +194,7 @@ struct DockBotIndicatorFrameTests {
     }
 
     @MainActor @Test func notchLeadTurnsInsideOneSlotAndYieldsToStatus() throws {
-        let host = BotNotchFaceMotion.Host(size: 22)
+        let host = BotFaceHostView(size: 22)
         let layer = try #require(host.face.layer)
         let key = "bot.statusMotion"
         host.apply(.working, cue: 0, turnSlot: 0)
@@ -241,7 +225,7 @@ struct DockBotIndicatorFrameTests {
     }
 
     @MainActor @Test func nativeWorkingPoseLoopsAndReactsOnlyToNewActivity() throws {
-        let host = BotNotchFaceMotion.Host(size: 40)
+        let host = BotFaceHostView(size: 40)
         let layer = try #require(host.face.layer)
         let one = BotChatActivity(steps: [.init(id: "one", icon: .terminal)])
         let two = BotChatActivity(steps: [.init(id: "two", icon: .magnifyingGlass)])
@@ -268,10 +252,10 @@ struct DockBotIndicatorFrameTests {
         let lead = bot("lead")
         func huddle(_ partners: [BotSummary]) -> some View {
             BotHuddle(lead: lead, partners: partners, leadActivity: BotChatActivity(mood: .thinking))
-                .environment(\.dockBotIndicatorLive, true)
         }
-        func leadView(in view: NSView) -> BotNotchFaceMotion.Host? {
-            (view as? BotNotchFaceMotion.Host) ?? view.subviews.lazy.compactMap(leadView(in:)).first
+        // The huddle has a host of its own; the lead's is the first one inside it.
+        func leadView(in view: NSView) -> BotFaceHostView? {
+            view.subviews.lazy.compactMap(leadView(in:)).first ?? (view as? BotFaceHostView)
         }
         let host = DockWindowHostingView(rootView: huddle([]))
         host.sizingOptions = []

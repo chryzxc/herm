@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// One member's face anywhere in a room: the bot's avatar, or its initial for a
-/// member Herm has no roster bot for. Inside a `DockBotFrameClock` every face
-/// shares that clock instead of ticking its own.
+/// member Herm has no roster bot for.
 struct GroupMemberFace: View {
     let member: GroupRoom.Member
     let bot: BotSummary?
@@ -54,10 +53,11 @@ struct GroupChatterRibbon: View {
     private static let tileHeight: CGFloat = 4
 
     var body: some View {
-        DockBotFrameReader { frame in
-            Canvas { ctx, size in Self.draw(in: &ctx, size: size, colors: colors, frame: frame) }
+        BotFaceHost(size: CGSize(width: Self.width, height: 12)) {
+            DockBotFrameClock { frame in
+                Canvas { ctx, size in Self.draw(in: &ctx, size: size, colors: colors, frame: frame) }
+            }
         }
-        .frame(width: Self.width, height: 12)
         .accessibilityHidden(true)
     }
 
@@ -105,7 +105,7 @@ struct GroupChatterRibbon: View {
     }
 }
 
-/// The stage's words, kept out of the per-frame closure so a tick never re-lays out text.
+/// The stage's words.
 private struct GroupReplyCaption: View, Equatable {
     let title: String
     let detail: String?
@@ -130,7 +130,7 @@ private struct GroupReplyCaption: View, Equatable {
 
 /// Everyone answering in the thread on one line: live faces that think, use
 /// tools, doze when stalled, the chatter ribbon while words are being written,
-/// and who is up next. One clock drives every face here.
+/// and who is up next. Each face ticks in its own host, never the row.
 struct GroupReplyStage: View {
     struct Face: Equatable, Identifiable {
         let member: GroupRoom.Member
@@ -156,11 +156,7 @@ struct GroupReplyStage: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if writers.isEmpty {
-                content
-            } else {
-                DockBotFrameClock { _ in content }
-            }
+            content
             Spacer(minLength: 0)
         }
         .frame(minHeight: 34)
