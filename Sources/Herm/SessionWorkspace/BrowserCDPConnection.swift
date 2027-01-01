@@ -135,16 +135,63 @@ final class CDPConnection {
 
     func send(_ method: String, _ params: [String: Any] = [:], session: String? = nil) async throws -> [String: Any] {
         guard !inbox.withLock({ $0.closed }) else { throw CancellationError() }
+        flushWheel()
         return try await withCheckedThrowingContinuation { continuation in
             write(method, params, session: session, waiter: continuation)
         }.value
     }
 
+    private var wheelBurst = false
+    private var pendingWheel: (params: [String: Any], session: String?)?
+
+    func flushWheel() {
+        guard let pendingWheel else { return }
+        self.pendingWheel = nil
+        write("Input.dispatchMouseEvent", pendingWheel.params, session: pendingWheel.session)
+    }
+
     func fire(_ method: String, _ params: [String: Any] = [:], session: String? = nil) {
-        write(method, params, session: session)
+        guard method == "Input.dispatchMouseEvent", params["type"] as? String == "mouseWheel" else {
+            flushWheel()
+            write(method, params, session: session)
+            return
+        }
+        // Send the first movement immediately. Merge only adjacent deltas in this main-queue turn.
+        if !wheelBurst {
+            wheelBurst = true
+            write(method, params, session: session)
+            DispatchQueue.main.async { [weak self] in
+                self?.wheelBurst = false
+                self?.flushWheel()
+            }
+            return
+        }
+        if let previous = pendingWheel, previous.session == session,
+            let combined = Self.combineWheel(previous.params, params)
+        {
+            pendingWheel = (combined, session)
+        } else {
+            flushWheel()
+            pendingWheel = (params, session)
+        }
+    }
+
+    private static func combineWheel(_ previous: [String: Any], _ next: [String: Any]) -> [String: Any]? {
+        var a = previous
+        var b = next
+        var combined = next
+        for key in ["deltaX", "deltaY"] {
+            guard let x = (a.removeValue(forKey: key) as? NSNumber)?.doubleValue,
+                let y = (b.removeValue(forKey: key) as? NSNumber)?.doubleValue,
+                x == 0 || y == 0 || x.sign == y.sign
+            else { return nil }
+            combined[key] = x + y
+        }
+        return (a as NSDictionary).isEqual(to: b) ? combined : nil
     }
 
     func close() {
+        pendingWheel = nil
         let wasOpen = inbox.withLock { inbox in
             guard !inbox.closed else { return false }
             inbox.closed = true

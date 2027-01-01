@@ -8,6 +8,26 @@ import os
 
 @MainActor
 struct BrowserFramePerformanceTests {
+    @Test func wheelBurstsPreserveDistanceReversalsAndButtonOrder() throws {
+        let sent = OSAllocatedUnfairLock(initialState: [String]())
+        let writer = CDPConnection.Writer { text, _ in sent.withLock { $0.append(text) } }
+        let connection = CDPConnection(receive: { _ in }, writer: writer, cancel: {})
+        defer { connection.close() }
+        for dy in [1, 2, 3, -2] {
+            connection.fire(
+                "Input.dispatchMouseEvent",
+                ["type": "mouseWheel", "x": 1, "y": 2, "modifiers": 0, "deltaX": 0, "deltaY": dy],
+                session: "tab")
+        }
+        connection.fire("Input.dispatchMouseEvent", ["type": "mousePressed"], session: "tab")
+        let events = try sent.withLock { $0 }.map { text in
+            let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+            return try #require(object?["params"] as? [String: Any])
+        }
+        #expect(events.compactMap { $0["deltaY"] as? Int } == [1, 5, -2])
+        #expect(events.last?["type"] as? String == "mousePressed")
+    }
+
     @Test func resizedStreamWaitsForTheNewViewportAndRetriesAStaleRasterOnce() {
         let css = CGSize(width: 900, height: 700)
         let pixels = CGSize(width: 1632, height: 1269)

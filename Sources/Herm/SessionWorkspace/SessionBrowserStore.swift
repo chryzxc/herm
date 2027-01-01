@@ -15,12 +15,15 @@ struct SessionBrowserKey: Hashable, Codable, Sendable {
     static let openSessionsKey = "sessionInspector.browserSessions"
 
     func isOpen(in raw: String) -> Bool {
-        raw.split(separator: "|").contains { $0 == profileDirectory }
+        // Hash once: the inspector asks several times per redraw, over up to 50 entries.
+        let id = profileDirectory
+        return raw.split(separator: "|").contains { $0 == id }
     }
 
     func settingOpen(_ open: Bool, in raw: String) -> String {
-        var ids = raw.split(separator: "|").map(String.init).filter { $0 != profileDirectory }
-        if open { ids.append(profileDirectory) }
+        let id = profileDirectory
+        var ids = raw.split(separator: "|").map(String.init).filter { $0 != id }
+        if open { ids.append(id) }
         return ids.suffix(50).joined(separator: "|")  // ponytail: drops the oldest past 50 sessions
     }
 

@@ -1253,7 +1253,7 @@ final class AgentBrowser: ObservableObject, BrowserReviewHost {
 
     func mouse(
         _ type: String, at point: CGPoint, button: String = "none", buttons: Int = 0, clicks: Int = 0,
-        modifiers: Int, delta: CGPoint = .zero
+        modifiers: Int, delta: CGPoint = .zero, phaseBoundary: Bool = false
     ) {
         var params: [String: Any] = [
             "type": type, "x": point.x, "y": point.y, "button": button,
@@ -1263,7 +1263,9 @@ final class AgentBrowser: ObservableObject, BrowserReviewHost {
             params["deltaX"] = delta.x
             params["deltaY"] = delta.y
         }
+        if phaseBoundary { cdp?.flushWheel() }
         fire("Input.dispatchMouseEvent", params)
+        if phaseBoundary { cdp?.flushWheel() }
     }
 
     func key(_ params: [String: Any]) { fire("Input.dispatchKeyEvent", params) }
@@ -1766,9 +1768,11 @@ final class AgentBrowserCanvas: NSView {
     override func scrollWheel(with event: NSEvent) {
         guard browser?.inputLocked != true else { return }
         let factor: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 40
+        let boundaries: NSEvent.Phase = [.began, .ended, .cancelled, .mayBegin]
         browser?.mouse(
             "mouseWheel", at: cssPoint(event), modifiers: Self.modifiers(event.modifierFlags),
-            delta: CGPoint(x: -event.scrollingDeltaX * factor, y: -event.scrollingDeltaY * factor))
+            delta: CGPoint(x: -event.scrollingDeltaX * factor, y: -event.scrollingDeltaY * factor),
+            phaseBoundary: !event.phase.union(event.momentumPhase).isDisjoint(with: boundaries))
     }
 
     /// Mac key code → DOM key name, Windows virtual key code, and the text it types.
@@ -2123,7 +2127,7 @@ private struct AgentDialogCard: View {
             }
             if dialog.type == "prompt" {
                 TextField("", text: $text)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.dockGlass)
                     .focused($focused)
                     .onSubmit { answer(true, text) }
             }
