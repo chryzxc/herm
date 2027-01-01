@@ -1223,6 +1223,7 @@ extension ControlCenterModel {
 
     func createProjectTask(
         title: String, body: String, projectID: String?, parent: KanbanTaskIdentity? = nil, assignee: String? = nil,
+        additionalParentIDs: [String] = [], hold: Bool = false,
         idempotencyKey: String, expectedBinding: UInt64? = nil, expectedProfile: String? = nil
     ) async -> TasksCreateOutcome {
         guard
@@ -1239,6 +1240,7 @@ extension ControlCenterModel {
         let board = parent == nil ? "default" : parent?.boardSlug
         let parks = (assignee ?? "").isEmpty
         guard let cli, let board, !title.isEmpty, !idempotencyKey.isEmpty,
+            additionalParentIDs.isEmpty || parent != nil, !hold || capabilityAvailable("kanban.create.park"),
             canCreateTasks(body: body, projectID: projectID, parent: parent, assigned: !parks)
         else {
             reportActionError(
@@ -1251,7 +1253,8 @@ extension ControlCenterModel {
         defer { if binding == clientBindingGeneration { isCreatingKanbanTask = false } }
         let result = try? await cli.kanbanCreate(
             boardSlug: board, title: title, body: body, projectID: projectID, parentID: parent?.taskID,
-            assignee: assignee, idempotencyKey: idempotencyKey, initialStatus: parks ? "blocked" : nil,
+            additionalParentIDs: additionalParentIDs, assignee: assignee, idempotencyKey: idempotencyKey,
+            initialStatus: (parks || hold) ? "blocked" : nil,
             createdBy: parks ? Self.tasksCreator : nil)
         guard binding == clientBindingGeneration,
             expectedBinding == nil || expectedProfile == projectProfileID

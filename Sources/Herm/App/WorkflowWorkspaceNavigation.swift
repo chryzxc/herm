@@ -17,7 +17,7 @@ struct WorkflowWorkspaceNavigation: ViewModifier {
             .onChange(of: automationJobID, initial: true) { _, id in
                 if id != nil { Task { await openAutomation() } }
             }
-            .alert(
+            .dockAlert(
                 "Routine profile unavailable",
                 isPresented: Binding(
                     get: { automationError != nil },

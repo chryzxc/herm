@@ -211,10 +211,12 @@ extension DockModel {
             createdSessionProjectPaths[createdSessionID] = newSessionProjectPath
         }
         let designDraft = linkPrefill == nil ? DesignOwner(self) : nil
+        let unsavedChat = navigationSessionID == nil ? ChatWorkflows.unsavedIdentity(self) : nil
         sessionID = createdSessionID
         sessionProfileID = creatingProfile ?? (secondaryGatewaySettings == nil ? nil : result["profile"] as? String)
         sessionStorageID = Self.stableSessionID(from: result) ?? createdSessionID
         storageIDsByRuntimeID[createdSessionID] = sessionStorageID
+        if let unsavedChat { composer.workflows.bind(unsaved: unsavedChat, to: WorkspaceIdentity.session(self)) }
         if let designDraft, let owner = DesignOwner(self) {
             designDrafts.bind(designDraft, to: owner)
             Task {

@@ -417,7 +417,8 @@ final class HermesCLIAdapter {
     }
     func kanbanCreate(
         boardSlug: String? = nil, title: String, body: String?, projectID: String? = nil, parentID: String? = nil,
-        assignee: String? = nil, idempotencyKey: String? = nil, initialStatus: String? = nil, createdBy: String? = nil
+        additionalParentIDs: [String] = [], assignee: String? = nil, idempotencyKey: String? = nil,
+        initialStatus: String? = nil, createdBy: String? = nil
     ) async throws
         -> HermesCLIResult
     {
@@ -434,6 +435,7 @@ final class HermesCLIAdapter {
         if let projectID, !projectID.isEmpty { words.append("--project=\(projectID)") }
         // The new task waits on its parent and starts once the parent is done.
         if let parentID, !parentID.isEmpty { words.append("--parent=\(parentID)") }
+        for id in additionalParentIDs { words.append("--parent=\(id)") }
         if let assignee, !assignee.isEmpty { words.append("--assignee=\(assignee)") }
         words += ["--", title]
         return try await run(words)

@@ -1165,6 +1165,10 @@ struct AutomationCreationSheet: View {
             let providers = await control.cronModelProviders(profileID: profile)
             guard !Task.isCancelled else { return }
             modelProviders = providers
+            await ModelCatalogReread.run {
+                let providers = await control.cronModelProviders(profileID: profile)
+                if !Task.isCancelled, !providers.isEmpty { modelProviders = providers }
+            }
         }
     }
 

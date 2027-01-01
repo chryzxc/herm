@@ -1,14 +1,16 @@
 import SwiftUI
 
-struct StudioStep: Identifiable {
-    enum Kind: String, CaseIterable {
+struct StudioStep: Identifiable, Codable, Equatable {
+    enum Kind: String, CaseIterable, Codable {
         case instruction = "Instruction"
         case condition = "Condition"
         case parallel = "Parallel work"
         case approval = "Approval"
     }
 
-    let id = UUID()
+    private(set) var id = UUID()
+    var assignee = ""
+    var alternateAssignee = ""
     let kind: Kind
     var text = ""
     var alternate = ""
@@ -23,7 +25,7 @@ struct StudioStep: Identifiable {
     }
 }
 
-struct StudioFlow {
+struct StudioFlow: Codable, Equatable {
     var steps: [StudioStep] = []
 
     // Ports belong to their predecessor. The prompt owns the first port.
