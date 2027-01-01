@@ -64,10 +64,7 @@ enum WorkspaceStatePersistence {
     private static func write(_ state: WorkspaceState, to fileURL: URL) -> Bool {
         do {
             let data = try JSONEncoder.workspace.encode(state)
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            try PrivateDataFile.write(data, to: fileURL)
             return true
         } catch {
             logger.warning("Workspace changes could not be saved.")

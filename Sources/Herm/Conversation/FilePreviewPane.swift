@@ -256,6 +256,10 @@ struct FilePreviewPane: View {
         .task(id: hostVisible ? url : nil) {
             if hostVisible { await watch() }
         }
+        .task(id: hostVisible && watchedURL == url ? fileRevision : nil) {
+            guard hostVisible, watchedURL == url, fileRevision != nil, let content else { return }
+            await center.reconcile(path, preview: content)
+        }
     }
 
     private var header: some View {
@@ -518,10 +522,7 @@ struct FilePreviewPane: View {
             guard !Task.isCancelled else { return }
             if let update {
                 if fileRevision != update.revision { fileRevision = update.revision }
-                if content != update.content {
-                    content = update.content
-                    if let text { center.reconcile(path, contents: text) }
-                }
+                if content != update.content { content = update.content }
                 if specMap != update.map {
                     if let old = specMap, let map = update.map {
                         updatedTitles.formUnion(map.changedTitles(since: old))

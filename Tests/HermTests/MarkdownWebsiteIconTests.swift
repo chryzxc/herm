@@ -20,9 +20,21 @@ struct MarkdownWebsiteIconTests {
         #expect(MarkdownWebsiteIcon.faviconURL(for: url)?.absoluteString == "https://docs.example.com/favicon.ico")
         for value in [
             "mailto:me@example.com", "file:///tmp/test.md", "https://localhost", "https://127.0.0.1", "https://[::1]",
-            "https://host.local", "https://host.internal",
+            "https://host.local", "https://host.internal", "https://host.local.", "https://router.home.arpa",
+            "https://host.localhost.", "https://service.internal.", "https://example.onion",
         ] {
             #expect(MarkdownWebsiteIcon.faviconURL(for: try #require(URL(string: value))) == nil)
+        }
+    }
+
+    @Test func websiteIconsRejectErrorsAndOversizedResponsesBeforeReadingBytes() throws {
+        let url = try #require(URL(string: "https://docs.example.com/favicon.ico"))
+        for (status, length, accepted) in [(200, 262_144, true), (200, 262_145, false), (404, 64, false)] {
+            let response = try #require(
+                HTTPURLResponse(
+                    url: url, statusCode: status, httpVersion: nil,
+                    headerFields: ["Content-Length": String(length)]))
+            #expect(MarkdownWebsiteIcon.acceptsIcon(response) == accepted)
         }
     }
 

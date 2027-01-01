@@ -39,6 +39,7 @@ final class FilePreviewCenter: ObservableObject {
     }
 
     private let fileURL: URL
+    private var pendingSave: DispatchWorkItem?
     private let saveQueue = DispatchQueue(label: "io.github.chryzxc.Herm.file-reviews-save", qos: .utility)
 
     init(fileURL: URL? = nil) {
@@ -81,12 +82,33 @@ final class FilePreviewCenter: ObservableObject {
     }
 
     /// After the file changes, sent notes whose quote is gone count as addressed.
-    func reconcile(_ path: String, contents: String) {
-        guard var review = reviews[path] else { return }
-        for index in review.annotations.indices where review.annotations[index].sentAt != nil {
-            if let quote = review.annotations[index].quote {
-                review.annotations[index].resolved = !FileAnnotationText.contains(contents, quote)
+    func reconcile(_ path: String, preview: ArtifactTextPreview.Content) async {
+        // A missing quote may still be present beyond a truncated preview.
+        guard case .text(let contents, truncated: false) = preview, !Task.isCancelled,
+            let notes = reviews[path]?.annotations,
+            notes.contains(where: { $0.sentAt != nil && $0.quote != nil })
+        else { return }
+        let worker = Task.detached(priority: .utility) {
+            let document = FileAnnotationText(contents)
+            var changes: [UUID: FileAnnotation] = [:]
+            for note in notes where note.sentAt != nil {
+                guard !Task.isCancelled else { break }
+                guard let quote = note.quote else { continue }
+                let resolved = !document.contains(quote)
+                if note.resolved != resolved { changes[note.id] = note }
             }
+            return changes
+        }
+        let changes = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        guard !Task.isCancelled, !changes.isEmpty, var review = reviews[path] else { return }
+        // Do not roll back edits or resurrect notes removed while the document was being searched.
+        for index in review.annotations.indices {
+            let note = review.annotations[index]
+            if changes[note.id] == note { review.annotations[index].resolved.toggle() }
         }
         if review != reviews[path] { reviews[path] = review }
     }
@@ -103,12 +125,16 @@ final class FilePreviewCenter: ObservableObject {
 
     private func save() {
         let snapshot = reviews
-        saveQueue.async { [fileURL] in
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            try? FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: fileURL, options: .atomic)
+        pendingSave?.cancel()
+        let work = DispatchWorkItem { @Sendable [fileURL] in
+            do {
+                try PrivateDataFile.write(JSONEncoder().encode(snapshot), to: fileURL)
+            } catch {
+                DispatchQueue.main.async { DebugLog.write("file reviews: persistence failed") }
+            }
         }
+        pendingSave = work
+        saveQueue.async(execute: work)
     }
 
     /// Drain ordered saves before termination or reading the durable snapshot.
@@ -152,19 +178,39 @@ enum AnnotationSource: Equatable {
     }
 }
 
-enum FileAnnotationText {
+struct FileAnnotationText {
+    private let document: String
+
+    private let searchOptions: String.CompareOptions
+
+    init(_ contents: String) {
+        document = Self.normalized(contents)
+        // Only ASCII documents can skip Unicode equivalence checks on every quote.
+        searchOptions = document.utf8.allSatisfy { $0 < 128 } ? .literal : []
+    }
+
     /// Lowercased alphanumerics with single spaces, so rendered selections
     /// (which have lost `**`, backticks, link syntax) match the raw Markdown.
     static func normalized(_ text: String) -> String {
-        let mapped = text.lowercased().unicodeScalars.map {
-            CharacterSet.alphanumerics.contains($0) ? Character($0) : " "
+        var result = ""
+        result.reserveCapacity(text.utf8.count)
+        var space = false
+        let alphanumerics = CharacterSet.alphanumerics
+        for scalar in text.lowercased().unicodeScalars {
+            if alphanumerics.contains(scalar) {
+                if space { result.append(" ") }
+                result.unicodeScalars.append(scalar)
+                space = false
+            } else {
+                space = !result.isEmpty
+            }
         }
-        return String(mapped).split(separator: " ").joined(separator: " ")
+        return result
     }
 
-    static func contains(_ document: String, _ quote: String) -> Bool {
-        let needle = normalized(quote)
-        return !needle.isEmpty && normalized(document).contains(needle)
+    func contains(_ quote: String) -> Bool {
+        let needle = Self.normalized(quote)
+        return !needle.isEmpty && document.range(of: needle, options: searchOptions) != nil
     }
 
     /// The occurrence of `quote` in `rendered` nearest to `hint`.

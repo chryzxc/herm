@@ -861,7 +861,7 @@ struct EdgeTaskPreview: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(task.previewTitle(in: bots))
-                        .dockFont(.body, weight: .semibold)
+                        .dockFont(.body)
                         .lineLimit(1)
                     if let board = task.kanbanBoardLabel {
                         Text(board)
@@ -896,7 +896,7 @@ struct EdgeTaskPreview: View {
                     let showStatus = !(task.tone == .working && task.detail?.isEmpty == false)
                     if showStatus {
                         Text(task.displayStatus)
-                            .dockFont(.metadata, weight: .medium)
+                            .dockFont(.metadata)
                             .foregroundStyle(task.tone == .attention ? task.tone.color : Color.dockSecondaryText)
                     }
                     if let detail = task.detail, !detail.isEmpty, task.choices.isEmpty {

@@ -60,7 +60,10 @@ enum AttachmentPayload {
     }
 
     private static func checkedSize(_ url: URL, maximumBytes: Int) throws -> Int {
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        // A reused URL can still report the previous size after the file was edited.
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        let values = try fresh.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         guard values.isRegularFile == true, let size = values.fileSize, size >= 0, size <= maximumBytes else {
             throw HermesGateway.GatewayError.imageAttachFailed(
                 "Select a regular file no larger than \(maximumBytes) bytes.")

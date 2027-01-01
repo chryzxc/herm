@@ -22,22 +22,30 @@ struct ComposerContextPreview: View {
             Spacer()
             Button("Close") { dismiss() }.buttonStyle(.dockSecondary)
         }.foregroundStyle(Color.dockPrimaryText).frame(width: 540, height: 420)
-            .task {
-                if let url = context.attachmentURL {
-                    let contents = await Task.detached { () -> String? in
-                        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                            size <= 8 * 1024 * 1024,
-                            let data = try? Data(contentsOf: url), data.count <= 8 * 1024 * 1024
-                        else { return nil }
-                        return String(data: data, encoding: .utf8)
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    fullText = contents
-                    text =
-                        contents.map {
-                            String($0.prefix(256 * 1024)) + ($0.count > 256 * 1024 ? "\nPreview truncated." : "")
-                        } ?? "Attachment is unavailable. The reference has been kept."
+            .task(id: context.attachmentURL) {
+                fullText = nil
+                text = ""
+                guard let url = context.attachmentURL else { return }
+                let worker = Task.detached(priority: .userInitiated) { Self.preview(at: url) }
+                let result = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
                 }
+                guard !Task.isCancelled else { return }
+                fullText = result?.full
+                text = result?.display ?? "Attachment is unavailable. The reference has been kept."
             }
+    }
+
+    nonisolated static func preview(at url: URL) -> (full: String, display: String)? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard !Task.isCancelled, url.isFileURL,
+            let data = try? AttachmentPayload.read(url, maximumBytes: AttachmentPayload.contextLimit),
+            !Task.isCancelled, let full = String(data: data, encoding: .utf8)
+        else { return nil }
+        let prefix = full.prefix(256 * 1024)
+        return (full, prefix.endIndex == full.endIndex ? full : String(prefix) + "\nPreview truncated.")
     }
 }

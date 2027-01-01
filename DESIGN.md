@@ -1686,7 +1686,7 @@ Older sections are migrated to the template when they are next changed.
 
 ### Side activity notch
 
-Quiet’s menu can collect routine completions in the local Activity digest without delaying decisions. Show the reporting gateway, event kind, source and time. Open source follows the captured reference; Later keeps the digest intact.
+Quiet’s menu can collect routine completions in the local Activity digest without delaying decisions. Show the reporting gateway, event kind, source and time. Open source follows the captured reference; Later keeps the digest intact. Use regular body text for digest and task titles and regular metadata for details, times and quota windows, even inside buttons. Reserve stronger weights for controls, headers and quota values.
 
 Talk to Herm names the live call. Dictate into draft names the editable transcription. Before a screen-aware voice turn leaves the Mac, identify the captured app, gateway and profile. Include only checked window metadata, text and screenshot sources. Sending speech alone omits all screen context.
 
@@ -5783,8 +5783,10 @@ A newly mounted live reply always renders its first snapshot.
 
 Website links in native Markdown keep their underlined accent labels and a
 fixed-size inline site icon. GitHub uses the bundled theme-aware mark; other
-public websites load their HTTPS origin's `/favicon.ico` without cookies or
-redirects and retain a theme-aware globe when unavailable. Custom labels are
+public websites load their HTTPS origin's `/favicon.ico` without cookies, saved
+credentials or redirects. Local and reserved names such as `.local`, `.home.arpa`
+and `.onion` keep the theme-aware globe. Icon downloads stop at 256 KiB and
+ImageIO downsamples them to at most 48 pixels off the UI thread. Custom labels are
 preserved; bare GitHub PR and issue URLs may use `PR #123` and `Issue #123`.
 When an icon finishes loading, only its text run redraws.
 Fixed icon bounds preserve text layout and the link destination.
