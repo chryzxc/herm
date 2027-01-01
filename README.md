@@ -29,6 +29,8 @@ Built with SwiftUI, Herm gives you a native GUI for local and remote agents. [Co
 2. Download **Herm.dmg** from [Releases](https://github.com/chryzxc/herm/releases/latest), open it and drag Herm into Applications.
 3. Open Herm and follow the welcome guide to check your connection, choose a bot and customize the notch. To connect another backend, open **Settings → Gateway → Add gateway**. [Compare local, remote, SSH and Cloud connections](docs/guide.md#local-vs-remote-backends).
 
+Before you send the first message in a new chat, choose its bot above the composer. With several gateways connected, you can choose the gateway there too. Your text and attachments move with it.
+
 After a restart, Herm shows when it’s connecting to Hermes Agent, waiting for the local gateway to start, or loading chats. If the connection fails or startup takes longer than 45 seconds, the workspace opens so you can check **Settings → Gateway**.
 
 Open **Settings → Updates** to check Herm and Hermes Agent separately. Settings and the Updates popover highlight **Current build**. Nightly updates show the installed and available commits even when the version stays the same. Hover over the small line below for details about the other channel. Its download icon saves the DMG without changing the running app.
@@ -170,12 +172,28 @@ Select a finished chat to inspect a generated chart in the notch. Pick a point t
 | --- | --- |
 | ![Trail visits in the notch with Monday selected at 117 visits and a Sunday peak of 318](docs/media/notch-result-chart.webp) | ![Table preview of the first six days of trail visits with controls to page through the rows](docs/media/notch-result-table.webp) |
 
+## Build workflows in chat
+
+Select **+** in the composer, then **Workflows** > **Open workflows**. In the inspector, describe the work and choose **Preview plan**, start from a template, or choose **Blank** to build it step by step. To start from a chat draft, type “Gather sources, then compare the findings, then write a brief” and choose **Build from message** in the same menu. Review the steps before using them in chat.
+
+| Describe the work or start from a template | Edit the steps and assign agents |
+| --- | --- |
+| ![Workflow library with a goal field, template buttons, and recent, draft and saved workflows drawn as agent faces](docs/media/workflow-library.webp) | ![Workflow editor with a planning step, two agents working at the same time and a final summary](docs/media/workflow-builder.webp) |
+
+Choose **Add step** to run another instruction next, or **Add two at once** to have two agents work in parallel. Edit any step in place. Its **…** menu inserts, moves, duplicates or removes steps. **Save version** keeps a reusable copy on this Mac. **Use in chat** selects it for one message. Remove the selection with **×** to send a normal message instead.
+
+Unassigned, sequential steps go to the current assistant as one prompt. Assigned work and parallel branches open for review before Hermes creates Kanban tasks. Check the gateway, project and agents, then choose **Start work**. The latest confirmed run appears above the composer. Conditions and approval gates remain draft-only.
+
 ## Chats and inspector tabs
 
 Right-click an inspector tab to pin it or close other eligible tabs. In Files,
 search by path or enter a file and line number, such as `App.swift:42`.
 The inspector’s + menu accepts web addresses. Start a query with `?` and
 press Return to search Google.
+
+Open **Workspace overview** from the navigation rail to search your chats or filter them by state, host or model. Select **+** on two chats, then pick a layout to open them side by side.
+
+![Workspace overview with chats grouped by day and two selected for a split](docs/media/workspace-picker.webp)
 
 <details>
 <summary>See Inbox, session history, individual steps and Artifacts</summary>
@@ -363,6 +381,8 @@ In **Tasks → Current work**, the bar shows how matching tasks are distributed.
 ## Appearance
 
 Choose a skin in **Settings → Appearance**. See the workspace in [dark and light Glass](docs/workspace.md) or compare [Brutalist and Cartoon](docs/skins.md#paper-and-print) with [Storm](docs/media/skins/storm.webp). **Compact** density reduces spacing while keeping text at the same size. You can also [import a T3Code palette](docs/guide.md#appearance).
+
+Menus, selects, alerts, date pickers and other controls follow your skin in every window. File panels and the edit menu inside text stay standard macOS.
 
 **Blink** is the default Herm Face. Choose **Blink**, **Wave** or **Plush** in **Settings → Appearance** to update faces across Herm, including running subagents. Custom agent appearances and uploaded portraits stay in place.
 

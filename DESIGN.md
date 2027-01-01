@@ -547,7 +547,7 @@ and `DockComponentStyles.swift`.
 | Navigation row | `DockNavRow(title:icon:isSelected:showsUpdateBadge:style:action:)` | One destination in a navigation list or page-local nav (tabs down a pane, settings categories) |
 | Inline tools | `DockToolGroup { … }` | Adjacent compact icons share a single interaction treatment. Reserve a filled face for active tools. |
 | Closable tabs | `.dockWorkspaceTab(selected:hovered:)`, `DockTabCloseButton` | Shared tab selection and close affordance across inspector and chat strips. Keep targets stable and preserve native drag surfaces. |
-| Floating panel | `.dockHUDPanel()`, `.dockRaisedPanel(shape)` | One themed surface and shadow for transient overlays. Use the shaped variant for a custom outline. Native popovers provide their own depth and use `.dockMenuSurface()`. |
+| Floating panel | `.dockHUDPanel()`, `.dockRaisedPanel(shape)` | One themed surface and shadow for transient overlays. Use the shaped variant for a custom outline. Content inside `.dockPopover` uses `.dockMenuSurface()`. |
 | Floating tools | `DockFloatingToolbar { … }`, `DockToolDivider()`, `.dockToolInset()` | Group adjacent actions over a canvas, map or document. Keep spacers outside each group so the work stays interactive between them. Inset text, text menus and counters with `.dockToolInset()` so they don't touch the panel edge. |
 | Icon button | `DockIconButton(icon:label:isProminent:isBusy:size:style:action:)` | Icon-only actions in header bars (28pt) and section headers (24pt) |
 | Copy button | `DockCopyButton(_:label:accessibilityLabel:presentation:iconSize:color:confirmationColor:)` | Copy actions that confirm in place with a temporary check. Use .toolbarIcon to match the adjacent icon button target. Otherwise use icon, text, or icon-and-text presentation to preserve the surrounding control treatment |
@@ -563,9 +563,23 @@ and `DockComponentStyles.swift`.
 | Inspector group | `.dockCard(padding:)` | Grouped detail inside an inspector |
 | Buttons | `.dockCompact`, `.dockPress`, `.dockSecondary`, `.dockPrimary`, `.dockLink`, `DockActionLabel` | Compatibility alias, icon controls, outlined actions, the local primary action, inline navigation, pending state; text-action size is inherited |
 | Inputs | `.dockGlass`, `.dockSwitch`, `DockTabBar` / `DockTabButton` | Text fields, toggles, local scopes (never native `.segmented`) |
+| Choices | `DockMenuPicker`, `DockOptionPicker`, `DockSegmentedPicker`, `DockSelectionList` | Pick one value. Use short titles and put the full path or explanation in the option's `detail` |
+| Values | `DockStepper`, `DockSlider`, `DockDateField`, `DockDateEditor`, `DockColorField`, `DockLabeledRow` | Number, date and color entry, and a label with its value on one line |
+| Menus | `DockMenu`, `.dockContextMenu`, `DockMenuLabel` | Button menus and right-click menus. A right-click menu whose conditions are all false does not open |
+| Dialogs | `.dockAlert`, `.dockConfirmation`, `.dockRename`, `DockDialogWindow` | Messages, confirmations and renames. Use `DockDialogWindow` only where no SwiftUI view owns the question |
+| Presentations | `.dockSheet`, `.dockPopover` | Sheets and popovers |
+
+**No system-drawn controls.** Every control comes from this library; `make native-control-contract`
+rejects the SwiftUI and AppKit ones. `docs/native-controls.md` lists the replacements and the few
+exceptions, such as file panels and the edit menu inside text.
+
+**Shared edges.** Text, icons and rules in a pane start and end on the same vertical lines as the cards
+beside them. A borderless control that pads its own label for a hover fill must also use
+`.dockEdgeAligned()`, which moves the fill into the gutter and keeps the label on the line. Disclosures
+that hold full-width rows use `DockDisclosureGroupStyle(indentsContent: false)`.
 
 Horizontal and vertical three-dot menu icons use Phosphor's bold paths at the
-existing control size in both SwiftUI and native menus. They inherit the
+existing control size in every menu. They inherit the
 control's themed ink and retain its orientation.
 
 **Signage card anatomy.** Row 1 has the status dot, a one-line 12pt semibold
@@ -1060,10 +1074,10 @@ Each foreground avatar cuts out the layer behind it so faces never bleed through
 It keeps the same footprint as a single avatar. In All gateways, it lists all visible bots grouped
 by gateway. Picking a bot also selects its owning gateway. Selecting a gateway filters the lists without
 changing the active chat, open tabs or inspector. Show gateway badges in the
-combined list and omit them in a single-gateway filter. In All gateways, Compose
-opens the gateway menu, then the shared searchable bot picker for that gateway.
-Only choosing a visible bot starts a new chat. Keep the sidebar filter unchanged.
-When scoped to a bot, Compose uses that bot directly.
+combined list and omit them in a single-gateway filter. Compose always opens a new
+chat at once, without a menu. It uses the filtered gateway and bot. In All gateways it stays on the open chat's
+gateway, and with no bot filter it uses that gateway's current bot. The new chat's composer offers the gateway and
+bot. Keep the sidebar filter unchanged.
 Kanban worker transcripts are excluded from the Chats list, search, and unread inventory.
 Refresh stays with the section actions. The sidebar status row and connection
 popover offer Reconnect when a gateway is unavailable. Connecting and reconnecting
@@ -1394,6 +1408,8 @@ A workspace miniature reflects content structure, not a capture of private text.
 - Confirm persistent or externally visible Hermes mutations before sending them.
 - State exactly what the action affects; do not use vague labels such as
   “Continue.”
+- Ask with `.dockConfirmation` or `.dockAlert`. Escape always cancels, and Return never
+  confirms a destructive action.
 - In-turn steering is an exception: it is explicitly presented as an ephemeral
   correction and does not need a confirmation dialog.
 - After a mutation, refresh or apply Hermes’ authoritative result. Do not
@@ -1552,6 +1568,14 @@ live memory. Only an explicitly selected, rechecked idle static local preview
 can unload. Reopening it reloads the original file.
 
 The model chip shows the current thinking effort beside the model name and a lightning icon when Fast is enabled. The speed switch moves immediately and indicates a pending change; the chip reflects the confirmed setting, and a failed change restores the switch. The picker stays open for model selection and catalog refresh, with vertical insets around its contents. The model picker keeps provider marks beside a search field and compact model list. Matching leading circles mark model choices, with a check identifying the active model; available thinking effort choices wrap into a compact grid below the choices, with a check and contour identifying the selected effort, with fast and catalog actions separated by a divider.
+
+Hermes answers a model-list request from its cache and fetches missing provider lists afterwards. Every model list
+(composer, bots, automations, subagents) reads the catalog again shortly after loading (`ModelCatalogReread`), and new
+models join the list in place without a loading state. A failed second read keeps the shown list.
+
+Under the active provider's name, the picker shows the account in use, how long ago its limits were read, and one
+meter row per allowance (`QuotaWindowMeter`, shared with the notch quota list): window, bar, percentage left and time
+until reset. Exact dates are in tooltips. If the account in use is unknown, the block says limits are unavailable.
 
 Ask for confirmation when Hermes warns that switching models would drop a large
 cached context. Explain the possible one-time uncached input charge before switching.
@@ -2163,8 +2187,8 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   destination names the captured profile and session; a chosen project is
   explicit. Workspace navigation never retargets a nonempty quick draft.
   Captured URLs are references, not browser or agent actions. Files use
-  bookmarks; pasted images live in draft-owned storage. One PDF up to 25 MB
-  and image/generic files up to 50 MB are supported. Folders are rejected.
+  bookmarks; pasted images live in draft-owned storage. One PDF up to 50 MB,
+  images up to 25 MB and generic files up to 50 MB are supported. Folders are rejected.
   Generic files use file.attach and its actual returned reference.
   Missing, changed and inaccessible files remain visible for repair. Preparing,
   rejected and uncertain submissions use the existing status slot. Protected
@@ -2416,7 +2440,7 @@ static symbol.
 
 **Placement.** Drag the notch along either side of any connected display. It
 snaps to the nearest side and persists that side, the display, and the
-relative vertical position. The native context menu also offers left/right
+relative vertical position. The context menu also offers left/right
 placement and Quit. Screen changes clamp the surface to an available display.
 
 ### Office simulation and exterior
@@ -2723,7 +2747,7 @@ Command Center lists Open work from the current layout before actions. Match exa
 titles first. Arrows and hover change the scope preview only; Return activates the
 highlighted result. Do not index browser history, transcript text or closed tabs.
 
-**Connection paths.** In Gateway connections, expand Machines, agents and live panes to answer “Which machine owns this chat, and can I open it now?” Each path joins a machine to its named Hermes Agent gateway using existing connection and reconciliation state. Select a path by click, keyboard or VoiceOver to highlight it and reveal its reported bots, verified process owner, active chats, decisions and mounted visible transcripts below. Select it again to return or select another path to switch details without switching gateways. Long paths wrap onto two levels. For example, a reconciling remote gateway has a dashed link and shows last known activity with chat links disabled until online. Missing inventories stay unavailable. Opening a chat uses its original gateway; inspection never starts a refresh.
+**Connection paths.** In Gateway connections, expand Machines, agents and live panes to answer “Which machine owns this chat, and can I open it now?” Each path joins a machine to its named Hermes Agent gateway using existing connection and reconciliation state. Select a path by click, keyboard or VoiceOver to highlight it and reveal its reported bots (18pt avatar beside each name), verified process owner, active chats, decisions and mounted visible transcripts below. Select it again to return or select another path to switch details without switching gateways. Long paths wrap onto two levels. For example, a reconciling remote gateway has a dashed link and shows last known activity with chat links disabled until online. Missing inventories stay unavailable. Opening a chat uses its original gateway; inspection never starts a refresh.
 
 Gateway connections expands by machine and gateway. List reported agents, active chats and decisions with their owners. Open a chat through its original gateway only. Separate reconciliation from transport health and message delivery. Count mounted visible transcripts on demand and explain what they follow without adding a poller or a performance mode.
 
@@ -2859,7 +2883,8 @@ when Herm cannot read it. Disconnected rows omit the unavailable version label.
 Version availability does not change connection status. A gateway with an
 unavailable connection shows a Reconnect action in the popover and a compact,
 unboxed status row inside its Chats section. The row leaves an 8pt gap above it
-and uses a 24pt icon-only Reconnect action beside the status. During
+and uses a 28pt icon-only Reconnect action beside the status, matching the size
+and right edge of the section header actions. During
 a retry the status shows progress in place. The row exposes diagnostics on
 hover and to VoiceOver. Both actions retry only that gateway
 without replacing the workspace or dropping saved rows. The rail dot changes
@@ -2887,7 +2912,7 @@ Give ordinary session titles
 secondary text and timestamps metadata text. Use primary text for selected, unread,
 failed and input-requesting sessions. Keep inline editing at full contrast.
 Align session titles with the section heading. Use the standard 12pt `rowTitle` for session titles, inline renaming, Needs you titles, agent names, and Main chat. Use 11pt `metadata` for previews, matching the timestamps. Replace the time with actions on hover or focus.
-Use a subtle rounded selection fill without a border. Give the agent avatar and gateway icon separate circular badges with 14pt content and equal compact insets. Keep project and source in separate compact pills, with the colored folder and project name together. Space the badges and pills 2pt apart as one cluster, with a wider gap before the detail text. Keep the message excerpt in the hover card. The hover card also names the full model beside its provider mark, including models without a known mark, and shows Started and Updated times when they differ. Let the project name use the space left by the badges, source, and trailing status. Use this same row under agents and projects.
+Use a subtle rounded selection fill without a border. Give the agent avatar and gateway icon separate circular badges with 14pt content and equal compact insets. Keep project and source in separate compact pills, with the colored folder and project name together. Space the badges and pills 2pt apart as one cluster, with a wider gap before the detail text. Keep the message excerpt in the hover card. The hover card also names the full model beside its provider mark, including models without a known mark, and shows Started and Updated times when they differ. Let the project name use the space left by the badges, source, and trailing status. The trailing status takes no width or gap while it is empty, so the provider mark ends on the same right edge as the timestamp. Use this same row under agents and projects.
 Opening the session acknowledges
 the history warning while retaining error details in the transcript.
 Approval and clarification marks follow open requests, not historical activity
@@ -2930,6 +2955,8 @@ pending, and unavailable states; offer Reconnect when the backend is offline.
 Use inline-sized text actions in this compact popover.
 Show the latest redacted diagnostic under its gateway status. Diagnostic text
 wraps across the popover and can be selected and copied.
+Keep the title and Gateway settings fixed. Scroll everything below them once the
+content reaches 520pt, or less on a short screen, so the popover stays on screen.
 Keep the indicator's dot tied to backend connectivity.
 
 The sidebar is the reference implementation of the navigation patterns in
@@ -3011,7 +3038,7 @@ selection, and Pin/More actions. Search and refresh remain in the popover header
 Session management follows a progressive action hierarchy: Pin is the only
 direct session-management control and shares the profile-scoped pinned store
 with the Pinned filter. Rename, Hide/Show, and Delete live in the row’s More
-menu and native context menu. Rename edits inline; visibility and deletion
+menu and context menu. Rename edits inline; visibility and deletion
 remain Hermes-authoritative mutations, with a shared confirmation/error
 surface. Runtime controls (steer, branch, compress, interrupt, and model
 changes) stay with the active-session workspace rather than navigation.
@@ -3616,7 +3643,7 @@ Markdown headings; full agent reports retain the shared Markdown renderer at a
 12pt body size. History freshness stays in its header slot. List and history titles
 use 12pt medium; selection is conveyed by the surface and leading marker.
 
-Creation and editing use matching native sheets with schedule explanations, delivery, working directory, and
+Creation and editing use matching sheets with schedule explanations, delivery, working directory, and
 model/provider overrides. Editing loads the complete Hermes job before saving.
 Run now, Pause, Resume, and Remove preserve their confirmation and capability
 gates. Pause and Resume use the authoritative profile-scoped mutation path.
@@ -4058,7 +4085,7 @@ anchors, not the timeline canvas. The footer holds replay play/pause, restart,
 speed (0.5–4×), the coverage slot, and the legend. Unnamed delegates are titled by
 their goal's first line. Bots and temporary subagents get separate Activity lanes. Bots use `SessionBotParticipants` to include explicitly attributed replies and direct Bot calls across the selected requests; All activity shows unique profile identities from all loaded requests. Chat uses the same author lookup. Plain-text mentions do not establish participation. Transcript-only appearances carry unavailable timing; no inferred delegation links or execution intervals are drawn. Direct dispatches retain exact job/profile/session references.
 
-The on-demand Subagents tab uses one continuous canvas across skins. Separate roster and details with a single hairline. The tab supplies the title. Place the status filter and clock above workers, and Timeline and Expand beside Overview and Activity. Worker rows use the shared list selection treatment, with each worker’s stable identity accent confined to its icon. A worker with a matching profile in the session gateway’s Bot roster uses that Bot’s display name and avatar. The shared Overview and Activity header pairs the selected worker’s title with the matching Bot’s 36pt avatar. Wrap reported profile, model, route and role beneath the title. Use the shared provider mark for recognized model families and a CPU glyph otherwise. Each field exposes its label and full value on hover and to VoiceOver. Pair status glyphs with labels and a one-line result, activity or assignment preview. Run bars share a clock range across all workers, including filtered rows. Omit bars for missing or invalid intervals. Only connected running workers extend to the current time. At 720pt and above, show a scrolling roster beside the selected worker. Narrow layouts stack up to three rows above details. Overview leads with the assignment, followed by the result or latest action and up to three recent events. Align disclosure titles and body text on the same edge. Omit repeated assignment titles and keep worker metadata together. Activity search matches event titles, tools, context, inputs, results and outcomes. Activity shows the full event history along a vertical line with tool and file markers. Expand uses `DockExpandedPage` with a sheet fallback.
+The on-demand Subagents tab uses one continuous canvas across skins. Separate roster and details with a single hairline. The tab supplies the title. Place the status filter and a labeled Timing / Network switch above workers, stacking them when the roster is too narrow. Show the shared clock range on its own line in Timing. Place Timeline and Expand beside Overview and Activity. Worker rows use the shared list selection treatment, with each worker’s stable identity accent confined to its icon. A worker with a matching profile in the session gateway’s Bot roster uses that Bot’s display name and avatar. The shared Overview and Activity header pairs the selected worker’s title with the matching Bot’s 36pt avatar. Wrap reported profile, model, route and role beneath the title. Use the shared provider mark for recognized model families and a CPU glyph otherwise. Each field exposes its label and full value on hover and to VoiceOver. Pair status glyphs with labels and a one-line result, activity or assignment preview. Run bars share a clock range across all workers, including filtered rows. Omit bars for missing or invalid intervals. Only connected running workers extend to the current time. At 720pt and above, show a scrolling roster beside the selected worker. Narrow layouts stack up to three rows above details. Overview leads with the assignment, followed by the result or latest action and up to three recent events. Align disclosure titles and body text on the same edge. Omit repeated assignment titles and keep worker metadata together. Activity search matches event titles, tools, context, inputs, results and outcomes. Activity shows the full event history along a vertical line with tool and file markers. Expand uses `DockExpandedPage` with a sheet fallback.
 Agent network groups the session’s workers by reported parent or launch call.
 Show up to five recent handoffs with a persistent source and destination only
 when a successful event reports both. The arrow moves once unless Reduce Motion
@@ -4498,6 +4525,10 @@ Assignment is one step from the card's More and context menus ("Assign to"),
 listing Bot profiles with the current assignee checked plus Unassign. Like the
 desktop assignee menu, it reassigns and reclaims a live worker first, so a
 running card can change hands.
+
+### Chat workflows
+
+Open Workflows from the composer attachment menu, where it is a submenu row, or the inspector tab picker, never as a rail destination. Use 12pt `body` text throughout the tab, semibold for headings and names, and 11pt `metadata` for details; `pageTitle` is too large here. The library is one goal field, template buttons, then Recent work, Drafts and Saved as matching rows; each row ends with the workflow's steps drawn as agent faces, stacked where work is parallel. Opening a template without changing it does not create a draft. Keep selection scoped to the next message. The builder is one top-to-bottom rail: an agent face at each stop, every instruction editable in place, and a fork where two agents work at once. The workflow name is the header field. Insert, move and duplicate live in each step's menu; dragging a face onto another step moves it there. Use the existing composer for unassigned instruction sequences. Show only scoped work, actual dependencies and recorded handoffs. Use the same selected task in graph and list. Open the owning Kanban card for decisions. Keep unsupported gates editable but never launch them as prose. Saving a local template or opening a schedule must not dispatch work. Review the destination and assigned steps before launch; verify the staged graph before releasing it.
 
 ### Tasks
 
@@ -5509,9 +5540,11 @@ container and do not insert a status row above it.
 
 The icon rail keeps the selected destination when the Chats list collapses.
 Workspace overview opens from the rail’s destination menu and can be pinned to the
-rail. It lists open chats first, then loaded chats by gateway identity, as compact
-rows without transcript previews. Filter by state, host, reported model or a
-mounted branch; follow the current project and chat back to its open pane. Recent destinations keep their original gateway.
+rail. Search comes first, then filters for state, host, project, mounted branch and
+reported model. Open chats lead the list; loaded chats follow by gateway identity and
+then by day, one line each with model and age, without transcript previews. The split
+control replaces the age on the hovered row, or on every row once a split is started.
+Layout actions stay together in the footer. Recent destinations keep their original gateway.
 Keep the loaded inventory in column, gateway and newest-first order. Typing,
 moving the cursor and dragging tiles reuse that order until the inventory changes.
 Drag one tile onto another to compare them without acknowledging unread replies,
@@ -5857,7 +5890,7 @@ and grows for narrow toolbars, multiline drafts, attachments, suggestions, and a
 errors. When the toolbar runs out of width, the model and attachment controls take
 the first row. Quota and context stay on one line each, and the action group stays
 trailing on the bottom row. Files, Images, and Folder share one native picker presentation, configured for
-the selected action. Files and composer drops accept generic files up to 8 MB as
+the selected action. Files and composer drops accept generic files up to 50 MB as
 removable context chips, using the existing protected file upload on send.
 Dragging files over an editable composer traces its outline once. Attachment
 chips appear as soon as the item is staged, with no entrance animation. An image
@@ -6095,7 +6128,11 @@ In the expanded panel, an empty new chat with no session yet shows a 28pt projec
 folder icon and **Choose project** (the project's folder name once chosen). It opens an anchored popover with a
 search field, the Herm projects (check on the current one) and **New project**, which creates a project from a
 folder. The choice sets the folder the session is created in, and the new session is grouped under that project as
-soon as it exists. The bar is absent in the popover, once a session exists, and in Bot chats.
+soon as it exists. The project choice is absent in the popover, once a session exists, and in Bot chats.
+Until the first message is sent, the same bar ends with a gateway menu (with several gateways) and a searchable bot
+menu. Choosing either moves the text and attachments into a new chat there, after any draft already waiting. A bot
+change keeps the chosen project; a gateway change clears it. The attachment row names the destination only once this
+bar is gone.
 A chat without a session starts in the chosen worktree directly. When the
 session worktree has a committed HEAD, **New task in worktree…** creates a new
 worktree and moves the draft to a new chat there. Existing shells keep running in
@@ -6921,7 +6958,7 @@ WebKit batches console errors while keeping the latest 50 lines available to att
 numbered pins per page. A trusted click opens the themed note editor. Return
 adds a pin, Shift-Return inserts a newline and Command-click pins without a note.
 Escape dismisses the note or exits annotation mode, keeping collected pins.
-Choose a marker or the floating Review pins button to open the native popover.
+Choose a marker or the floating Review pins button to open the popover.
 Each row supports editing, inclusion and removal. Add to draft appends one
 removable context and available crops to the current composer, preserving its
 contents and leaving unchecked pins available. Only the user sends the draft.
@@ -7077,6 +7114,12 @@ headers and selection. Apply the day selection treatment once to its header.
 ### Activity usage heatmap
 
 Select a reported day by square or menu to inspect work on the reporting gateway. Activity dates may differ from session-start usage dates. Work’s project trends follow its period and gateway and show linked chats and task completions only. Do not assign gateway-wide tokens to projects.
+
+Project trends answers “which days did this project move?”. Each day is a divider-led row: date, a bar
+measured against the busiest day shown, chats and completed tasks, and the day's usage for All projects.
+Selecting a row opens that day in Day detail. The project menu shows folder names, adds the parent folder
+when two match, and keeps the full path in the option's detail line. Rows, menu and dividers share the
+edges of the card below.
 
 Activity → Spend shows the yearly usage heatmap above the fixed 30-day spend report.
 Tokens, Cost, and API calls select the measured intensity; hovering a day shows

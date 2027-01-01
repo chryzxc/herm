@@ -138,7 +138,7 @@ reference for later resumption. **Watch activity** focuses ordinary session acti
 blocking decisions and failures remain visible globally. Result Peek's **Compare with previous
 read** compares two deliberately loaded snapshots, including changed output references.
 
-The quick composer accepts dropped files and links, pasted text and images, and an explicitly chosen project for a new session. Its **To** picker captures the profile and session before sending. **Drafts** restores unsent content after a restart; missing or changed files remain visible. Images, one PDF up to 25 MB, and generic files use Hermes' attachment methods when supported. Interrupted or uncertain submissions require reviewing the destination session before resending.
+The quick composer accepts dropped files and links, pasted text and images, and an explicitly chosen project for a new session. Its **To** picker captures the profile and session before sending. **Drafts** restores unsent content after a restart; missing or changed files remain visible. Images, one PDF up to 50 MB, and generic files use Hermes' attachment methods when supported. Interrupted or uncertain submissions require reviewing the destination session before resending.
 
 **Settings → Notifications** controls the desktop alert sound and separate alerts for completions,
 approvals/questions, session failures, automation results, Kanban updates, quota warnings, watched
@@ -613,9 +613,9 @@ follow the selected gateway, or show bots from all gateways when unfiltered.
 Choose **All gateways** to browse sessions across gateways, or **All agents** to
 browse the selected gateway without an agent filter. **All agents** stacks avatars
 from the current gateway scope, keeping each face distinct where they overlap. In **All gateways**, the bot
-picker lists every visible bot under its gateway name. To start a chat from
-**All gateways**, click **New chat**, choose a gateway, then search for or
-select a bot on that gateway. Changing gateways keeps the
+picker lists every visible bot under its gateway name. **New chat** opens
+a chat right away, on the open chat’s gateway when you’re viewing **All gateways**. Until you send the first
+message, use the menus above the composer to change its gateway or bot. Changing gateways keeps the
 sidebar header in place and does not switch the open chat. The sidebar stacks enabled session sections below
 search for the current scope. Click a section title or press Space or Return
 when it has focus to expand or collapse it.
@@ -1015,7 +1015,7 @@ The composer’s **@** picker shows each bot’s actual name, with its descripti
 - **Removable context tray** keeps attached PRs, browser pages, files, and conversation excerpts beside the draft. Inspect or remove a chip before sending. **Send to chat** and **Attach to chat** list bots across connected gateways. Pick a bot, then **Main chat**, **New session**, or **Existing sessions** to choose one of that bot’s conversations. Herm opens that chat and stages a chip without sending or replacing its draft.
 - **Steering during a turn**: guidance you type while Herm is working can join the running turn at the next tool boundary. If Hermes can no longer accept a correction for that turn, the message stays in the queue for the next turn.
 - **Queued messages**: when the current conversation has queued messages, every subsequent send joins the end of that queue, including plain text during a running turn. New submissions also wait behind a redirect still awaiting Hermes' reply. During a turn, text and attachments queue together. Submitting clears the composer immediately while preserving images, PDFs, context, and reply quotes with the message.
-- **Attachments**: files, pasted images, prompt snippets, several images or PDFs at once (up to 25 MB per PDF). PDFs are sent as original files for the agent to read, without requiring `pdftoppm`; sent images show previews and documents show file-type labels. Gateway chats include uploaded images in the agent’s turn, and keep the draft if Hermes cannot confirm the attachment. Drop Markdown, text, source, and other files into the composer as removable attachments (up to 8 MB each); uploads require Hermes protected file attachment support. **Files** and **Images** open a native attachment picker; **Folder** opens a directory picker and inserts its path into the draft.
+- **Attachments**: files, pasted images, prompt snippets, several images or PDFs at once (up to 25 MB per image and 50 MB per PDF). PDFs are sent as original files for the agent to read, without requiring `pdftoppm`; sent images show previews and documents show file-type labels. Gateway chats include uploaded images in the agent’s turn, and keep the draft if Hermes cannot confirm the attachment. Drop Markdown, text, source, and other files into the composer as removable attachments (up to 50 MB in total per message); uploads require Hermes protected file attachment support. **Files** and **Images** open a native attachment picker; **Folder** opens a directory picker and inserts its path into the draft.
 - **Video replies** play inline with native playback, seeking, volume, and fullscreen controls. Playback starts when you press Play and stops when the attachment leaves the view. Open and Download remain available; formats or codecs macOS cannot play show an unavailable message.
 - **Model picker** grouped by provider, with search. A conversation's reported model can appear before the model catalog finishes loading; provider routing still comes from the catalog. **Edit available models… → Unselect All** hides every model except the active one; selections are saved locally.
 - An open chat can switch models before its live session appears in stored history, once Hermes confirms the session and its current revision.
