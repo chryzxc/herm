@@ -37,7 +37,7 @@ struct TaskSourceTests {
         let sheet = try String(
             contentsOf: root.appendingPathComponent("Sources/Herm/Tasks/TaskProviderTokenSheet.swift"),
             encoding: .utf8)
-        #expect(sidebar.contains(".sheet(item: $taskProviderTokenRequest)"))
+        #expect(sidebar.contains(".dockSheet(item: $taskProviderTokenRequest)"))
         #expect(sidebar.contains("taskSources.scope?.credentialNamespace == request.namespace"))
         #expect(!accounts.contains("SecureField("))
         #expect(sheet.contains("SecureField("))
