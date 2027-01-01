@@ -85,10 +85,15 @@ struct AttachmentPopoverTests {
         #expect(model.attachedContexts.isEmpty)
         #expect(model.pendingAttachmentError == "Choose a file. Use Folder to insert a directory path.")
         let url = directory.appendingPathComponent("large.txt")
-        try Data(repeating: 0, count: 8 * 1024 * 1024 + 1).write(to: url)
+        try Data(repeating: 0, count: AttachmentPayload.contextLimit + 1).write(to: url)
         model.stageFile(at: url)
         #expect(model.attachedContexts.isEmpty)
-        #expect(model.pendingAttachmentError == "File attachments are limited to 8 MB.")
+        #expect(model.pendingAttachmentError == "File attachments are limited to 50 MB.")
+        // A URL caches its file size, so the accepted file needs its own URL.
+        let accepted = directory.appendingPathComponent("accepted.txt")
+        try Data(repeating: 0, count: 25 * 1024 * 1024).write(to: accepted)
+        model.stageFile(at: accepted)
+        #expect(model.attachedContexts.map(\.attachmentURL) == [accepted])
     }
 
     @Test @MainActor func genericFileUploadUsesExistingContractAndRetainsFilesWithoutCapability() async throws {
@@ -205,7 +210,7 @@ struct AttachmentPopoverTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let large = directory.appendingPathComponent("large.pdf")
         let small = directory.appendingPathComponent("small.pdf")
-        try Data(repeating: 0, count: 25 * 1024 * 1024 + 1).write(to: large)
+        try Data(repeating: 0, count: AttachmentPayload.pdfLimit + 1).write(to: large)
         try Data("%PDF-1.4".utf8).write(to: small)
         let model = DockModel(
             defaults: UserDefaults(suiteName: "AttachmentOversizedPDF-\(UUID())")!, approvalSoundPlayer: {})
@@ -215,7 +220,7 @@ struct AttachmentPopoverTests {
             stageFile: model.stageFile, clearErrors: model.clearAttachmentErrors)
 
         #expect(model.pendingPDFURLs == [small])
-        #expect(model.pendingPDFError == "large.pdf was not attached: PDF attachments are limited to 25 MB.")
+        #expect(model.pendingPDFError == "large.pdf was not attached: PDF attachments are limited to 50 MB.")
     }
 
     @Test @MainActor func failedImageStagingPublishesAnActionableError() throws {

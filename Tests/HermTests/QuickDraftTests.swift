@@ -329,7 +329,7 @@ struct QuickDraftTests {
             Issue.record("Folder was accepted")
         } catch {}
         let pdf = root.appendingPathComponent("oversized.pdf")
-        try Data(count: 25 * 1024 * 1024 + 1).write(to: pdf)
+        try Data(count: AttachmentPayload.pdfLimit + 1).write(to: pdf)
         do {
             _ = try await QuickDraftFile.capture(pdf)
             Issue.record("Oversized PDF was accepted")

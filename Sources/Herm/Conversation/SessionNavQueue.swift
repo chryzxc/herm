@@ -494,18 +494,7 @@ struct SessionNavQueue: View, Equatable {
             }
             .environment(\.reminderScope, reminderScope)
             .environment(\.hidesChatPreviews, hidePreviews)
-            .environment(
-                \.sidebarPreview,
-                { id, session, status in
-                    if let id {
-                        guard let gateway = gatewayWorkspaces.workspace(id), gateway.reachability == .connected else {
-                            return SidebarResultPreview()
-                        }
-                        return gateway.model.sidebarPreview(session, status: status)
-                    }
-                    return model.sidebarPreview(session, status: status)
-                }
-            )
+            .environment(\.sidebarPreview, SidebarPreviewSource(model: model, gateways: gatewayWorkspaces))
             .onChange(of: primaryGatewayID) { _, _ in sidebarUndo = nil }
             .onChange(of: model.profileScopeID) { _, _ in sidebarUndo = nil }
             .overlay(alignment: .bottomLeading) {
@@ -940,7 +929,13 @@ struct SessionNavQueue: View, Equatable {
         _ conversations: [HermesSession], statuses: [String: SidebarSessionStatus], style: DockThemePalette
     ) -> some View {
         if !separatesAgentGateways && (includesPrimaryGateway ? 1 : 0) + scopedGateways.count > 1 {
-            GatewayRostersObserver(rosters: scopedGateways.map(\.bots)) {
+            let rosters = (includesPrimaryGateway ? [botMode] : []) + scopedGateways.map(\.bots)
+            let orders = [workspaceStore.profilePickerOrder] + scopedGateways.map(\.workspaceStore.profilePickerOrder)
+            let changes =
+                rosters.map { $0.groupChats.sidebarInventoryChanges }
+                + rosters.map { $0.folders.objectWillChange.eraseToAnyPublisher() }
+                + orders.map { $0.objectWillChange.eraseToAnyPublisher() }
+            GatewayRostersObserver(rosters: scopedGateways.map(\.bots), directoryChanges: changes) {
                 mixedAgentDirectory(conversations, statuses: statuses, style: style)
             }
         } else if includesPrimaryGateway {
@@ -970,15 +965,16 @@ struct SessionNavQueue: View, Equatable {
             let prefix = (gateway?.id ?? primaryGatewayID) + ":"
             let bots = roster.bots.filter { !$0.isHidden }
             let sessions = gateway.map { $0.sidebarRecents(.conversations, profileID: profileScope(for: $0).profileID) }
-            let groups =
-                directorySort == .date
-                ? mixedAgentGroupings.groups(
-                    prefix, sessions ?? conversations, scopeProfileID: runtime.profileScopeID, bots: bots) : [:]
+            let groups = mixedAgentGroupings.groups(
+                prefix, sessions ?? conversations, scopeProfileID: runtime.profileScopeID, bots: bots)
             let content = AgentDirectoryContent.make(
                 order: (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder, bots: bots, roster: roster,
                 folders: roster.folders, scope: chatProfile, query: sessionSearchQuery, sort: directorySort,
                 groups: groups, prefix: prefix)
-            return (gateway: gateway, roster: roster, prefix: prefix, directory: content.directory)
+            return (
+                gateway: gateway, roster: roster, prefix: prefix, directory: content.directory,
+                sessions: sessions ?? conversations, bots: bots, groups: groups, content: content
+            )
         }
         let byPrefix = Dictionary(parts.map { ($0.prefix, $0) }, uniquingKeysWith: { first, _ in first })
         let keyed = parts.flatMap { part in part.directory.root.map { (prefix: part.prefix, id: $0.id) } }
@@ -999,6 +995,8 @@ struct SessionNavQueue: View, Equatable {
                 let status = Binding(
                     get: { mixedRoomStatus[run.prefix] ?? .loading }, set: { mixedRoomStatus[run.prefix] = $0 })
                 let directoryRun = AgentDirectoryRun(
+                    bots: part.bots, groups: part.groups, content: part.content,
+                    work: mixedAgentGroupings.work(for: run.prefix),
                     ids: run.ids, isLead: run.isLead, roomStatus: status,
                     place: { payload, target, after in
                         guard directorySort == .manual,
@@ -1026,19 +1024,9 @@ struct SessionNavQueue: View, Equatable {
                             run.prefix + key, beside: ordered[next], after: next > index, siblings: ordered,
                             parent: Self.mixedAgentScope, bots: [])
                     })
-                if let gateway = part.gateway {
-                    GatewaySidebarBotRoster(bots: gateway.bots) { roster in
-                        agentRows(
-                            roster, gateway: gateway,
-                            sessions: gateway.sidebarRecents(
-                                .conversations, profileID: profileScope(for: gateway).profileID),
-                            statuses: statuses, style: style, run: directoryRun)
-                    }
-                } else {
-                    agentRows(
-                        botMode, gateway: nil, sessions: conversations, statuses: statuses, style: style,
-                        run: directoryRun)
-                }
+                agentRows(
+                    part.roster, gateway: part.gateway, sessions: part.sessions, statuses: statuses,
+                    style: style, run: directoryRun)
             }
         }
     }
@@ -1053,7 +1041,7 @@ struct SessionNavQueue: View, Equatable {
         let order = (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder
         let runtime = gateway?.model ?? model
         let gatewayID = gateway?.id ?? primaryGatewayID
-        let bots = roster.bots.filter { !$0.isHidden }
+        let bots = run?.bots ?? roster.bots.filter { !$0.isHidden }
         let source = GatewayBotListSource(
             gatewayID: gateway?.id, name: runtime.gatewaySettings.name,
             isLocal: runtime.gatewaySettings.mode == .local, bots: roster, runtime: runtime)
@@ -1762,44 +1750,16 @@ struct SessionNavQueue: View, Equatable {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    @ViewBuilder
+    /// Opens the chat at once; its composer offers the gateway and bot.
     private func sidebarNewChat(style: DockThemePalette) -> some View {
-        if let gateway = selectedRemoteGateway {
-            DockMenu {
-                GatewaySidebarBotRoster(bots: gateway.bots) { roster in
-                    newChatDestinations.agents(roster: roster, gateway: gateway) { onNewConversation($0) }
-                }
-            } label: {
-                DockIconButtonLabel(icon: .notePencil, hasBackground: false, size: 32, style: style)
-            }
-            .disabled(!gateway.canStartChat)
-            .help("New chat").accessibilityLabel("New chat")
-        } else if showsAllProfiles && (gatewayWorkspaces.workspaces.isEmpty || selectedSidebarGatewayID != nil) {
-            DockMenu {
-                newChatDestinations.agents(roster: botMode, gateway: nil) { onNewConversation($0) }
-            } label: {
-                DockIconButtonLabel(icon: .notePencil, hasBackground: false, size: 32, style: style)
-            }
-            .help("New chat").accessibilityLabel("New chat")
-        } else if gatewayWorkspaces.workspaces.isEmpty || selectedSidebarGatewayID != nil {
-            DockIconButton(icon: .notePencil, label: "New chat", size: 32, style: style) {
+        DockIconButton(icon: .notePencil, label: "New chat", size: 32, style: style) {
+            if let gateway = selectedRemoteGateway {
+                onNewGatewayChat(gateway, nil, chatProfile)
+            } else {
                 onNewConversation(chatProfile)
             }
-        } else {
-            DockMenu {
-                newChatDestinations.menu { onNewConversation($0) }
-            } label: {
-                DockIconButtonLabel(icon: .notePencil, hasBackground: false, size: 32, style: style)
-            }
-            .help("New chat")
-            .accessibilityLabel("New chat on a gateway")
         }
-    }
-
-    private var newChatDestinations: SessionNewChatDestinations {
-        SessionNewChatDestinations(primary: model, bots: botMode, store: workspaceStore, gateways: gatewayWorkspaces) {
-            onNewGatewayChat($0, nil, $1)
-        }
+        .disabled(selectedRemoteGateway?.canStartChat == false)
     }
 
     private var sidebarGatewayPicker: GatewayPagePicker {
@@ -1908,7 +1868,9 @@ struct SessionNavQueue: View, Equatable {
 
         let connectionStatuses = ForEach(scopedGateways.filter { $0.reachability != .connected }) { gateway in
             GatewaySidebarConnectionStatus(workspace: gateway, showsName: showsGatewayBadges)
-                .dockPadding(.horizontal, 12)
+                .dockPadding(.leading, 12)
+                // Lines the reconnect icon up with the section header actions below it.
+                .dockPadding(.trailing, 8)
         }
 
         let listing = !pinnedOnly && !isSearchingSessions
@@ -2483,11 +2445,11 @@ struct SessionNavQueue: View, Equatable {
                 }
             }
             .onDisappear { decisionConfirmation = nil }
-            .confirmationDialog(
+            .dockConfirmation(
                 "Open chat on \(decisionConfirmation?.host ?? "unknown host")?",
                 isPresented: Binding(
                     get: { decisionConfirmation != nil }, set: { if !$0 { decisionConfirmation = nil } }),
-                titleVisibility: .visible, presenting: decisionConfirmation
+                presenting: decisionConfirmation
             ) { target in
                 Button("Open \(target.session.displayTitle)") { openDecision(target) }
                 Button("Cancel", role: .cancel) {}
@@ -2770,7 +2732,7 @@ struct SessionNavQueue: View, Equatable {
             text: $sessionSearchQuery,
             accessibilityDescription: "Search sidebar sessions", accessibilityID: "sidebar-session-search"
         )
-        .contextMenu {
+        .dockContextMenu {
             if chatLayout != .agents {
                 Button("Has draft") { sessionSearchQuery = ChatDraftSearch.draft.rawValue }
                 Button("Queue paused") { sessionSearchQuery = ChatDraftSearch.paused.rawValue }

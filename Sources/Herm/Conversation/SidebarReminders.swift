@@ -81,11 +81,16 @@ import SwiftUI
     }
 }
 
-struct SidebarReminderScope {
+struct SidebarReminderScope: Equatable {
     let store: SidebarReminders
     let gateway: String
     let profile: String?
     let showUndo: @MainActor (SidebarReminders.Change, Date) -> Void
+
+    /// `showUndo` always reaches the same sidebar. Comparing the rest lets unchanged rows skip an update.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.store === rhs.store && lhs.gateway == rhs.gateway && lhs.profile == rhs.profile
+    }
 
     @MainActor func schedule(_ key: SidebarReminders.Key, until: Date?) {
         guard let until, let change = store.snooze(key, until: until) else { return }

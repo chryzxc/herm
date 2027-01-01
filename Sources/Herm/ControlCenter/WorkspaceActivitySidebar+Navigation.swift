@@ -457,7 +457,7 @@ extension WorkspaceActivitySidebar {
         }
         .task { await botMode.refreshNow(force: true) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .sheet(isPresented: $isShowingTaskComposer) {
+        .dockSheet(isPresented: $isShowingTaskComposer) {
             GatewayTaskComposer(
                 destination: TaskComposerDestination(control: control),
                 projects: TaskWorkspacePresentation.make(

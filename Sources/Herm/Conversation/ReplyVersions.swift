@@ -37,11 +37,11 @@ struct ReplyComparison: View {
 
     var body: some View {
         DockModal(title: "Saved reply versions", width: nil) {
-            Picker("Compare with latest", selection: $earlier) {
-                ForEach(versions.indices.dropLast(), id: \.self) { index in
-                    Text(index == 0 ? "Original" : "Earlier version \(index + 1)").tag(index)
-                }
-            }
+            DockOptionPicker(
+                label: "Compare with latest", selection: $earlier,
+                options: versions.indices.dropLast().map {
+                    (value: $0, title: $0 == 0 ? "Original" : "Earlier version \($0 + 1)")
+                })
             ScrollView {
                 if versions.indices.contains(earlier), let latest = versions.last {
                     ReplyVersionColumns(earlier: versions[earlier], latest: latest, isOriginal: earlier == 0)

@@ -17,24 +17,34 @@ struct SelectedAccountLimit: View {
 
     var body: some View {
         let _ = presentationRevision
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 6) {
             if let account {
-                Text("Rate limit · \(account.displayName)")
-                let resets = account.windows.filter { $0.resetsAt != nil || $0.resetsDisplay?.isEmpty == false }
-                if resets.isEmpty { Text("Reset: Unknown") }
-                ForEach(resets) { window in
-                    let reset = window.resetsAt?.formatted() ?? window.resetsDisplay ?? "Unknown"
-                    Text("\(window.label) reset: \(reset)")
+                HStack(spacing: 8) {
+                    Text(account.displayName).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                        let age = timeline.date.timeIntervalSince(account.updatedAt)
+                        Text(age < 60 ? "Updated now" : "Updated \(EdgeQuotaPreview.shortDuration(age)) ago")
+                    }
+                    .monospacedDigit()
+                    .fixedSize()
+                    .help("Limits last read \(account.updatedAt.formatted())")
                 }
-                Text("Last refresh: \(account.updatedAt.formatted())")
+                let windows = EdgeQuotaPreview.compactWindows(account.windows)
+                if windows.isEmpty { Text(account.safeDetail ?? "No limits reported").lineLimit(2) }
+                ForEach(windows, id: \.window.id) { item in
+                    QuotaWindowMeter(label: item.label, window: item.window, detailed: true)
+                        .foregroundStyle(Color.dockPrimaryText)
+                }
             } else {
-                Text("Rate limit · Reset and last refresh unknown")
+                Text("Account limits unavailable")
             }
-        }.dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-            .onReceive(
-                Publishers.Merge(
-                    DockModel.changed(control.$providerQuotas), DockModel.changed(control.$hermesActiveCredentialKeys)
-                )
-            ) { presentationRevision &+= 1 }
+        }
+        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+        .onReceive(
+            Publishers.Merge(
+                DockModel.changed(control.$providerQuotas), DockModel.changed(control.$hermesActiveCredentialKeys)
+            )
+        ) { presentationRevision &+= 1 }
     }
 }

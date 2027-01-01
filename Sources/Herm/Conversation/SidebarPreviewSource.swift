@@ -2,8 +2,27 @@ import SwiftUI
 
 extension EnvironmentValues {
     @Entry var hidesChatPreviews = false
-    @Entry var sidebarPreview: (@MainActor (String?, HermesSession, SidebarSessionStatus) -> SidebarResultPreview)? =
-        nil
+    @Entry var sidebarPreview: SidebarPreviewSource? = nil
+}
+
+/// Compared by identity. A closure here is new on every sidebar update, which redrew every row.
+struct SidebarPreviewSource: Equatable {
+    let model: DockModel
+    let gateways: GatewayWorkspaces
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.gateways === rhs.gateways
+    }
+
+    @MainActor func callAsFunction(_ gatewayID: String?, _ session: HermesSession, _ status: SidebarSessionStatus)
+        -> SidebarResultPreview
+    {
+        guard let gatewayID else { return model.sidebarPreview(session, status: status) }
+        guard let gateway = gateways.workspace(gatewayID), gateway.reachability == .connected else {
+            return SidebarResultPreview()
+        }
+        return gateway.model.sidebarPreview(session, status: status)
+    }
 }
 
 extension DockModel {

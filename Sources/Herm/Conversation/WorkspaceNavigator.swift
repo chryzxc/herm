@@ -22,11 +22,9 @@ struct WorkspaceNavigator: View {
         let column: Int?
         var state: String { session.isWorking ? "Working" : session.hasUnreadUpdate ? "Unread" : "Other" }
         func metadata(showColumn: Bool) -> String {
-            let count = session.messageCount
             let position = showColumn ? column.map { "Column \($0)" } : nil
             return [
                 position, column == nil ? nil : host, project, branch, session.modelName,
-                count == 1 ? "1 message" : "\(count) messages",
             ]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -130,6 +128,7 @@ private struct NavigatorBrowser: View {
     @State private var notice = ""
     @FocusState private var searching: Bool
     @State private var cursor: NavigatorLayout.Key?
+    @State private var hovered: NavigatorLayout.Key?
 
     private func hostID(_ row: Row) -> String { row.id.gateway ?? primary.gatewaySettings.id }
 
@@ -148,17 +147,6 @@ private struct NavigatorBrowser: View {
             NSApp.keyWindow?.screen?.visibleFrame.size ?? NSScreen.main?.visibleFrame.size
             ?? CGSize(width: 920, height: 760)
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Workspace").dockFont(.pageTitle, weight: .semibold)
-                Text(coverage(all)).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(1)
-                Spacer()
-
-                if panes.panels.isEmpty, let saved = panes.lastLayout {
-                    Button("Restore last layout") { install(saved, from: all) }
-                        .buttonStyle(.dockSecondary).disabled(!canSplit)
-                }
-            }
-            ScrollView(.horizontal) { breadcrumbs(all) }.fixedSize(horizontal: false, vertical: true)
             DockSearchField(
                 placeholder: "Search chats, projects or hosts", text: $query, focus: $searching, onEscape: close
             )
@@ -174,22 +162,28 @@ private struct NavigatorBrowser: View {
                 let index = visible.firstIndex { $0.id == cursor } ?? (direction == .down ? -1 : 0)
                 cursor = visible[(index + (direction == .down ? 1 : -1) + visible.count) % visible.count].id
             }
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    filter("State", values: all.map(\.state), selection: $state)
-                    hostFilter(all)
-                    branchFilter(all)
-                    filter("Model", values: all.compactMap { $0.session.modelName }, selection: $model)
-                    let recent = panes.recentChats.compactMap { key in visible.first { $0.id == key } }
-                    if !recent.isEmpty {
-                        DockMenu {
-                            ForEach(recent) { row in Button("\(row.host) · \(row.drag.title)") { open(row) } }
-                        } label: {
-                            filterLabel("Recent")
+            HStack(spacing: 12) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 2) {
+                        filter("State", values: all.map(\.state), selection: $state)
+                        hostFilter(all)
+                        filter(
+                            "Project", values: all.filter { host == nil || host == hostID($0) }.compactMap(\.project),
+                            selection: $project)
+                        branchFilter(all)
+                        filter("Model", values: all.compactMap { $0.session.modelName }, selection: $model)
+                        let recent = panes.recentChats.compactMap { key in visible.first { $0.id == key } }
+                        if !recent.isEmpty {
+                            DockMenu {
+                                ForEach(recent) { row in Button("\(row.host) · \(row.drag.title)") { open(row) } }
+                            } label: {
+                                filterLabel("Recently opened")
+                            }
                         }
                     }
-                }
-            }.fixedSize(horizontal: false, vertical: true)
+                }.fixedSize(horizontal: false, vertical: true)
+                Text(coverage(all)).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).fixedSize()
+            }
             Divider()
             if visible.isEmpty {
                 NavigatorEmpty(
@@ -199,6 +193,7 @@ private struct NavigatorBrowser: View {
             } else {
                 NavigatorStage(
                     rows: visible, column: \.column, hostID: hostID, host: \.host,
+                    date: \.session.lastUpdatedAt,
                     shares: panes.columnShares, cursor: cursor
                 ) { row in
                     card(row, all: all)
@@ -235,41 +230,6 @@ private struct NavigatorBrowser: View {
         guard let base else { return "\(scoped.count) loaded" }
         let total = max(local, base) + remote
         return "\(scoped.count) of \(total)\(partial ? "+" : "") chats"
-    }
-
-    @ViewBuilder private func breadcrumbs(_ all: [Row]) -> some View {
-        if let current = all.first(where: { $0.id == panes.currentChat?.navigatorKey }) {
-            HStack(spacing: 6) {
-                Button(current.host) {
-                    host = hostID(current)
-                    branch = nil
-                    project = nil
-                }.buttonStyle(.dockHover)
-                if let name = current.project {
-                    DockIcon(.caretRight, size: 10).accessibilityHidden(true)
-                    Button(name) {
-                        host = hostID(current)
-                        branch = nil
-                        project = name
-                    }.buttonStyle(.dockHover)
-                }
-                DockIcon(.caretRight, size: 10).accessibilityHidden(true)
-                Button(current.drag.title) { open(current) }.buttonStyle(.dockHover)
-                if let conversation = panes.commandConversation {
-                    let workspace = SessionMessageTabs.shared.workspace(WorkspaceIdentity.session(conversation))
-                    if let tab = workspace.tabs.first(where: { $0.id == workspace.selection }),
-                        let name = tab.content.navigatorTitle
-                    {
-                        DockIcon(.caretRight, size: 10).accessibilityHidden(true)
-                        Button(name) {
-                            reveal(tab.id)
-                            close()
-                        }.buttonStyle(.dockHover)
-                    }
-                }
-                if project != nil { Button("Clear project") { project = nil }.buttonStyle(.dockSecondary) }
-            }.lineLimit(1).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-        }
     }
 
     private func filterLabel(_ title: String) -> some View {
@@ -342,21 +302,23 @@ private struct NavigatorBrowser: View {
         let active = row.id == (cursor ?? panes.currentChat?.navigatorKey)
         let chosen = selected.contains(row.id)
         let selectable = panes.panels.isEmpty && fits(2)
+        // Once a split is being built every row offers its control; before that, only the row in hand.
+        let showsControl = selectable && (!selected.isEmpty || hovered == row.id || cursor == row.id)
         return Button {
             open(row)
         } label: {
             NavigatorTile(
-                title: row.drag.title,
-                status: row.state, metadata: row.metadata(showColumn: panes.panels.count > 1),
-                isOpen: row.column != nil,
-                active: active || chosen, targeted: target == row.id, selectable: selectable
+                title: row.drag.title, status: row.state, metadata: row.metadata(showColumn: panes.panels.count > 1),
+                age: row.session.lastUpdatedAt.map { KanbanBoardPresentation.compactAge(since: $0, now: Date()) } ?? "",
+                isOpen: row.column != nil, active: active || chosen, targeted: target == row.id,
+                showsControl: showsControl
             )
         }
         .buttonStyle(.dockHover)
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityHint("Open chat on \(row.host)")
         .overlay(alignment: .trailing) {
-            if selectable {
+            if showsControl {
                 Button {
                     toggle(row)
                 } label: {
@@ -369,6 +331,13 @@ private struct NavigatorBrowser: View {
                     chosen ? "Remove \(row.drag.title) from split" : "Select \(row.drag.title) for split"
                 )
                 .help(chosen ? "Remove from split" : "Select for split")
+                .dockPadding(.trailing, DockSpacing.control)
+            }
+        }
+        .onHover { inside in hovered = inside ? row.id : (hovered == row.id ? nil : hovered) }
+        .accessibilityActions {
+            if selectable, chosen || fits(selected.count + 1) {
+                Button(chosen ? "Remove from split" : "Select for split") { toggle(row) }
             }
         }
         .draggable(row.drag)
@@ -381,7 +350,7 @@ private struct NavigatorBrowser: View {
         } isTargeted: { inside in
             target = inside && fits(2) && panes.panels.isEmpty ? row.id : nil
         }
-        .contextMenu {
+        .dockContextMenu {
             if panes.panels.isEmpty, fits(2) {
                 Button(chosen ? "Remove from split" : "Select for split") { toggle(row) }
                     .disabled(!chosen && !fits(selected.count + 1))
@@ -410,6 +379,14 @@ private struct NavigatorBrowser: View {
                 * DockLayout.paneDivider
     }
 
+    /// The file, pull request or output already open beside the current chat.
+    private var openPreview: (id: UUID, name: String)? {
+        guard let conversation = panes.commandConversation else { return nil }
+        let workspace = SessionMessageTabs.shared.workspace(WorkspaceIdentity.session(conversation))
+        return workspace.tabs.first { $0.id == workspace.selection }
+            .flatMap { tab in tab.content.navigatorTitle.map { (tab.id, $0) } }
+    }
+
     private func layoutPicker(_ all: [Row]) -> some View {
         HStack {
             if !panes.panels.isEmpty {
@@ -417,7 +394,9 @@ private struct NavigatorBrowser: View {
             } else if !fits(2) {
                 Text("Widen the chat area to split conversations.")
             } else if selected.count < 2 {
-                Text(selected.isEmpty ? "Drag chats together or select with +." : "Select another chat to split.")
+                Text(
+                    selected.isEmpty
+                        ? "Use + on two chats, or drag one onto another, to split." : "Select another chat to split.")
             } else {
                 Text("\(selected.count) selected")
                 let equal = Array(repeating: CGFloat(1) / CGFloat(selected.count), count: selected.count)
@@ -434,6 +413,16 @@ private struct NavigatorBrowser: View {
                 }
             }
             Spacer()
+            if selected.isEmpty, let preview = openPreview {
+                Button("Show \(preview.name)") {
+                    reveal(preview.id)
+                    close()
+                }.buttonStyle(.dockSecondary)
+            }
+            if selected.isEmpty, panes.panels.isEmpty, let saved = panes.lastLayout {
+                Button("Restore last layout") { install(saved, from: all) }
+                    .buttonStyle(.dockSecondary).disabled(!canSplit)
+            }
             if !selected.isEmpty {
                 Button("Clear selection") { selected = [] }.buttonStyle(.dockSecondary)
             } else if fits(2), panes.commandConversation?.navigationSessionID != nil {

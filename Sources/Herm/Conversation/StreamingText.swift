@@ -28,7 +28,7 @@ struct ResponseDurationLabel: View {
         if let finishedDuration {
             label(for: finishedDuration)
         } else {
-            TimelineView(.dockMotion(rate: 2)) { context in
+            DockMotionTimeline(rate: 2) { context in
                 label(for: context.date.timeIntervalSince(startedAt))
             }
         }
@@ -62,15 +62,19 @@ struct ConversationRoughElapsedTime<Label: View>: View {
     let since: Date
     @ViewBuilder let label: (String) -> Label
     @Environment(\.dockHostVisible) private var hostVisible
+    @State private var now = Date.now
 
+    // Not a `TimelineView`: one due within a second lays its window out again after
+    // every other change in it (see docs/chat-performance.md).
     var body: some View {
-        if hostVisible {
-            TimelineView(ConversationRoughElapsedSchedule(since: since)) { context in
-                label(TurnActivityView.roughDuration(context.date.timeIntervalSince(since)))
+        label(TurnActivityView.roughDuration(now.timeIntervalSince(since)))
+            .task(id: hostVisible ? since : nil) {
+                guard hostVisible else { return }
+                for entry in ConversationRoughElapsedSchedule(since: since).entries(from: .now, mode: .normal) {
+                    do { try await Task.sleep(for: .seconds(max(0, entry.timeIntervalSinceNow))) } catch { return }
+                    now = entry
+                }
             }
-        } else {
-            label(TurnActivityView.roughDuration(Date().timeIntervalSince(since)))
-        }
     }
 }
 

@@ -154,6 +154,8 @@ final class ChatContextRouter {
     /// Called once the target session is active, so the host can navigate to it.
     var onOpened: (String?) -> Void = { _ in }
     var onGatewayOpened: (SecondaryGatewayWorkspace, DockModel) -> Void = { _, _ in }
+    /// Starts a primary-gateway chat like the sidebar does, then hands over the new chat's model.
+    var startPrimaryChat: ((String?, @escaping (DockModel) -> Void) -> Void)?
     private let gateways: GatewayWorkspaces
     private weak var parent: ChatContextRouter?
     private weak var originGateway: SecondaryGatewayWorkspace?
@@ -385,6 +387,52 @@ final class ChatContextRouter {
         return stage(
             context, to: session, on: model, gateway: gateway, profileID: profileID, isMainChat: isMainChat,
             onAttached: onAttached)
+    }
+
+    /// Gateways that can take the current draft. The current one stays listed while it reconnects.
+    var draftGateways: [GatewayPagePicker.Option] {
+        guard let primary = (parent ?? self).workspaceModel else { return [] }
+        return ([primary] + gateways.workspaces.map(\.model))
+            .filter { $0.isHermesConnected || $0.gatewaySettings.id == model?.gatewaySettings.id }
+            .map { .init(id: $0.gatewaySettings.id, name: $0.gatewaySettings.name, isLocal: $0.sharesMacWorkspace) }
+    }
+
+    var hasSeveralGateways: Bool { !gateways.workspaces.isEmpty }
+
+    /// Only a chat with nothing sent yet can change its bot or gateway, and only from its own composer.
+    func canMoveDraft(from source: DockModel) -> Bool {
+        source === model && source.messages.isEmpty && !source.isSending && !source.isCreatingSession
+            && source.activeBotProfileID == nil && !source.isRestoringSession
+            && source.sessionTranscriptLoadState == .ready
+    }
+
+    /// Moves the whole unsent draft into a new chat with another bot or on another gateway.
+    /// The draft leaves its composer only once the new chat exists.
+    func moveDraft(toGatewayID id: String, profileID: String? = nil) {
+        guard let source = model, canMoveDraft(from: source) else { return }
+        let root = parent ?? self
+        let gateway = gateways.workspace(id)
+        guard let owner = gateway?.model ?? root.workspaceModel, owner.gatewaySettings.id == id,
+            owner.isHermesConnected
+        else {
+            DockActionErrorCenter.shared.report(
+                "Couldn’t change gateway", message: "The selected gateway is unavailable. Your draft is still here.")
+            return
+        }
+        let move = ComposerDraftMove(from: source)
+        if let gateway {
+            guard let target = select(on: gateway, session: nil) else { return }
+            target.newChat(profileID: profileID)
+            move.finish(in: target)
+            root.onGatewayOpened(gateway, target)
+            target.requestComposerFocus()
+        } else if let start = root.startPrimaryChat {
+            start(profileID) { move.finish(in: $0) }
+        } else {
+            owner.newChat(profileID: profileID)
+            move.finish(in: owner)
+            root.onOpened(nil)
+        }
     }
 
     private func select(on gateway: SecondaryGatewayWorkspace, session: HermesSession?) -> DockModel? {

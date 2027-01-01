@@ -85,8 +85,8 @@ struct QuickDraftFile: Codable, Identifiable, Equatable, Sendable {
             let limit = Self.limit(for: kind)
             guard (values.fileSize ?? Int.max) <= limit else {
                 throw QuickDraftError.message(
-                    kind != .file
-                        ? "PDF and image attachments are limited to 25 MB." : "Quick attachments are limited to 50 MB.")
+                    kind == .image
+                        ? "Image attachments are limited to 25 MB." : "Quick attachments are limited to 50 MB.")
             }
             let data = try AttachmentPayload.read(url, maximumBytes: limit)
             return Self(

@@ -949,6 +949,55 @@ struct GatewayWorkspaceTests {
         #expect(!fixture.sshRPC.requests.contains { $0.method == "prompt.submit" })
     }
 
+    @Test func composerMovesAnUnsentDraftToTheChosenGateway() async throws {
+        let fixture = try await makePeerBotFixture()
+        defer { fixture.close() }
+        let router = ChatContextRouter(gateways: fixture.workspaces)
+        router.workspaceModel = fixture.main
+        router.model = fixture.main
+        router.bots = fixture.main.botMode
+        var openedGateway: String?
+        router.onGatewayOpened = { gateway, _ in openedGateway = gateway.id }
+        let main = fixture.main
+        let remote = fixture.ssh.model
+        main.newChat()
+        main.draft = "Fix the conflicts"
+        main.attachedContexts = [ChatContext(id: "pr", title: "PR", body: "Body", projectPath: "/Users/me/project")]
+        remote.newChat()
+        remote.draft = "Already waiting"
+        #expect(router.draftGateways.contains { $0.id == fixture.ssh.id })
+
+        router.moveDraft(toGatewayID: "missing-gateway")
+        #expect(main.draft == "Fix the conflicts")
+
+        router.moveDraft(toGatewayID: fixture.ssh.id)
+        #expect(openedGateway == fixture.ssh.id)
+        #expect(main.draft.isEmpty && main.attachedContexts.isEmpty)
+        #expect(remote.draft == "Already waiting\n\nFix the conflicts")
+        #expect(remote.attachedContexts.map(\.id) == ["pr"])
+        #expect(remote.attachedContexts.first?.projectPath == nil)
+
+        let scoped = router.scope(to: fixture.ssh, model: remote)
+        scoped.moveDraft(toGatewayID: main.gatewaySettings.id)
+        #expect(main.draft == "Already waiting\n\nFix the conflicts")
+        #expect(remote.draft.isEmpty)
+
+        // Another bot on the same gateway keeps the draft and the chosen project.
+        main.chooseNewChatProject("/Users/me/project")
+        main.rememberComposerSelection(modelID: "provider|research-model", profileID: "research")
+        router.moveDraft(toGatewayID: main.gatewaySettings.id, profileID: "research")
+        #expect(main.sessionProfileID == "research")
+        #expect(main.sessionModelOptionID == "provider|research-model")
+        #expect(main.draft == "Already waiting\n\nFix the conflicts")
+        #expect(main.attachedContexts.map(\.id) == ["pr"])
+        #expect(main.newSessionProjectPath == "/Users/me/project" && main.newSessionProjectWasPicked)
+
+        main.messages = [ChatMessage(role: .user, text: "Sent")]
+        #expect(!router.canMoveDraft(from: main))
+        #expect(!fixture.mainRPC.requests.contains { $0.method == "prompt.submit" })
+        #expect(!fixture.sshRPC.requests.contains { $0.method == "prompt.submit" })
+    }
+
     @Test func contextPickerOpensANewOrExistingSessionOfTheSelectedBot() async throws {
         let fixture = try await makePeerBotFixture()
         defer { fixture.close() }

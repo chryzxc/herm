@@ -337,9 +337,8 @@ struct ConversationMessageRow: View, Equatable {
                                 .deleteQueued, action: { confirmsQueuedDeletion = true },
                                 isAvailable: areSessionActionsAvailable
                             )
-                            .confirmationDialog(
-                                "Delete queued message?", isPresented: $confirmsQueuedDeletion,
-                                titleVisibility: .visible
+                            .dockConfirmation(
+                                "Delete queued message?", isPresented: $confirmsQueuedDeletion
                             ) {
                                 Button("Delete queued message", role: .destructive, action: onDeleteQueued)
                                 Button("Cancel", role: .cancel) {}
@@ -669,7 +668,7 @@ struct ConversationMessageRow: View, Equatable {
             .dockFont(.metadata)
             .foregroundStyle(Color.dockSecondaryText)
             .help(delivery == .accepted ? "Storage unconfirmed" : delivery.label)
-            .confirmationDialog("Resend this message?", isPresented: $confirmsResend, titleVisibility: .visible) {
+            .dockConfirmation("Resend this message?", isPresented: $confirmsResend) {
                 Button("Resend", action: onResend)
                 Button("Cancel", role: .cancel) {}
             } message: {

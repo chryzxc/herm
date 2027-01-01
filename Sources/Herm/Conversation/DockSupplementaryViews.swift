@@ -452,6 +452,7 @@ struct KanbanMutationEditor: View {
                         .foregroundStyle(Color.dockAccent)
                         .dockHoverInset()
                 }
+                .dockEdgeAligned()
                 .fixedSize()
             }
             if request.kind == .reassign {
@@ -468,7 +469,7 @@ struct KanbanMutationEditor: View {
                 confirming = true
             }
         }
-        .confirmationDialog("Confirm Kanban change?", isPresented: $confirming) {
+        .dockConfirmation("Confirm Kanban change?", isPresented: $confirming) {
             Button(request.kind.title) {
                 submit(
                     KanbanMutationRequest(

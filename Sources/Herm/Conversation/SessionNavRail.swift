@@ -225,7 +225,7 @@ struct SessionNavRail: View {
                     ForEach(dragOrder ?? orderedPins) { item in
                         let isDragging = draggingItem == item
                         pinnedDestination(item, style: style)
-                            .contextMenu {
+                            .dockContextMenu {
                                 Button("Unpin \(title(item)) from sidebar", icon: .pushPinSlash) { togglePin(item) }
                             }
                             .offset(y: isDragging ? dragOffset : 0)
@@ -480,8 +480,8 @@ struct SessionNavRail: View {
     }
 
     @State private var skinQuery = ""
-    private var skinGrid: some View {
-        TextField("Search themes", text: $skinQuery).textFieldStyle(.roundedBorder)
+    @ViewBuilder private var skinGrid: some View {
+        DockSearchField(placeholder: "Search themes", text: $skinQuery).dockPadding(.horizontal, 8)
         ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(
@@ -726,6 +726,11 @@ struct GatewayConnectionPopover<Reconnect: View>: View {
     @ViewBuilder let reconnect: () -> Reconnect
     let onOpenSettings: () -> Void
 
+    /// Leaves room for the fixed header and insets on short screens.
+    private var maxBodyHeight: CGFloat {
+        min(520, max(160, (NSScreen.main?.visibleFrame.height ?? 720) - 120))
+    }
+
     var body: some View {
         let settings = primaryModel.gatewaySettings
         let isLocal = primaryModel.sharesMacWorkspace
@@ -755,36 +760,45 @@ struct GatewayConnectionPopover<Reconnect: View>: View {
                 .buttonStyle(.dockLink)
             }
             Divider()
-            GatewayConnectionInfo(
-                name: settings.name, role: "Main", status: status,
-                tone: isConnected ? .dockSuccess : .dockWarning,
-                version: GatewayVersionDetail(
-                    model: primaryModel, source: isLocal ? .installed(installedVersion) : .runtime,
-                    transport: transport, isConnected: isConnected), issue: isConnected ? nil : issue, action: reconnect
-            )
-            if let openConnectedSession, let primaryControl {
-                GatewayTopology(
-                    primary: primaryModel, control: primaryControl, workspaces: workspaces, open: openConnectedSession)
-            }
-            if !workspaces.isEmpty {
-                Divider()
-                GatewayConnectionRows(workspaces: workspaces)
-            }
-            if isLocal || workspaces.contains(where: { $0.settings.mode == .local }) {
-                VStack(alignment: .leading, spacing: DockSpacing.tight) {
-                    HStack {
-                        DockSectionLabel(title: "Messaging gateway")
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: DockSpacing.control)
-                        Text("Default profile")
-                            .dockFont(.metadata)
-                            .foregroundStyle(Color.dockSecondaryText)
+            ScrollView {
+                VStack(alignment: .leading, spacing: DockSpacing.group) {
+                    GatewayConnectionInfo(
+                        name: settings.name, role: "Main", status: status,
+                        tone: isConnected ? .dockSuccess : .dockWarning,
+                        version: GatewayVersionDetail(
+                            model: primaryModel, source: isLocal ? .installed(installedVersion) : .runtime,
+                            transport: transport, isConnected: isConnected),
+                        issue: isConnected ? nil : issue, action: reconnect
+                    )
+                    if let openConnectedSession, let primaryControl {
+                        GatewayTopology(
+                            primary: primaryModel, control: primaryControl, workspaces: workspaces,
+                            open: openConnectedSession)
                     }
-                    HermesGatewaySettingsView(service: service)
+                    if !workspaces.isEmpty {
+                        Divider()
+                        GatewayConnectionRows(workspaces: workspaces)
+                    }
+                    if isLocal || workspaces.contains(where: { $0.settings.mode == .local }) {
+                        VStack(alignment: .leading, spacing: DockSpacing.tight) {
+                            HStack {
+                                DockSectionLabel(title: "Messaging gateway")
+                                    .accessibilityAddTraits(.isHeader)
+                                Spacer(minLength: DockSpacing.control)
+                                Text("Default profile")
+                                    .dockFont(.metadata)
+                                    .foregroundStyle(Color.dockSecondaryText)
+                            }
+                            HermesGatewaySettingsView(service: service)
+                        }
+                        .dockPadding(DockSpacing.group)
+                        .dockWell()
+                    }
                 }
-                .dockPadding(DockSpacing.group)
-                .dockWell()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: maxBodyHeight).fixedSize(horizontal: false, vertical: true)
         }
         .dockButtonSize(.inline)
         .foregroundStyle(Color.dockPrimaryText)
@@ -811,11 +825,7 @@ struct GatewayConnectionRows: View {
         VStack(alignment: .leading, spacing: 8) {
             DockSectionLabel(title: "Other gateways", count: workspaces.count)
                 .accessibilityAddTraits(.isHeader)
-            if workspaces.count > 3 {
-                ScrollView { rows }.frame(height: 195)
-            } else {
-                rows
-            }
+            rows
         }
     }
 
@@ -916,6 +926,6 @@ struct GatewayReconnectButton: View {
         DockIconButton(
             icon: .arrowsClockwise, label: pending ? "Reconnecting to \(name)" : "Reconnect \(name)",
             help: "Retry the connection to \(name)", isBusy: pending,
-            hasBackground: false, size: DockButtonSize.inline.height, action: action)
+            hasBackground: false, size: DockLayout.iconControlSize, action: action)
     }
 }

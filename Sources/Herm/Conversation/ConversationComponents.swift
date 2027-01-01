@@ -948,7 +948,7 @@ struct BotDispatchCard: View {
         Group {
             switch record.state {
             case .working, .queued:
-                TimelineView(.dockMotion(rate: 1)) { context in
+                DockMotionTimeline(rate: 1) { context in
                     Text(
                         "\(record.state == .queued && record.linkedCardID != nil ? "queued" : "working") · \(Self.clock(context.date.timeIntervalSince(record.createdAt)))"
                     )
@@ -1256,6 +1256,7 @@ struct TurnActivityView: View, Equatable {
                 // Unfinished workers stay visible while collapsed; one a Bot message started always does.
                 ForEach(segments.filter { openWorkers[$0.id] != nil && (!isExpanded || !$0.records.isEmpty) }) {
                     SubagentWorkerList(workers: openWorkers[$0.id] ?? [], botsByID: botsByID, avatars: avatars)
+                        .dockPadding(.vertical, DockSpacing.micro)
                 }
             }
             toolCards
@@ -1547,7 +1548,7 @@ struct TurnActivityView: View, Equatable {
                     }
                 } else {
                     // Real elapsed time is independent of the decorative block clock.
-                    TimelineView(.dockMotion(rate: 1)) { context in
+                    DockMotionTimeline(rate: 1) { context in
                         Text("running · \(BotDispatchCard.clock(context.date.timeIntervalSince(call.startedAt)))")
                             .contentTransition(.numericText())
                     }

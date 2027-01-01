@@ -58,3 +58,19 @@ struct SidebarConversationDetail<Badges: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+/// Keeps the trailing status mounted so it can load, but takes no width until it has something to
+/// show. The provider mark then ends on the same edge as the timestamp above it.
+struct SidebarStatusSlot: Layout {
+    var gap: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(.unspecified) ?? .zero
+        return size.width > 0 ? CGSize(width: size.width + gap, height: size.height) : .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+    }
+}

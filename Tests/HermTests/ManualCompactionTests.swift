@@ -49,6 +49,8 @@ struct ManualCompactionTests {
         #expect(HermesGateway.requestTimeout(for: "session.mutate", params: ["operation": "compress"]) == 1500)
         #expect(HermesGateway.requestTimeout(for: "session.mutate", params: ["operation": "rename"]) == 15)
         #expect(HermesGateway.requestTimeout(for: "session.title") == 15)
+        #expect(HermesGateway.requestTimeout(for: "file.attach") == 300)
+        #expect(HermesGateway.requestTimeout(for: "image.attach_bytes") == 300)
         #expect(HermesGateway.requestTimeout(for: HermesFeatureIDs.ID.botRelayDeliver.rawValue) == 1500)
         #expect(HermesGateway.requestTimeout(for: "plugins.manage", params: ["action": "install"]) == 300)
         #expect(HermesGateway.requestTimeout(for: "plugins.manage", params: ["action": "list"]) == 45)

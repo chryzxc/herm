@@ -102,7 +102,7 @@ struct ComposerQuoteSource: View {
     var body: some View {
         HStack {
             Button("Show original") { showing = true }.buttonStyle(.dockSecondary)
-                .popover(isPresented: $showing) {
+                .dockPopover(isPresented: $showing) {
                     ScrollView { source.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(width: 360, height: 240).padding().dockMenuSurface()
                 }

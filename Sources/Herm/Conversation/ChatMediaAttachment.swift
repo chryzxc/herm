@@ -475,7 +475,7 @@ struct ChatMediaAttachmentCard: View {
                     Color.dockBorderLight, lineWidth: 0.5)
             }
         }
-        .contextMenu {
+        .dockContextMenu {
             if isLocal { Button("Reveal in Finder", icon: .folderOpen) { ArtifactOpener.reveal(path) } }
             Button("Copy Path", icon: .copy) {
                 NSPasteboard.general.clearContents()

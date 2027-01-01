@@ -189,6 +189,7 @@ enum ComposerMentionPresentation {
 /// DockModel and would otherwise re-diff on each character).
 @MainActor
 final class ComposerText: ObservableObject {
+    let workflows = ChatWorkflows()
     weak var inputView: ComposerInputTextView?
 
     var atQueueEditBoundary: Bool {
@@ -261,6 +262,10 @@ final class ComposerText: ObservableObject {
 
     /// Replaces a conversation's editor state with one final text publication.
     func reset(to text: String = "") {
+        workflows.selection = nil
+        workflows.request = nil
+        workflows.reveal = nil
+        workflows.unsavedChat = UUID()
         botMentions = []
         pendingEdit = nil
         isUpdatingFromHistory = true

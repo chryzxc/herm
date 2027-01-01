@@ -88,10 +88,11 @@ struct SessionSendRecovery: Sendable {
             do {
                 var copyRecord = record
                 copyRecord.imageURLs = try record.imageURLs.map { try copy($0) }
-                copyRecord.pdfURLs = try record.pdfURLs.map { try copy($0, maximumBytes: 25 * 1024 * 1024) }
+                copyRecord.pdfURLs = try record.pdfURLs.map { try copy($0, maximumBytes: AttachmentPayload.pdfLimit) }
                 for index in copyRecord.contexts.indices {
                     if let url = copyRecord.contexts[index].attachmentURL {
-                        copyRecord.contexts[index].attachmentURL = try copy(url, maximumBytes: 8 * 1024 * 1024)
+                        copyRecord.contexts[index].attachmentURL = try copy(
+                            url, maximumBytes: AttachmentPayload.contextLimit)
                     }
                 }
                 return copyRecord

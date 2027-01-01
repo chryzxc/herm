@@ -490,7 +490,7 @@ private struct SubagentWorkerRow: View, Equatable {
             }
             .buttonStyle(.dockHover)
             .help("Inspect this worker")
-            .popover(isPresented: $inspecting) {
+            .dockPopover(isPresented: $inspecting) {
                 VStack(alignment: .leading, spacing: 12) {
                     SessionWorkerPeek(
                         title: DockModel.safeUserDiagnostic(SessionSubagentJournalProjection.title(worker)),
@@ -533,7 +533,7 @@ private struct SubagentWorkerRow: View, Equatable {
                     Text(title).dockFont(.body).foregroundStyle(Color.dockPrimaryText)
                         .lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
-                    TimelineView(.dockMotion(rate: 1, paused: !worker.isRunning || worker.startedAt == nil)) {
+                    DockMotionTimeline(rate: 1, paused: !worker.isRunning || worker.startedAt == nil) {
                         context in
                         Text(status(state, label: group.title, now: context.date))
                             .dockFont(.metadata).monospacedDigit()
@@ -543,7 +543,7 @@ private struct SubagentWorkerRow: View, Equatable {
                 }
                 secondLine(detail == title ? "" : detail)
                 if let lanes {
-                    TimelineView(.dockMotion(rate: 1, paused: !isLive)) { context in
+                    DockMotionTimeline(rate: 1, paused: !isLive) { context in
                         DockLaneBar(
                             range: lanes.range(worker, live: isLive, now: context.date), tint: state.color,
                             isRunning: state == .running)

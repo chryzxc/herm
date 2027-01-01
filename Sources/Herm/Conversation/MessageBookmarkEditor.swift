@@ -17,22 +17,21 @@ struct MessageBookmarkEditor: View {
             offset = pin.record.excerptOffset ?? 0
             editing = true
         }.buttonStyle(.dockSecondary)
-            .popover(isPresented: $editing) {
+            .dockPopover(isPresented: $editing) {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Bookmark label", text: $label)
-                    Picker("Color", selection: $tint) {
-                        Text("None").tag(MessagePinRecord.Tint?.none)
-                        ForEach(MessagePinRecord.Tint.allCases, id: \.rawValue) { item in
-                            Text(item.rawValue.capitalized).tag(Optional(item))
-                        }
-                    }
+                    DockOptionPicker(
+                        label: "Color", selection: $tint,
+                        options: [(value: nil, title: "None")]
+                            + MessagePinRecord.Tint.allCases.map { (value: $0, title: $0.rawValue.capitalized) })
                     if let message = model.messages.first(where: { message in
                         model.storedMessageReferences[message.id].map(pin.matches) == true
                     }) {
                         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         Text(verbatim: String(text.dropFirst(offset).prefix(160))).dockFont(.body)
-                        Stepper(
-                            "Excerpt starts at \(offset + 1)", value: $offset, in: 0...max(0, text.count - 1), step: 40)
+                        DockStepper(
+                            label: "Excerpt starts at \(offset + 1)", value: $offset, range: 0...max(0, text.count - 1),
+                            step: 40)
                     }
                     HStack {
                         Button("Cancel") { editing = false }.buttonStyle(.dockSecondary)

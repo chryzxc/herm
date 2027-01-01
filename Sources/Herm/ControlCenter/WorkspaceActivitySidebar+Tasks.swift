@@ -191,7 +191,7 @@ extension WorkspaceActivitySidebar {
                 control.refreshGlobalKanban(trigger: .background)
             }
         }
-        .sheet(isPresented: $isShowingTaskComposer) {
+        .dockSheet(isPresented: $isShowingTaskComposer) {
             GatewayTaskComposer(
                 destination: TaskComposerDestination(control: control), projects: snapshot.projects,
                 projectID: {
@@ -200,7 +200,7 @@ extension WorkspaceActivitySidebar {
                 }()
             )
         }
-        .sheet(item: $taskProviderTokenRequest) { request in
+        .dockSheet(item: $taskProviderTokenRequest) { request in
             TaskProviderTokenSheet(
                 source: request.source, isChecking: taskSources.providers[request.source]?.state == .loading,
                 loadDetails: {

@@ -509,6 +509,7 @@ struct FilePreviewPane: View {
         guard kind?.usesNativeViewer != true else { return }
         let url = url
         let format = kind
+        var delay = WorkspaceRefreshDelay(seconds: 1, maximum: 4)
         while !Task.isCancelled {
             let previous = fileRevision
             let worker = Task.detached(priority: .utility) {
@@ -530,7 +531,7 @@ struct FilePreviewPane: View {
                     specMap = update.map
                 }
             }
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: delay.next(changed: update != nil), tolerance: .milliseconds(200))
         }
     }
 }

@@ -291,7 +291,7 @@ private struct ConversationConnectionTargetRow: View {
                 }
             }
         }
-        .confirmationDialog(actionTitle, isPresented: $confirmsSetup, titleVisibility: .visible) {
+        .dockConfirmation(actionTitle, isPresented: $confirmsSetup) {
             Button(actionTitle) {
                 let submitted = inputs.filter { !$0.value.isEmpty }
                 inputs.removeAll()

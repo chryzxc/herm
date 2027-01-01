@@ -36,7 +36,8 @@ struct ComposerAttachmentShelf: View {
     let images: [ImageAttachment]
     let contexts: [ChatContext]
     let pdfs: [URL]
-    let destination: String
+    /// Nil while the new-chat bar above already names the gateway and bot.
+    let destination: String?
     let extracting: Set<UUID>
     let insertPrompt: ((String) -> Void)?
     let inspect: (ChatContext) -> Void
@@ -142,15 +143,17 @@ struct ComposerAttachmentShelf: View {
         }
     }
 
-    private var route: some View {
-        HStack(spacing: 5) {
-            DockIcon(.globe, size: 12).accessibilityHidden(true)
-            Text(destination).dockFont(.metadata).lineLimit(1).truncationMode(.middle)
+    @ViewBuilder private var route: some View {
+        if let destination {
+            HStack(spacing: 5) {
+                DockIcon(.globe, size: 12).accessibilityHidden(true)
+                Text(destination).dockFont(.metadata).lineLimit(1).truncationMode(.middle)
+            }
+            .foregroundStyle(Color.dockSecondaryText)
+            .frame(maxWidth: compact || itemCount > 1 ? nil : 190, alignment: .trailing)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Sending to \(destination)").help("Sending to \(destination)")
         }
-        .foregroundStyle(Color.dockSecondaryText)
-        .frame(maxWidth: compact || itemCount > 1 ? nil : 190, alignment: .trailing)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Sending to \(destination)").help("Sending to \(destination)")
     }
 }
 
@@ -214,7 +217,7 @@ private struct ComposerImageItem: View {
             ComposerAttachmentRemoveButton(label: "Remove \(image.fileName)", action: remove)
         }
         .composerAttachment()
-        .contextMenu {
+        .dockContextMenu {
             Button("Insert text from image", icon: .textT, action: extract).disabled(reading)
         }
         .task(id: image.id) {

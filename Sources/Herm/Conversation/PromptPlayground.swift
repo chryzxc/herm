@@ -40,10 +40,10 @@ struct PromptPlayground: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("Saved text", selection: $templateID) {
-                Text("No template").tag(nil as UUID?)
-                ForEach(templates) { Text($0.name).tag(Optional($0.id)) }
-            }
+            DockOptionPicker(
+                label: "Saved text", selection: $templateID,
+                options: [(value: nil, title: "No template")] + templates.map { (value: $0.id, title: $0.name) },
+                maxTitleWidth: 260)
             if let preview {
                 TextField("Context replaces {{context}} or follows the template", text: $context, axis: .vertical)
                     .lineLimit(2...4)
@@ -68,22 +68,29 @@ struct PromptPlayground: View {
         }
     }
 
+    private func title(_ run: PromptRun) -> String { "\(run.time) · \(String(run.output.prefix(42)))" }
+
     private func slot(_ name: String, model: Binding<String>, selection: Binding<UUID?>, excluding: UUID?) -> some View
     {
         let choices = PromptRun.matches(runs, input: exact ? preview : nil, model: model.wrappedValue)
         return VStack(alignment: .leading, spacing: 8) {
-            Picker("Model \(name)", selection: model) {
-                Text("All recorded").tag("")
-                ForEach(Set(runs.map(\.model)).sorted(), id: \.self) { Text($0).tag($0) }
-            }.onChange(of: model.wrappedValue) { selection.wrappedValue = nil }
-            Picker("Run \(name)", selection: selection) {
-                Text(choices.isEmpty ? "No matches" : "Select reply").tag(nil as UUID?)
+            DockOptionPicker(
+                label: "Model \(name)", selection: model,
+                options: [(value: "", title: "All recorded")]
+                    + Set(runs.map(\.model)).sorted().map { (value: $0, title: $0) },
+                maxTitleWidth: 140
+            ).onChange(of: model.wrappedValue) { selection.wrappedValue = nil }
+            let none = choices.isEmpty ? "No matches" : "Select reply"
+            let chosen = choices.first { $0.id == selection.wrappedValue }
+            DockMenuPicker(
+                "Run \(name)", title: chosen.map(title) ?? none, selection: selection, maxTitleWidth: 140
+            ) {
+                DockMenuOption(none, value: UUID?.none)
                 ForEach(choices) { run in
-                    Text("\(run.time) · \(String(run.output.prefix(42)))").tag(Optional(run.id))
-                        .disabled(run.id == excluding)
+                    DockMenuOption(title(run), value: Optional(run.id)).disabled(run.id == excluding)
                 }
             }
-            if let run = choices.first(where: { $0.id == selection.wrappedValue }) {
+            if let run = chosen {
                 PromptOutput(run: run)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)

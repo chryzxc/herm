@@ -201,6 +201,7 @@ extension WorkspaceActivitySidebar {
                     .dockHoverInset()
                 }
                 .buttonStyle(.dockHover)
+                .dockEdgeAligned()
                 .dockFont(.body, weight: .semibold)
                 .foregroundStyle(Color.dockAccent)
                 .disabled(isRefreshingRepository || workflow.isRefreshing)

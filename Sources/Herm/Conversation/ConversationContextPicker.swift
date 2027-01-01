@@ -12,17 +12,22 @@ struct ConversationContextPicker: View {
     var body: some View {
         DockModal(title: "Attach conversation excerpts", width: nil) {
             TextField("Find a conversation", text: $query).textFieldStyle(.dockGlass)
-            HSplitView {
-                List(sessions) { session in
-                    Button(session.displayTitle) { load(session) }.buttonStyle(.dockLink)
-                }.scrollContentBackground(.hidden).background(Color.dockCanvas).overlay {
+            DockWorkspaceSplit(
+                leading: ScrollView {
+                    LazyVStack(alignment: .leading, spacing: DockSpacing.control) {
+                        ForEach(sessions) { session in
+                            Button(session.displayTitle) { load(session) }.buttonStyle(.dockLink)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).dockPadding(.trailing, DockSpacing.group)
+                }.overlay {
                     if sessions.isEmpty {
                         Text(model.sessions.isEmpty ? "No conversations available." : "No matching conversations.")
                             .dockFont(.body)
                             .foregroundStyle(Color.dockSecondaryText).dockPadding(12)
                     }
-                }.frame(minWidth: 180)
-                ScrollView {
+                },
+                trailing: ScrollView {
                     VStack(alignment: .leading, spacing: DockSpacing.control) {
                         if excerpts.loading { DockLoadingIndicator().controlSize(.small) }
                         if excerpts.messages.isEmpty && !excerpts.loading {
@@ -43,9 +48,9 @@ struct ConversationContextPicker: View {
                                 Text(excerpts.messages[index]).dockFont(.body).lineLimit(8)
                             }.toggleStyle(.dockCheckbox).dockPadding(.vertical, 6)
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(minWidth: 280)
-            }
+                    }.frame(maxWidth: .infinity, alignment: .leading).dockPadding(.leading, DockSpacing.group)
+                },
+                initialLeadingWidth: 260, minimumLeadingWidth: 180, minimumTrailingWidth: 280)
             if excerpts.partial {
                 Text("Showing the last 500 messages. Only selected excerpts will be attached.").dockFont(.metadata)
                     .foregroundStyle(Color.dockSecondaryText)

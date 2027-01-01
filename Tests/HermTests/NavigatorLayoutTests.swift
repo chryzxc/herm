@@ -25,6 +25,21 @@ struct NavigatorLayoutTests {
         #expect(layout.resolved(available: []).columns.isEmpty)
     }
 
+    @Test func periodsFollowCalendarDaysAndKeepOrder() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let now = Date(timeIntervalSince1970: 1_798_763_400)  // 00:30 UTC
+        let hour: TimeInterval = 3600
+        let dates: [Date?] = [
+            now.addingTimeInterval(hour), now, now.addingTimeInterval(-hour), now.addingTimeInterval(-24 * 7 * hour),
+            now.addingTimeInterval(-24 * 8 * hour), nil,
+        ]
+        let sections = NavigatorPeriod.sections(
+            Array(dates.indices), date: { dates[$0] }, now: now, calendar: calendar)
+        #expect(sections.map(\.period) == [.today, .yesterday, .week, .older])
+        #expect(sections.map(\.rows) == [[0, 1], [2], [3], [4, 5]])
+    }
+
     @Test func lockedWidthYieldsToNeighbors() {
         let wide = NavigatorLayout.fit([0.5, 0.5], width: 1000, minimum: 280, lock: (0, 420))
         #expect(wide.first == 0.42)

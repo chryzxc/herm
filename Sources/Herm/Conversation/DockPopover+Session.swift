@@ -247,22 +247,18 @@ extension DockPopover {
             }
             workspaceMenuAction(included: includesInspector)
         }
-        .alert("Rename conversation", isPresented: $isRenamingSession) {
-            TextField("Title", text: $renameDraft)
-            Button("Rename") {
-                let title = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !title.isEmpty, let session = currentSession, title != session.title else { return }
-                Task { @MainActor in
-                    guard await model.renameSession(session, title: title) else { return }
-                    sessionPanes.retitle(session.id, to: title)
-                    if model !== workspaceModel {
-                        workspaceModel.invalidateRetainedHistory(profileID: session.profileID)
-                        workspaceModel.loadSessions(quiet: true, reconcileHistory: true)
-                    }
-                    controlCenter.refreshProjectNavigation()
+        .dockRename("Rename conversation", isPresented: $isRenamingSession, title: $renameDraft) {
+            let title = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, let session = currentSession, title != session.title else { return }
+            Task { @MainActor in
+                guard await model.renameSession(session, title: title) else { return }
+                sessionPanes.retitle(session.id, to: title)
+                if model !== workspaceModel {
+                    workspaceModel.invalidateRetainedHistory(profileID: session.profileID)
+                    workspaceModel.loadSessions(quiet: true, reconcileHistory: true)
                 }
+                controlCenter.refreshProjectNavigation()
             }
-            Button("Cancel", role: .cancel) {}
         }
     }
 
@@ -339,28 +335,24 @@ extension DockPopover {
             if let conversation { transcriptMenuActions(conversation) }
             workspaceMenuAction(included: includesInspector)
         }
-        .alert("Rename conversation", isPresented: $isRenamingSession) {
-            TextField("Title", text: $renameDraft)
-            Button("Rename") {
-                let title = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let conversation, let destination, let session = indexedRow() ?? destination.session,
-                    renameSessionScope == WorkspaceIdentity.session(conversation),
-                    session.id == conversation.navigationSessionID, !title.isEmpty, title != session.title
-                else { return }
-                Task { @MainActor in
-                    guard await conversation.renameSession(session, title: title) else { return }
-                    if let id = destination.paneID {
-                        scope.panes.retitle(id, to: title)
-                        scope.gateway?.panes.retitle(id, to: title)
-                    }
-                    if let gateway = scope.gateway {
-                        gateway.refresh()
-                    } else {
-                        controlCenter.refreshProjectNavigation()
-                    }
+        .dockRename("Rename conversation", isPresented: $isRenamingSession, title: $renameDraft) {
+            let title = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let conversation, let destination, let session = indexedRow() ?? destination.session,
+                renameSessionScope == WorkspaceIdentity.session(conversation),
+                session.id == conversation.navigationSessionID, !title.isEmpty, title != session.title
+            else { return }
+            Task { @MainActor in
+                guard await conversation.renameSession(session, title: title) else { return }
+                if let id = destination.paneID {
+                    scope.panes.retitle(id, to: title)
+                    scope.gateway?.panes.retitle(id, to: title)
+                }
+                if let gateway = scope.gateway {
+                    gateway.refresh()
+                } else {
+                    controlCenter.refreshProjectNavigation()
                 }
             }
-            Button("Cancel", role: .cancel) {}
         }
     }
 
@@ -910,73 +902,68 @@ extension DockPopover {
                 .dockPadding(.vertical, 8)
                 Spacer(minLength: 0)
             } else {
-                List {
-                    ForEach(sessions) { session in
-                        SessionNavSidebarSessionRow(
-                            session: session,
-                            selectedSessionID: model.navigationSessionID,
-                            sessionStatus: statuses[session.id] ?? .none,
-                            style: style,
-                            repositoryName: conversationProjectName(for: session),
-                            repositoryPath: conversationProjectPath(for: session),
-                            isPinned: isWorkspaceSessionPinned(session),
-                            isActive: session.id == model.sessionID,
-                            isDeleting: workspaceModel.deletingSessionID == session.id,
-                            isUpdatingVisibility: workspaceModel.updatingSessionVisibilityID == session.id,
-                            isRenaming: workspaceModel.renamingSessionID == session.id,
-                            onSelect: { selected in
-                                openSessionInWorkspace(selected)
-                            },
-                            onTogglePin: { selected in
-                                Task {
-                                    await workspaceModel.toggleSessionPinned(
-                                        selected, isPinned: isWorkspaceSessionPinned(selected))
-                                }
-                            },
-                            onRename: { selected, title in
-                                let succeeded = await workspaceModel.renameSession(selected, title: title)
-                                if succeeded {
-                                    sessionPanes.retitle(selected.id, to: title)
-                                    controlCenter.refreshProjectNavigation()
-                                }
-                                return succeeded
-                            },
-                            onToggleHidden: { selected, hidden in
-                                let succeeded = await workspaceModel.setSessionHidden(selected, hidden: hidden)
-                                if succeeded { controlCenter.refreshProjectNavigation() }
-                                return succeeded
-                            },
-                            onRequestDelete: { selected in
-                                guard workspaceModel.deletingSessionID == nil else { return }
-                                sessionPendingDeletion = selected
-                            },
-                            isPinning: workspaceModel.pinningSessionID == session.id,
-                            projectTargets: SessionProjectMove.targets(
-                                projects: controlCenter.projects, excluding: session.id, control: controlCenter,
-                                store: workspaceStore),
-                            isInProject: SessionProjectMove.currentProjectID(
-                                session.id, control: controlCenter, store: workspaceStore) != nil,
-                            isMovingSession: model.movingSessionToProjectID != nil,
-                            onAddToProject: { selected, target in
-                                Task { @MainActor in
-                                    _ = await SessionProjectMove.perform(
-                                        selected, to: target, model: model, control: controlCenter,
-                                        store: workspaceStore)
-                                }
-                            },
-                            isShownInPane: SessionPaneStore.shared.shownSessionIDs.contains(session.id)
-                        )
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(
-                            EdgeInsets(
-                                top: DockSidebarListMetrics.listRowInset, leading: DockSidebarListMetrics.listInset,
-                                bottom: DockSidebarListMetrics.listRowInset,
-                                trailing: DockSidebarListMetrics.listInset))
+                ScrollView {
+                    LazyVStack(spacing: DockSidebarListMetrics.listRowInset * 2) {
+                        ForEach(sessions) { session in
+                            SessionNavSidebarSessionRow(
+                                session: session,
+                                selectedSessionID: model.navigationSessionID,
+                                sessionStatus: statuses[session.id] ?? .none,
+                                style: style,
+                                repositoryName: conversationProjectName(for: session),
+                                repositoryPath: conversationProjectPath(for: session),
+                                isPinned: isWorkspaceSessionPinned(session),
+                                isActive: session.id == model.sessionID,
+                                isDeleting: workspaceModel.deletingSessionID == session.id,
+                                isUpdatingVisibility: workspaceModel.updatingSessionVisibilityID == session.id,
+                                isRenaming: workspaceModel.renamingSessionID == session.id,
+                                onSelect: { selected in
+                                    openSessionInWorkspace(selected)
+                                },
+                                onTogglePin: { selected in
+                                    Task {
+                                        await workspaceModel.toggleSessionPinned(
+                                            selected, isPinned: isWorkspaceSessionPinned(selected))
+                                    }
+                                },
+                                onRename: { selected, title in
+                                    let succeeded = await workspaceModel.renameSession(selected, title: title)
+                                    if succeeded {
+                                        sessionPanes.retitle(selected.id, to: title)
+                                        controlCenter.refreshProjectNavigation()
+                                    }
+                                    return succeeded
+                                },
+                                onToggleHidden: { selected, hidden in
+                                    let succeeded = await workspaceModel.setSessionHidden(selected, hidden: hidden)
+                                    if succeeded { controlCenter.refreshProjectNavigation() }
+                                    return succeeded
+                                },
+                                onRequestDelete: { selected in
+                                    guard workspaceModel.deletingSessionID == nil else { return }
+                                    sessionPendingDeletion = selected
+                                },
+                                isPinning: workspaceModel.pinningSessionID == session.id,
+                                projectTargets: SessionProjectMove.targets(
+                                    projects: controlCenter.projects, excluding: session.id, control: controlCenter,
+                                    store: workspaceStore),
+                                isInProject: SessionProjectMove.currentProjectID(
+                                    session.id, control: controlCenter, store: workspaceStore) != nil,
+                                isMovingSession: model.movingSessionToProjectID != nil,
+                                onAddToProject: { selected, target in
+                                    Task { @MainActor in
+                                        _ = await SessionProjectMove.perform(
+                                            selected, to: target, model: model, control: controlCenter,
+                                            store: workspaceStore)
+                                    }
+                                },
+                                isShownInPane: SessionPaneStore.shared.shownSessionIDs.contains(session.id)
+                            )
+                        }
                     }
+                    .dockPadding(.horizontal, DockSidebarListMetrics.listInset)
+                    .dockPadding(.vertical, DockSidebarListMetrics.listRowInset)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
                 .dockPadding(.bottom, 6)
             }
         }

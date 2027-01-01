@@ -492,7 +492,7 @@ struct WorkspaceActivitySidebar: View {
 
     private func schedulerAndBoardDialogs(_ content: some View) -> some View {
         content
-            .confirmationDialog("Remove Scheduled Job?", isPresented: $isShowingCronRemovalConfirmation) {
+            .dockConfirmation("Remove Scheduled Job?", isPresented: $isShowingCronRemovalConfirmation) {
                 if let job = cronRemovalRequest {
                     Button("Remove Job", role: .destructive) { control.removeCron(job) }
                 }
@@ -502,7 +502,7 @@ struct WorkspaceActivitySidebar: View {
                     Text("Hermes will remove ‘\(job.name)’ from the scheduler.")
                 }
             }
-            .confirmationDialog("Run Scheduled Job Now?", isPresented: $isShowingCronRunConfirmation) {
+            .dockConfirmation("Run Scheduled Job Now?", isPresented: $isShowingCronRunConfirmation) {
                 if let job = cronRunRequest {
                     Button("Run Job Now") { control.runCronNow(job) }
                 }
@@ -512,7 +512,7 @@ struct WorkspaceActivitySidebar: View {
                     Text("Hermes will start ‘\(job.name)’ immediately, in addition to its normal schedule.")
                 }
             }
-            .confirmationDialog("Create Scheduled Job?", isPresented: $isShowingAutomationConfirmation) {
+            .dockConfirmation("Create Scheduled Job?", isPresented: $isShowingAutomationConfirmation) {
                 Button("Create Job") {
                     confirmedAction.perform {
                         if await control.createCron(
@@ -533,7 +533,7 @@ struct WorkspaceActivitySidebar: View {
             } message: {
                 Text("Hermes will create ‘\(automationName)’ on schedule ‘\(automationSchedule)’.")
             }
-            .confirmationDialog("Reload MCP Tools?", isPresented: $isShowingMCPReloadConfirmation) {
+            .dockConfirmation("Reload MCP Tools?", isPresented: $isShowingMCPReloadConfirmation) {
                 Button("Reload MCP Tools") { control.reloadMCP() }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -541,7 +541,7 @@ struct WorkspaceActivitySidebar: View {
                     "Hermes will invalidate the active session's cached MCP tool snapshot and reload configured servers."
                 )
             }
-            .confirmationDialog("Create Kanban Task?", isPresented: $isShowingKanbanConfirmation) {
+            .dockConfirmation("Create Kanban Task?", isPresented: $isShowingKanbanConfirmation) {
                 Button("Create Kanban Task") {
                     confirmedAction.perform {
                         if await control.createKanbanTask(title: kanbanTitle, body: kanbanBody) {
@@ -556,7 +556,7 @@ struct WorkspaceActivitySidebar: View {
             } message: {
                 Text("Hermes will create this task in the authoritative Kanban board through its CLI.")
             }
-            .confirmationDialog(
+            .dockConfirmation(
                 kanbanChangeRequest?.action == .delete ? "Delete this Kanban task?" : "Change Kanban Task?",
                 isPresented: $isShowingKanbanChangeConfirmation
             ) {
@@ -588,7 +588,7 @@ struct WorkspaceActivitySidebar: View {
 
     private func sessionDialogs(_ content: some View) -> some View {
         content
-            .confirmationDialog("Undo Last Turn?", isPresented: $isShowingUndoConfirmation) {
+            .dockConfirmation("Undo Last Turn?", isPresented: $isShowingUndoConfirmation) {
                 Button("Undo Last Turn", role: .destructive) {
                     confirmedAction.perform { _ = await control.undoActiveSession() }
                 }.disabled(confirmedAction.isPending)
@@ -598,7 +598,7 @@ struct WorkspaceActivitySidebar: View {
                     "Hermes will remove the latest real user turn and its following output. This cannot be recovered through Herm."
                 )
             }
-            .confirmationDialog("Create Session Branch?", isPresented: $isShowingBranchConfirmation) {
+            .dockConfirmation("Create Session Branch?", isPresented: $isShowingBranchConfirmation) {
                 Button("Create Branch") {
                     confirmedAction.perform { _ = await control.branchActiveSession(name: sessionBranchName) }
                 }.disabled(confirmedAction.isPending)
@@ -606,7 +606,7 @@ struct WorkspaceActivitySidebar: View {
             } message: {
                 Text("Hermes will create a new session branch from the current conversation.")
             }
-            .confirmationDialog("Compress Session Context?", isPresented: $isShowingCompressConfirmation) {
+            .dockConfirmation("Compress Session Context?", isPresented: $isShowingCompressConfirmation) {
                 Button("Compress Context") {
                     confirmedAction.perform {
                         _ = await control.compressActiveSession(focusTopic: sessionCompressTopic)
@@ -616,7 +616,7 @@ struct WorkspaceActivitySidebar: View {
             } message: {
                 Text("Hermes will summarize the current session context. The session remains authoritative.")
             }
-            .confirmationDialog("Create Herm Handoff?", isPresented: $isShowingHandoffConfirmation) {
+            .dockConfirmation("Create Herm Handoff?", isPresented: $isShowingHandoffConfirmation) {
                 Button("Create Handoff") {
                     let prompt = workflow.handoffPrompt(
                         focus: handoffFocus, verification: control.verification, review: workflow.review)
@@ -632,7 +632,7 @@ struct WorkspaceActivitySidebar: View {
                     "Hermes will prepare a no-edit Markdown handoff in the current session. The result stays in the current Herm runtime until you copy or explicitly send it elsewhere."
                 )
             }
-            .confirmationDialog("Change Global Delegation?", isPresented: $isShowingDelegationConfirmation) {
+            .dockConfirmation("Change Global Delegation?", isPresented: $isShowingDelegationConfirmation) {
                 Button(control.delegationPaused ? "Resume Delegation" : "Pause Delegation") {
                     confirmedAction.perform { _ = await control.pauseDelegation(!control.delegationPaused) }
                 }.disabled(confirmedAction.isPending)
@@ -640,7 +640,7 @@ struct WorkspaceActivitySidebar: View {
             } message: {
                 Text("This changes delegation for Hermes globally, not only for the current session.")
             }
-            .confirmationDialog("Pause New Hermes Work?", isPresented: $isShowingEmergencyStopConfirmation) {
+            .dockConfirmation("Pause New Hermes Work?", isPresented: $isShowingEmergencyStopConfirmation) {
                 Button("Pause New Work", role: .destructive) {
                     control.engageEmergencyStop(reason: "Paused from Herm")
                 }
@@ -648,7 +648,7 @@ struct WorkspaceActivitySidebar: View {
             } message: {
                 Text("Hermes will stop new cron, Kanban, and gateway turns. In-flight work will continue.")
             }
-            .confirmationDialog("Resume New Hermes Work?", isPresented: $isShowingEmergencyResumeConfirmation) {
+            .dockConfirmation("Resume New Hermes Work?", isPresented: $isShowingEmergencyResumeConfirmation) {
                 Button("Resume New Work") {
                     control.releaseEmergencyStop()
                 }
@@ -656,7 +656,7 @@ struct WorkspaceActivitySidebar: View {
             } message: {
                 Text("Hermes will resume accepting new cron, Kanban, and gateway turns globally.")
             }
-            .confirmationDialog(
+            .dockConfirmation(
                 "Restore Session Checkpoint?",
                 isPresented: Binding(
                     get: { checkpointForRestore != nil },
@@ -690,7 +690,7 @@ struct WorkspaceActivitySidebar: View {
 
     private func workspaceDialogs(_ content: some View) -> some View {
         content
-            .confirmationDialog("Change Project?", isPresented: $isShowingProjectMutationConfirmation) {
+            .dockConfirmation("Change Project?", isPresented: $isShowingProjectMutationConfirmation) {
                 if let mutation = pendingProjectMutation, let project = control.selectedProject {
                     switch mutation {
                     case .activate:
@@ -713,7 +713,7 @@ struct WorkspaceActivitySidebar: View {
                     Text(projectMutationMessage(mutation, project: project))
                 }
             }
-            .confirmationDialog("Create Project?", isPresented: $isShowingProjectCreationConfirmation) {
+            .dockConfirmation("Create Project?", isPresented: $isShowingProjectCreationConfirmation) {
                 if let folder = pendingProjectFolder {
                     Button("Create Project") {
                         let name = folder.lastPathComponent
@@ -726,7 +726,7 @@ struct WorkspaceActivitySidebar: View {
                     Text("Hermes will create a project named \(folder.lastPathComponent) for this folder.")
                 }
             }
-            .confirmationDialog(
+            .dockConfirmation(
                 "Stop Hermes Process?",
                 isPresented: Binding<Bool>(get: { pendingProcess != nil }, set: { if !$0 { pendingProcess = nil } })
             ) {
@@ -742,7 +742,7 @@ struct WorkspaceActivitySidebar: View {
             } message: {
                 Text("Hermes will terminate only the selected process in the active session.")
             }
-            .confirmationDialog(
+            .dockConfirmation(
                 "Interrupt Hermes Agent?",
                 isPresented: Binding<Bool>(get: { pendingAgentID != nil }, set: { if !$0 { pendingAgentID = nil } })
             ) {

@@ -34,9 +34,11 @@ enum AttachmentPayload {
     }
 
     static let imageLimit = 25 * 1024 * 1024
-    static let pdfLimit = 25 * 1024 * 1024
-    static let contextLimit = 8 * 1024 * 1024
+    /// Files and PDFs share `file.attach`, so one may use the whole per-message budget.
+    /// ponytail: uploads are one in-memory JSON frame; Hermes takes 256 MiB, but going higher needs path or chunked staging.
     static let batchLimit = 50 * 1024 * 1024
+    static let pdfLimit = batchLimit
+    static let contextLimit = batchLimit
 
     /// Freeze each allowance before uploading anything, including repeated URLs.
     static func preflight(_ files: [(URL, Int)], budget: Int = batchLimit) async throws -> [URL: Int] {

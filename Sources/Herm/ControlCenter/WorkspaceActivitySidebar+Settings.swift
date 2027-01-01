@@ -883,7 +883,7 @@ extension WorkspaceActivitySidebar {
                                 .disabled(agentUpdateService.isBusy)
                             Button("Quit Herm") { isShowingDockQuitConfirmation = true }
                                 .buttonStyle(.dockSecondary)
-                                .confirmationDialog("Quit Herm?", isPresented: $isShowingDockQuitConfirmation) {
+                                .dockConfirmation("Quit Herm?", isPresented: $isShowingDockQuitConfirmation) {
                                     Button("Quit Herm", role: .destructive) { NSApp.terminate(nil) }
                                     Button("Cancel", role: .cancel) {}
                                 } message: {
@@ -898,7 +898,7 @@ extension WorkspaceActivitySidebar {
                     }
                 }
             }
-            .confirmationDialog("Restart Herm?", isPresented: $isShowingDockRestartConfirmation) {
+            .dockConfirmation("Restart Herm?", isPresented: $isShowingDockRestartConfirmation) {
                 Button("Restart Herm", role: .destructive) { onRestartDock() }
                 Button("Cancel", role: .cancel) {}
             } message: {

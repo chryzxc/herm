@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// Keep the mounted columns in physical order. Other chats stay in recency order within each host.
+/// Keep the mounted columns in physical order. Other chats stay in recency order within each host,
+/// under a heading per period.
 struct NavigatorStage<Row: Identifiable, Tile: View>: View {
     let rows: [Row]
     let column: (Row) -> Int?
     let hostID: (Row) -> String
     let host: (Row) -> String
+    let date: (Row) -> Date?
     var shares: [CGFloat] = []
     var cursor: Row.ID?
     @ViewBuilder let tile: (Row) -> Tile
@@ -25,8 +27,7 @@ struct NavigatorStage<Row: Identifiable, Tile: View>: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if !stage.isEmpty {
-                    Text("Open now").dockFont(.body, weight: .semibold)
-                        .dockPadding(8).accessibilityAddTraits(.isHeader)
+                    heading("Open now")
                     let weights = stage.map { row -> CGFloat in
                         let index = (column(row) ?? 0) - 1
                         return shares.indices.contains(index) ? shares[index] : 1
@@ -37,16 +38,58 @@ struct NavigatorStage<Row: Identifiable, Tile: View>: View {
                         ForEach(stage) { row in tile(row).id(row.id) }
                     }
                 }
-                ForEach(history.keys.sorted(), id: \.self) { id in
+                let hosts = history.keys.sorted()
+                let now = Date()
+                ForEach(hosts, id: \.self) { id in
                     let group = history[id] ?? []
-                    HStack {
-                        Text(group.first.map(host) ?? id).dockFont(.body, weight: .semibold)
-                        Text("\(group.count)").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                        Color.dockBorderLight.frame(height: 1)
-                    }.dockPadding(8).accessibilityAddTraits(.isHeader)
-                    ForEach(group) { row in tile(row).id(row.id) }
+                    let name = group.first.map(host) ?? id
+                    ForEach(NavigatorPeriod.sections(group, date: date, now: now), id: \.period) { section in
+                        heading(hosts.count > 1 ? "\(name), \(section.period.title)" : section.period.title)
+                        ForEach(section.rows) { row in tile(row).id(row.id) }
+                    }
                 }
             }
         }
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title).dockFont(.metadata, weight: .medium).foregroundStyle(Color.dockSecondaryText)
+            .dockPadding(.horizontal, DockSpacing.group).dockPadding(.top, 14).dockPadding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+enum NavigatorPeriod: Int, CaseIterable {
+    case today, yesterday, week, older
+
+    var title: String {
+        switch self {
+        case .today: "Today"
+        case .yesterday: "Yesterday"
+        case .week: "Last 7 days"
+        case .older: "Older"
+        }
+    }
+
+    init(_ date: Date?, now: Date, calendar: Calendar = .current) {
+        let days = date.flatMap {
+            calendar.dateComponents(
+                [.day], from: calendar.startOfDay(for: $0), to: calendar.startOfDay(for: now)
+            ).day
+        }
+        switch days {
+        case .some(...0): self = .today
+        case .some(1): self = .yesterday
+        case .some(2...7): self = .week
+        default: self = .older
+        }
+    }
+
+    /// Rows keep their incoming order inside each period, and empty periods are dropped.
+    static func sections<Row>(
+        _ rows: [Row], date: (Row) -> Date?, now: Date, calendar: Calendar = .current
+    ) -> [(period: NavigatorPeriod, rows: [Row])] {
+        let groups = Dictionary(grouping: rows) { NavigatorPeriod(date($0), now: now, calendar: calendar) }
+        return allCases.compactMap { period in groups[period].map { (period, $0) } }
     }
 }

@@ -443,7 +443,7 @@ extension WorkspaceActivitySidebar {
         .background(isSelected ? Color.dockAccent.opacity(0.12) : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous))
         .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
-        .contextMenu { cronContextActions(job) }
+        .dockContextMenu { cronContextActions(job) }
     }
 
     @ViewBuilder
@@ -590,6 +590,7 @@ extension WorkspaceActivitySidebar {
                     .dockHoverInset()
                 }
                 .buttonStyle(.dockHover)
+                .dockEdgeAligned()
                 if expandedCronReportIDs.contains(job.id) {
                     MarkdownMessageView(markdown: report)
                         .dockPadding(10)

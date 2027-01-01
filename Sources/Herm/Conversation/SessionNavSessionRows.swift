@@ -161,7 +161,6 @@ struct ProjectDisclosureState: Equatable {
 }
 
 struct SessionNavProjectList: View {
-    @AppStorage("herm.chats.projectAccents") private var projectAccents = true
     let groups: [SessionNavConversationGroup]
     let order: ChatProjectOrder
     @Binding var sort: ChatListSort
@@ -205,9 +204,6 @@ struct SessionNavProjectList: View {
     var isLocalGateway = false
     var additionalProjects: AnyView?
     @State private var disclosureState = ProjectDisclosureState()
-    @State private var hoveredNewChatProjectID: String?
-    @State private var hoveredProjectRowID: String?
-    @FocusState private var focusedProjectControl: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let sessionLimit = SidebarPage.size
@@ -240,104 +236,12 @@ struct SessionNavProjectList: View {
                 disclosureState.toggle(projectID: group.id)
             }
         }
-        HStack(spacing: 0) {
-            HStack(spacing: 7) {
-                DockIcon(isCollapsed ? .caretRight : .caretDown, size: 11, color: style.metadataText)
-                    .frame(width: 12)
-                DockIcon(
-                    .folder, size: 15,
-                    color: projectAccents ? DockAccentColor.identity(for: group.title).color : style.secondaryText
-                )
-                .frame(width: 16)
-                Text(group.title)
-                    .dockFont(.rowTitle)
-                    .foregroundStyle(style.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(1)
-                Spacer(minLength: 0)
-                if let reason {
-                    Text(reason).dockFont(.metadata).foregroundStyle(Color.dockWarning).lineLimit(1)
-                }
-            }
-            .dockPadding(.leading, 8)
-            .dockPadding(.trailing, 8)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .chatProjectDisclosure(
-                title: reason.map { "\(group.title), \($0), \(sessionCount)" } ?? group.title,
-                expanded: !isCollapsed, toggle: toggle
-            )
-            .focused($focusedProjectControl, equals: "disclosure:\(group.id)")
-            .layoutPriority(1)
-
-            // Count at rest; actions replace it while the row is hovered.
-            let showsActions =
-                hoveredProjectRowID == group.id || isCreatingHere
-                || focusedProjectControl == "disclosure:\(group.id)"
-                || focusedProjectControl == "chat:\(group.id)"
-                || focusedProjectControl == "menu:\(group.id)"
-            ZStack(alignment: .trailing) {
-                if sessionCount > 0 {
-                    Text(compactCount(sessionCount))
-                        .dockFont(.metadata).monospacedDigit()
-                        .foregroundStyle(style.metadataText)
-                        .dockPadding(.trailing, 14)
-                        .opacity(showsActions ? 0 : 1)
-                }
-                if let projectPath = group.projectPath, !projectPath.isEmpty {
-                    HStack(spacing: 0) {
-                        Button {
-                            onNewChatInProject(projectPath)
-                        } label: {
-                            Group {
-                                if isCreatingHere {
-                                    DockLoadingIndicator().controlSize(.small)
-                                } else {
-                                    DockIcon(
-                                        .chatTeardropText, size: 15,
-                                        color: hoveredNewChatProjectID == group.id ? style.accent : style.secondaryText
-                                    )
-                                    .offset(x: 4)
-                                }
-                            }
-                            .frame(width: 32, height: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.dockHover)
-                        .disabled(isCreatingChat || creatingProjectPath != nil)
-                        .help("New chat in \(group.title)")
-                        .accessibilityLabel("New chat in \(group.title)")
-                        .focused($focusedProjectControl, equals: "chat:\(group.id)")
-                        .onHover { isHovered in
-                            hoveredNewChatProjectID =
-                                isHovered
-                                ? group.id
-                                : (hoveredNewChatProjectID == group.id ? nil : hoveredNewChatProjectID)
-                        }
-
-                        DockMenu {
-                            projectActions(group, projectPath: projectPath)
-                        } label: {
-                            Ph.dotsThree.image(size: 15, color: NSColor(style.secondaryText))
-                                .offset(x: -4)
-                                .frame(width: 32, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .fixedSize()
-                        .help("More options for \(group.title)")
-                        .accessibilityLabel("More options for \(group.title)")
-                        .focused($focusedProjectControl, equals: "menu:\(group.id)")
-                    }
-                    .opacity(showsActions ? 1 : 0)
-                }
-            }
-            .frame(width: 64)
-        }
-        .onHover { isHovered in
-            hoveredProjectRowID =
-                isHovered
-                ? group.id
-                : (hoveredProjectRowID == group.id ? nil : hoveredProjectRowID)
+        SessionNavProjectHeader(
+            group: group, sessionCount: sessionCount, isCollapsed: isCollapsed, reason: reason,
+            isCreatingHere: isCreatingHere, disablesNewChat: isCreatingChat || creatingProjectPath != nil,
+            style: style, toggle: toggle, onNewChat: onNewChatInProject
+        ) { projectPath in
+            projectActions(group, projectPath: projectPath)
         }
         .modifier(
             ChatProjectReorder(
@@ -460,8 +364,114 @@ struct SessionNavProjectList: View {
         guard panel.runAboveHerm() == .OK, let url = panel.url else { return }
         onAddSourceFolder(projectID, url.path)
     }
+}
 
-    private func compactCount(_ count: Int) -> String { count > 99 ? "99+" : "\(count)" }
+/// Owns its hover and focus, so pointing at one project never updates the others.
+private struct SessionNavProjectHeader<Actions: View>: View {
+    private enum Control { case disclosure, newChat, menu }
+
+    @AppStorage("herm.chats.projectAccents") private var projectAccents = true
+    let group: SessionNavConversationGroup
+    let sessionCount: Int
+    let isCollapsed: Bool
+    let reason: String?
+    let isCreatingHere: Bool
+    let disablesNewChat: Bool
+    let style: DockThemePalette
+    let toggle: () -> Void
+    let onNewChat: (String) -> Void
+    @ViewBuilder let actions: (String) -> Actions
+    @State private var isHovered = false
+    @State private var isHoveringNewChat = false
+    @FocusState private var focusedControl: Control?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 7) {
+                DockIcon(isCollapsed ? .caretRight : .caretDown, size: 11, color: style.metadataText)
+                    .frame(width: 12)
+                DockIcon(
+                    .folder, size: 15,
+                    color: projectAccents ? DockAccentColor.identity(for: group.title).color : style.secondaryText
+                )
+                .frame(width: 16)
+                Text(group.title)
+                    .dockFont(.rowTitle)
+                    .foregroundStyle(style.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+                if let reason {
+                    Text(reason).dockFont(.metadata).foregroundStyle(Color.dockWarning).lineLimit(1)
+                }
+            }
+            .dockPadding(.leading, 8)
+            .dockPadding(.trailing, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .chatProjectDisclosure(
+                title: reason.map { "\(group.title), \($0), \(sessionCount)" } ?? group.title,
+                expanded: !isCollapsed, toggle: toggle
+            )
+            .focused($focusedControl, equals: .disclosure)
+            .layoutPriority(1)
+
+            // Count at rest; actions replace it while the row is hovered.
+            let showsActions = isHovered || isCreatingHere || focusedControl != nil
+            ZStack(alignment: .trailing) {
+                if sessionCount > 0 {
+                    Text(sessionCount > 99 ? "99+" : "\(sessionCount)")
+                        .dockFont(.metadata).monospacedDigit()
+                        .foregroundStyle(style.metadataText)
+                        .dockPadding(.trailing, 14)
+                        .opacity(showsActions ? 0 : 1)
+                }
+                if let projectPath = group.projectPath, !projectPath.isEmpty {
+                    HStack(spacing: 0) {
+                        Button {
+                            onNewChat(projectPath)
+                        } label: {
+                            Group {
+                                if isCreatingHere {
+                                    DockLoadingIndicator().controlSize(.small)
+                                } else {
+                                    DockIcon(
+                                        .chatTeardropText, size: 15,
+                                        color: isHoveringNewChat ? style.accent : style.secondaryText
+                                    )
+                                    .offset(x: 4)
+                                }
+                            }
+                            .frame(width: 32, height: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.dockHover)
+                        .disabled(disablesNewChat)
+                        .help("New chat in \(group.title)")
+                        .accessibilityLabel("New chat in \(group.title)")
+                        .focused($focusedControl, equals: .newChat)
+                        .onHover { isHoveringNewChat = $0 }
+
+                        DockMenu {
+                            actions(projectPath)
+                        } label: {
+                            Ph.dotsThree.image(size: 15, color: NSColor(style.secondaryText))
+                                .offset(x: -4)
+                                .frame(width: 32, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .fixedSize()
+                        .help("More options for \(group.title)")
+                        .accessibilityLabel("More options for \(group.title)")
+                        .focused($focusedControl, equals: .menu)
+                    }
+                    .opacity(showsActions ? 1 : 0)
+                }
+            }
+            .frame(width: 64)
+        }
+        .onHover { isHovered = $0 }
+    }
 }
 
 enum ProjectSessionPendingAction: Equatable {
@@ -789,45 +799,49 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         SidebarConversationLines(selected: isSelected, hovered: isHovered, focused: rowFocused, style: style) {
             titleLine(time: time)
         } detail: {
-            Group {
-                if let renameError, isEditingTitle {
-                    Text(renameError).dockFont(.metadata).foregroundStyle(Color.dockWarning)
-                    Button("Cancel") { cancelRename() }.buttonStyle(.dockLink)
-                } else if let visibilityError, !isEditingTitle {
-                    Text(visibilityError).dockFont(.metadata).foregroundStyle(Color.dockWarning)
-                    Button("Dismiss") { self.visibilityError = nil }.buttonStyle(.dockLink)
-                } else if sessionStatus == .failed, !isEditingTitle {
-                    Text("Failed").dockFont(.metadata).foregroundStyle(Color.dockWarning)
-                    Button("Review chat") { openMarkedSession() }.buttonStyle(.dockLink)
-                } else if !isEditingTitle {
-                    let showsOwner = ownerBot.map { $0.id != pickerProfileID } ?? false
-                    if showsOwner || gatewayName != nil {
-                        HStack(spacing: 2) {
-                            if let ownerBot, showsOwner {
-                                SessionOwnerBadge(bot: ownerBot, imageData: ownerAvatar)
-                                    .dockIconBadge(size: 14)
-                                    .accessibilityLabel("Agent: \(ownerBot.name)")
-                                    .help(ownerBot.name)
+            HStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    if let renameError, isEditingTitle {
+                        Text(renameError).dockFont(.metadata).foregroundStyle(Color.dockWarning)
+                        Button("Cancel") { cancelRename() }.buttonStyle(.dockLink)
+                    } else if let visibilityError, !isEditingTitle {
+                        Text(visibilityError).dockFont(.metadata).foregroundStyle(Color.dockWarning)
+                        Button("Dismiss") { self.visibilityError = nil }.buttonStyle(.dockLink)
+                    } else if sessionStatus == .failed, !isEditingTitle {
+                        Text("Failed").dockFont(.metadata).foregroundStyle(Color.dockWarning)
+                        Button("Review chat") { openMarkedSession() }.buttonStyle(.dockLink)
+                    } else if !isEditingTitle {
+                        let showsOwner = ownerBot.map { $0.id != pickerProfileID } ?? false
+                        if showsOwner || gatewayName != nil {
+                            HStack(spacing: 2) {
+                                if let ownerBot, showsOwner {
+                                    SessionOwnerBadge(bot: ownerBot, imageData: ownerAvatar)
+                                        .dockIconBadge(size: 14)
+                                        .accessibilityLabel("Agent: \(ownerBot.name)")
+                                        .help(ownerBot.name)
+                                }
+                                if let gatewayName {
+                                    SessionGatewayIcon(name: gatewayName, isLocal: isLocalGateway)
+                                }
                             }
-                            if let gatewayName {
-                                SessionGatewayIcon(name: gatewayName, isLocal: isLocalGateway)
+                        }
+                        SidebarConversationDetail(text: detail, status: sessionStatus, style: style) {
+                            if let repository { repositoryLabel(repository) }
+                            if let source { SessionSourcePill(title: source) }
+                            if let model = session.modelName, let mark = ProviderMark.listImage(modelName: model) {
+                                SessionModelIcon(name: model, image: mark)
                             }
                         }
                     }
-                    SidebarConversationDetail(text: detail, status: sessionStatus, style: style) {
-                        if let repository { repositoryLabel(repository) }
-                        if let source { SessionSourcePill(title: source) }
-                        if let model = session.modelName, let mark = ProviderMark.listImage(modelName: model) {
-                            SessionModelIcon(name: model, image: mark)
-                        }
-                    }
+                    if isEditingTitle || sessionStatus == .failed || visibilityError != nil { Spacer(minLength: 0) }
                 }
-                if isEditingTitle || sessionStatus == .failed || visibilityError != nil { Spacer(minLength: 0) }
-                SidebarSessionStatusIndicator(
-                    session: session,
-                    status: marker?.unread == true && sessionStatus == .none ? .unreadComplete : sessionStatus
-                )
-                .fixedSize()
+                SidebarStatusSlot {
+                    SidebarSessionStatusIndicator(
+                        session: session,
+                        status: marker?.unread == true && sessionStatus == .none ? .unreadComplete : sessionStatus
+                    )
+                    .fixedSize()
+                }
             }
         }
         // The row background already tracks hover; a second hover tracker doubled the work per row while scrolling.
@@ -858,7 +872,8 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .dockPopover(isPresented: $choosingWake, arrowEdge: .trailing) {
             if let scope = reminderScope {
                 VStack(alignment: .leading, spacing: 10) {
-                    DatePicker("Wake at", selection: $wakeDate, in: Date()...)
+                    Text("Wake at").dockFont(.body, weight: .semibold)
+                    DockDateEditor(date: $wakeDate, showsTime: true)
                     Button("Snooze until \(SidebarReminderSchedule.label(wakeDate))") {
                         guard wakeDate > Date() else { return }
                         choosingWake = false

@@ -124,6 +124,8 @@ struct AttachmentPopover: View {
     /// Group rooms offer only the actions their gateway supports.
     var actions = AttachmentPopoverAction.allCases
     var fileActionTitle: String = AttachmentPopoverAction.files.title
+    /// Nil where workflows are unavailable, such as group rooms.
+    var workflows: ChatWorkflowMenu?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -141,7 +143,9 @@ struct AttachmentPopover: View {
                     actionRow(action)
                 }
             }
+            workflows
         }
+        .environment(\.dockMenuDepth, 1)
         .dockPadding(DockSpacing.tight)
         .frame(width: 250)
         .dockMenuSurface()
@@ -173,18 +177,22 @@ struct AttachmentPopover: View {
                 Button(snippet.label, icon: .textT) { onSelectSnippet(snippet.text) }
             }
         } label: {
-            HStack(spacing: DockSpacing.control) {
-                DockIcon(AttachmentPopoverAction.promptSnippets.icon, size: 14, color: .dockSecondaryText)
-                    .frame(width: 16)
-                Text(AttachmentPopoverAction.promptSnippets.title)
-                Spacer(minLength: 0)
-                DockIcon(.caretRight, size: 11, color: .dockSecondaryText)
-            }
-            .dockFont(.body)
-            .dockPadding(.horizontal, DockSpacing.control)
-            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-            .contentShape(Rectangle())
+            AttachmentSubmenuLabel(
+                title: AttachmentPopoverAction.promptSnippets.title, icon: AttachmentPopoverAction.promptSnippets.icon)
         }
         .accessibilityLabel("Prompt snippets")
+    }
+}
+
+/// A row that opens a submenu beside the attachment menu; `DockMenu` adds the caret.
+struct AttachmentSubmenuLabel: View {
+    let title: String
+    let icon: Ph
+
+    var body: some View {
+        HStack(spacing: DockSpacing.control) {
+            DockIcon(icon, size: 14, color: .dockSecondaryText).frame(width: 16)
+            Text(title)
+        }
     }
 }

@@ -41,7 +41,16 @@ extension DockPopover {
             isArtifactsActive: fullscreenSurface == .artifacts,
             isPullRequestsActive: fullscreenSurface == .pullRequests,
             isIssuesActive: fullscreenSurface == .issues,
-            onNewConversation: { startNewConversation(profileID: $0) },
+            onNewConversation: { profile in
+                // All gateways with no bot filter: stay on the open chat's gateway.
+                if profile == nil, sessionNavNavigation.sidebarConversationGatewayID == nil,
+                    let gateway = gatewayChatWorkspace, gateway.canStartChat
+                {
+                    openGatewayChat(gateway)
+                } else {
+                    startNewConversation(profileID: profile)
+                }
+            },
             onSelectSession: { session in
                 if spotlightSidebarTab(session) { return }
                 openSidebarConversation(
@@ -362,7 +371,7 @@ extension DockPopover {
     /// Starts a chat with the selected bot from the sidebar or title picker.
     func startNewConversation() { startNewConversation(prepare: { _ in }) }
 
-    private func startNewConversation(profileID: String? = nil, prepare: @escaping (DockModel) -> Void = { _ in }) {
+    func startNewConversation(profileID: String? = nil, prepare: @escaping (DockModel) -> Void = { _ in }) {
         leaveIntegrations {
             if let profileID {
                 botMode.selectProfile(profileID)
@@ -1933,6 +1942,10 @@ extension DockPopover {
                 ? desktopPluginHost(for: conversation, inPane: true) : nil,
             workspaceSections: sections,
             workspaceContent: inspectorWorkspaceTab,
+            openWorkflowBoard: { task in
+                sessionNavNavigation.selectGlobal(.kanban)
+                if let task { controlCenter.revealKanbanTask(task) }
+            },
             onWorkspaceSection: { if !talkPanel && usesWorkspaceFeatures { showInspectorWorkspaceSection($0) } },
             keepsTalkOpen: conversation.sharesMacWorkspace && usesWorkspaceFeatures && !talkPanel
                 && sessionWorkspaceMode == .voice

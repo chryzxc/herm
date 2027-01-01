@@ -34,15 +34,22 @@ struct ComposerContextPreview: View {
                 }
                 guard !Task.isCancelled else { return }
                 fullText = result?.full
-                text = result?.display ?? "Attachment is unavailable. The reference has been kept."
+                text =
+                    result?.display
+                    ?? (FileManager.default.isReadableFile(atPath: url.path)
+                        ? "No text preview for this file. It is still attached."
+                        : "Attachment is unavailable. The reference has been kept.")
             }
     }
+
+    /// Smaller than the upload limit: this text can be pasted whole into the draft.
+    private nonisolated static let previewLimit = 8 * 1024 * 1024
 
     nonisolated static func preview(at url: URL) -> (full: String, display: String)? {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard !Task.isCancelled, url.isFileURL,
-            let data = try? AttachmentPayload.read(url, maximumBytes: AttachmentPayload.contextLimit),
+            let data = try? AttachmentPayload.read(url, maximumBytes: previewLimit),
             !Task.isCancelled, let full = String(data: data, encoding: .utf8)
         else { return nil }
         let prefix = full.prefix(256 * 1024)

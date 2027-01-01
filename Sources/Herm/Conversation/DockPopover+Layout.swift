@@ -48,6 +48,7 @@ extension DockPopover {
                     inspectorScope = .session
                     if isNarrowLayout { isNarrowControlVisible = false }
                 }
+                chatContextRouter.startPrimaryChat = { startNewConversation(profileID: $0, prepare: $1) }
                 chatContextRouter.onGatewayOpened = { gateway, conversation in
                     showGatewayChatSurface(gateway, conversation: conversation)
                 }
@@ -432,7 +433,7 @@ extension DockPopover {
                 openRepository: openRequestedRepositoryReview, openAutomation: openRequestedAutomation,
                 clearAutomationError: { controlCenter.automationNavigationError = nil })
         )
-        .confirmationDialog(
+        .dockConfirmation(
             "Delete Session?",
             isPresented: Binding<Bool>(
                 get: { sessionPendingDeletion != nil },
@@ -1256,6 +1257,10 @@ extension DockPopover {
                 isFullscreen: isFullscreen,
                 metrics: conversationMetrics,
                 controlCenter: controlCenter,
+                openWorkflows: active && chat.secondaryGatewaySettings == nil
+                    ? {
+                        showSessionRailInspector(.workflows, conversation: chat)
+                    } : nil,
                 openQuota: { panelPresentation.quotaRequest += 1 },
                 projectPicker: active ? newChatProjectPicker : nil,
                 worktreeBar: (active ? activeSessionRepositoryScope : nil).flatMap { scope in

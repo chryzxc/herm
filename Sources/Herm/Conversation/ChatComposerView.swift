@@ -20,6 +20,7 @@ struct ChatComposerView: View {
     var metrics: ConversationWorkspaceMetrics = .resolve(isFullscreen: false)
     /// Nil hides the quota chip (previews and snapshots).
     var controlCenter: ControlCenterModel? = nil
+    var openWorkflows: (() -> Void)?
     var openQuota: () -> Void = {}
     /// Set on a new chat with no session yet, to choose the project it starts in.
     var projectPicker: NewChatProjectPicker? = nil
@@ -59,6 +60,7 @@ struct ChatComposerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.composerReservesFolderBar) private var reservesFolderBar
     @Environment(\.dockHostVisible) private var hostVisible
+    @Environment(\.chatContextRouter) private var chatRouter
 
     private struct LostTurnConfirmation: Equatable {
         let owner: SessionComposerDraft.Key
@@ -167,7 +169,7 @@ struct ChatComposerView: View {
                 }
             }
             .dockSheet(isPresented: $showingSavedPrompts) { SavedPromptLibrary(model: model) }
-            .popover(item: $promptLink) { LocalPromptPreview(model: model, link: $0) }
+            .dockPopover(item: $promptLink) { LocalPromptPreview(model: model, link: $0) }
             .dockSheet(isPresented: $showingConversationContext) { ConversationContextPicker(model: model) }
             .onAppear {
                 DebugLog.write("composer: appeared")
@@ -349,12 +351,19 @@ struct ChatComposerView: View {
             // One tray joins the plan, queue and folder bar to the input. With
             // none of them showing, the input covers it completely.
             VStack(spacing: 0) {
-                if let projectPicker { projectPicker }
+                newChatBar
                 DesktopActions(model: model)
                 ComposerSessionControlView(model: model)
                 PinnedWorkStrip(model: model)
                 ConversationBranchReturn(model: model)
                 if let controlCenter {
+                    if let openWorkflows {
+                        let scope = ChatWorkflows.scope(model, controlCenter)
+                        ChatWorkflowStrip(
+                            state: composer.workflows, control: controlCenter, scope: scope, open: openWorkflows
+                        )
+                        .id(scope)
+                    }
                     RunningProcessesStrip(control: controlCenter, model: model, isTurnActive: isResponding)
                 }
 
@@ -559,9 +568,9 @@ struct ChatComposerView: View {
                                     ComposerControlLabel(icon: .plus)
                                 }
                                 .buttonStyle(.dockHover)
-                                .help("Attach or insert content")
+                                .help("Attach, insert or choose a workflow")
                                 .accessibilityLabel("Attach")
-                                .contextMenu {
+                                .dockContextMenu {
                                     if let target = model.pendingImages.last?.captureTarget {
                                         Button("Capture same window again") {
                                             model.captureDesktopWindow(repeating: target)
@@ -573,7 +582,7 @@ struct ChatComposerView: View {
                                     Button("Draft a reply") { insertSnippet("Draft a reply to the attached context.") }
                                     Button("Rewrite selection") { insertSnippet("Rewrite the attached selection.") }
                                 }
-                                .sheet(isPresented: $comparingImages) {
+                                .dockSheet(isPresented: $comparingImages) {
                                     VStack {
                                         HStack {
                                             ForEach(Array(model.pendingImages.suffix(2))) { item in
@@ -589,8 +598,10 @@ struct ChatComposerView: View {
                                     AttachmentPopover(
                                         pasteImageAvailable: pasteImageAvailable,
                                         onSelect: handleAttachmentAction,
-                                        onSelectSnippet: insertSnippet
+                                        onSelectSnippet: insertSnippet,
+                                        workflows: workflowMenu
                                     )
+                                    .id(controlCenter.map { ChatWorkflows.storage(model, $0) })
                                 }
 
                                 composerModelPicker
@@ -622,7 +633,7 @@ struct ChatComposerView: View {
                                     .disabled(model.isRestoringSession || dictation.isStarting)
                                     .help(dictation.isRecording ? "Stop dictation" : "Dictate into draft")
                                     .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate into draft")
-                                    .contextMenu {
+                                    .dockContextMenu {
                                         if !dictation.isRecording,
                                             let original = finishedDictation.original(
                                                 text: composer.text, owner: WorkspaceIdentity.session(model))
@@ -633,12 +644,16 @@ struct ChatComposerView: View {
                                             }
                                         }
                                         Button("Dictation dictionary…") { dictionaryOpen = true }
-                                        Picker("Stop after silence", selection: $pauseSeconds) {
-                                            Text("Never").tag(0)
-                                            ForEach([30, 60, 120], id: \.self) { Text("\($0) seconds").tag($0) }
+                                        DockMenuSection("Stop after silence") {
+                                            DockMenuChoices(selection: $pauseSeconds) {
+                                                DockMenuOption("Never", value: 0)
+                                                ForEach([30, 60, 120], id: \.self) {
+                                                    DockMenuOption("\($0) seconds", value: $0)
+                                                }
+                                            }
                                         }
                                     }
-                                    .sheet(isPresented: $dictionaryOpen) {
+                                    .dockSheet(isPresented: $dictionaryOpen) {
                                         DictationDictionary(projectKey: dictionaryKey)
                                     }
                                 }
@@ -710,7 +725,7 @@ struct ChatComposerView: View {
                                 .buttonStyle(.dockHover)
                                 .frame(width: 32, height: 32)
                                 .disabled(showStop ? !model.canRequestStop : submitDisabled)
-                                .contextMenu {
+                                .dockContextMenu {
                                     if !showStop && !speechInput.isRecording {
                                         Button(submitLabel) { submitComposerInput() }.disabled(submitDisabled)
                                     }
@@ -972,8 +987,41 @@ struct ChatComposerView: View {
         liveDictation = ComposerDictation()
         dictation.stop()
         completions.close()
+        var expanded: (prompt: String, original: String, choice: ChatWorkflows.Choice)?
+        if let choice = composer.workflows.selection, let openWorkflows, let controlCenter,
+            choice.scope == ChatWorkflows.scope(model, controlCenter)
+        {
+            guard model.status != .needsClarification, composer.selectedBots.isEmpty, composer.peerBotMention == nil
+            else {
+                model.reportAttachmentError("Remove the workflow before answering a question or messaging another bot.")
+                return
+            }
+            let draft = choice.draft.forChat(composer.text)
+            if let prompt = draft.chatPrompt {
+                expanded = (prompt, composer.text, choice)
+                composer.text = prompt
+            } else {
+                guard model.pendingImages.isEmpty, model.pendingPDFURLs.isEmpty, model.attachedContexts.isEmpty,
+                    requiredContext == nil
+                else {
+                    model.reportAttachmentError(
+                        "Assigned workflows take text only. Remove attachments or the workflow.")
+                    return
+                }
+                composer.workflows.request = .init(scope: choice.scope, draft: draft)
+                composer.workflows.selection = nil
+                openWorkflows()
+                return
+            }
+            composer.workflows.selection = nil
+        }
         prepareRequiredContext()
         model.submitComposerInput(bots: botMode.bots.filter { !$0.isHidden })
+        // Every accepted submission takes the text. If it is still here, give back what was typed.
+        if let expanded, composer.text == expanded.prompt {
+            composer.text = expanded.original
+            composer.workflows.selection = expanded.choice
+        }
     }
 
     private func composerSubmitLabel(hasContent: Bool, queuesAttachments: Bool, isSteering: Bool) -> String {
@@ -1104,11 +1152,34 @@ struct ChatComposerView: View {
         isComposerFocused = true
     }
 
+    /// Set while this chat can still change its gateway and bot.
+    private var draftRouter: ChatContextRouter? {
+        chatRouter.flatMap { $0.canMoveDraft(from: model) ? $0 : nil }
+    }
+
+    @ViewBuilder private var newChatBar: some View {
+        let router = draftRouter
+        if projectPicker != nil || router != nil {
+            HStack(spacing: 0) {
+                if let projectPicker { projectPicker } else { Spacer(minLength: 0) }
+                if let router {
+                    NewChatDestinationPicker(
+                        router: router, gatewayID: model.gatewaySettings.id, gatewayName: model.gatewaySettings.name,
+                        isLocal: model.sharesMacWorkspace,
+                        profileID: model.sessionProfileID ?? model.profileScopeID ?? "default", bots: botMode
+                    )
+                    .layoutPriority(1)
+                }
+            }
+        }
+    }
+
     private var attachmentShelf: some View {
         let profile = model.sessionProfileID ?? model.profileScopeID ?? "Launch profile"
         return ComposerAttachmentShelf(
             images: model.pendingImages, contexts: model.attachedContexts, pdfs: model.pendingPDFURLs,
-            destination: "\(model.gatewaySettings.name) · \(profile)", extracting: model.extractingImageTextIDs,
+            destination: draftRouter == nil ? "\(model.gatewaySettings.name) · \(profile)" : nil,
+            extracting: model.extractingImageTextIDs,
             insertPrompt: canInsertImagePrompt ? { insertImagePrompt($0) } : nil,
             inspect: { context in
                 contextPreviewOwner = WorkspaceIdentity.session(model)
@@ -1117,6 +1188,12 @@ struct ChatComposerView: View {
             extract: { image in Task { await model.stageText(from: image) } },
             removeImage: model.removePendingImage, removeContext: model.removeAttachedContext,
             removePDF: model.removePendingPDF)
+    }
+
+    private var workflowMenu: ChatWorkflowMenu? {
+        guard let openWorkflows, let controlCenter else { return nil }
+        return ChatWorkflowMenu(
+            model: model, control: controlCenter, open: openWorkflows, dismiss: { showingAttachmentPopover = false })
     }
 
     private func handleAttachmentAction(_ action: AttachmentPopoverAction) {
@@ -1393,7 +1470,7 @@ private struct SessionContextRing: View {
                 let history = model.contextObservations.filter { $0.owner == owner }
                 if history.isEmpty { Text("No changes observed in this pane.") }
                 ForEach(Array(history.reversed()), id: \.date) { entry in
-                    LabeledContent(
+                    DockLabeledRow(
                         entry.date.formatted(date: .abbreviated, time: .standard),
                         value: entry.compacted ? "Compacted" : "\(entry.tokens) tokens")
                 }
@@ -1685,7 +1762,7 @@ private struct QueuedPromptList: View {
                                 dropTargetID = nil
                             }
                         }
-                        .contextMenu {
+                        .dockContextMenu {
                             Button("Edit in composer") { model.editQueuedPrompt(prompt.id) }
                             Button("Move up", icon: .arrowUp) { model.moveQueuedPrompt(prompt.id, offset: -1) }
                             Button("Move down", icon: .arrowDown) { model.moveQueuedPrompt(prompt.id, offset: 1) }
@@ -1932,7 +2009,7 @@ struct RunningProcessesStrip: View {
             .disclosureGroupStyle(DockDisclosureGroupStyle(alignment: .top))
             .dockPadding(.horizontal, 12)
             .dockPadding(.vertical, 8)
-            .confirmationDialog(
+            .dockConfirmation(
                 "Stop Hermes Process?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
             ) {
                 if let confirmation = pending {

@@ -294,7 +294,7 @@ private struct SessionPaneColumns<Content: View>: View {
                         store.columnShares = []
                         store.rememberLayout()
                     }
-                    .contextMenu {
+                    .dockContextMenu {
                         ForEach([index - 1, index], id: \.self) { side in
                             Button("Lock column \(side + 1) width") { locked = (side, fractions[side] * available) }
                         }
@@ -577,7 +577,7 @@ private struct SessionPaneTab: View {
         .dockFont(.control, weight: tab.isSelected ? .medium : .regular)
         .dockWorkspaceTab(selected: tab.isSelected, hovered: hovered)
         .onHover { hovered = $0 }
-        .contextMenu {
+        .dockContextMenu {
             if let close = tab.close { Button("Close tab", icon: .x, action: close) }
         }
     }

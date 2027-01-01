@@ -49,6 +49,7 @@ struct GatewaySidebarBotRoster<Content: View>: View {
 /// Re-renders when any remote roster changes, for views that combine several gateways' bots.
 struct GatewayRostersObserver<Content: View>: View {
     let rosters: [BotModeModel]
+    var directoryChanges: [AnyPublisher<Void, Never>] = []
     @ViewBuilder let content: () -> Content
     @State private var revision = 0
 
@@ -57,6 +58,7 @@ struct GatewayRostersObserver<Content: View>: View {
         let _ = revision
         content()
             .onReceive(Publishers.MergeMany(rosters.map(\.objectWillChange))) { _ in revision &+= 1 }
+            .onReceive(Publishers.MergeMany(directoryChanges)) { _ in revision &+= 1 }
     }
 }
 
@@ -455,7 +457,7 @@ struct GatewaySidebarConnectionStatus: View {
                     .opacity(workspace.isRefreshing ? 0 : 1)
                     .accessibilityHidden(workspace.isRefreshing)
                 } else {
-                    Color.clear.frame(width: 24, height: 24)
+                    Color.clear.frame(width: DockLayout.iconControlSize, height: DockLayout.iconControlSize)
                         .accessibilityHidden(true)
                 }
             }

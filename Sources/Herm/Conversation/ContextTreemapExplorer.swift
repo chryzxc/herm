@@ -25,9 +25,9 @@ struct ContextTreemap: View {
                         Text("Estimated tokens").fontWeight(.semibold)
                     }
                     Spacer(minLength: 4)
-                    Menu("Inspect") {
+                    DockMenu(outlined: true) {
                         ForEach(map.groups) { group in
-                            Section("\(group.label) tokens") {
+                            DockMenuSection("\(group.label) tokens") {
                                 ForEach(group.members) { member in
                                     Button("\(member.item.label) · \(member.item.tokens.formatted())") {
                                         inspect(member, in: group)
@@ -35,6 +35,8 @@ struct ContextTreemap: View {
                                 }
                             }
                         }
+                    } label: {
+                        DockMenuLabel("Inspect")
                     }
                     .fixedSize().accessibilityLabel("Inspect any source by estimated tokens")
                 }

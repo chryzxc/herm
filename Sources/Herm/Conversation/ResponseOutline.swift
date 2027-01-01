@@ -37,7 +37,7 @@ struct ResponseOutline: View {
         DockModal(title: "Response outline", width: nil) {
             ScrollViewReader { proxy in
                 HStack {
-                    Menu("Jump to heading") {
+                    DockMenu(outlined: true) {
                         ForEach(passages) { passage in
                             Button(passage.title) {
                                 if let current = position ?? passages.first?.id, current != passage.id {
@@ -46,6 +46,8 @@ struct ResponseOutline: View {
                                 }
                             }
                         }
+                    } label: {
+                        DockMenuLabel("Jump to heading")
                     }
                     Button("Back") {
                         if let last = previous.popLast() { proxy.scrollTo(last, anchor: .top) }

@@ -338,7 +338,7 @@ struct DockPopover: View {
         // Bound the root's generic layout before observer modifiers copy its sheet state.
         return observerLayerFour(observerLayerThree(observerLayerTwo(observerLayerOne(AnyView(rootPopoverContent)))))
             .onReceive(workspaceModel.workspacePresentationChanges) { _ in
-                modelRedrawHold.run { modelPresentationRevision &+= 1 }
+                modelRedrawHold.run(in: hostPresentation.window) { modelPresentationRevision &+= 1 }
             }
             .onReceive(workspaceStore.workspacePresentationChanges) { modelPresentationRevision &+= 1 }
             .onReceive(
@@ -350,9 +350,9 @@ struct DockPopover: View {
                     id: model.navigationSessionID, profileID: model.sessionProfileID ?? model.profileScopeID
                 )
                 .receive(on: DispatchQueue.main)
-            ) { _ in modelRedrawHold.run { modelPresentationRevision &+= 1 } }
+            ) { _ in modelRedrawHold.run(in: hostPresentation.window) { modelPresentationRevision &+= 1 } }
             .onReceive(focusedPaneModel?.workspacePresentationChanges ?? Empty().eraseToAnyPublisher()) { _ in
-                modelRedrawHold.run { modelPresentationRevision &+= 1 }
+                modelRedrawHold.run(in: hostPresentation.window) { modelPresentationRevision &+= 1 }
             }
             .onReceive(sessionPanes.$focusedProjection) { focused in
                 // Local-only toolbar, modes and repo callbacks must not follow a foreign tab.
@@ -368,7 +368,7 @@ struct DockPopover: View {
                 if sessionWorkspaceMode == .voice { modelPresentationRevision &+= 1 }
             }
             .onReceive(controlCenter.workspacePresentationChanges) { _ in
-                controlRedrawHold.run { controlPresentationRevision &+= 1 }
+                controlRedrawHold.run(in: hostPresentation.window) { controlPresentationRevision &+= 1 }
             }
             .onReceive(controlCenter.$cronJobs.dropFirst().receive(on: RunLoop.main)) { _ in
                 if sessionWorkspaceMode == .voice { controlPresentationRevision &+= 1 }
@@ -398,7 +398,7 @@ struct DockPopover: View {
                 }
             }
             .onReceive(developerWorkflow.rootPresentationChanges) { _ in
-                workflowRedrawHold.run { workflowPresentationRevision &+= 1 }
+                workflowRedrawHold.run(in: hostPresentation.window) { workflowPresentationRevision &+= 1 }
             }
             .environment(\.dockWorkspaceScale, CGFloat(DockWorkspaceScale.supportedTextSize(textSize)))
             .environment(\.botActivityPresentation, botMode.activityPresentation)

@@ -63,8 +63,8 @@ extension DockModel {
             pendingPDFError = "The size of \(name) could not be read."
             return
         }
-        guard size <= 25 * 1024 * 1024 else {
-            pendingPDFError = "\(name) was not attached: PDF attachments are limited to 25 MB."
+        guard size <= AttachmentPayload.pdfLimit else {
+            pendingPDFError = "\(name) was not attached: PDF attachments are limited to 50 MB."
             return
         }
         if !pendingPDFURLs.contains(url) { pendingPDFURLs.append(url) }
@@ -79,8 +79,8 @@ extension DockModel {
                 reportAttachmentError("Choose a file. Use Folder to insert a directory path.")
                 return
             }
-            guard let size = values.fileSize, size <= 8 * 1024 * 1024 else {
-                reportAttachmentError("File attachments are limited to 8 MB.")
+            guard let size = values.fileSize, size <= AttachmentPayload.contextLimit else {
+                reportAttachmentError("File attachments are limited to 50 MB.")
                 return
             }
             guard FileManager.default.isReadableFile(atPath: url.path) else {

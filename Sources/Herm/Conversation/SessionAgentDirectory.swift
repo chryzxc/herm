@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -141,7 +142,8 @@ struct SessionAgentDirectory<SessionRow: View>: View {
     let open: (BotSummary) -> Void
     let create: (BotSummary) -> Void
     @ViewBuilder let row: (HermesSession) -> SessionRow
-    @State private var work = SessionAgentWork()
+    @State private var localWork = SessionAgentWork()
+    private var work: SessionAgentWork { run?.work ?? localWork }
     @State private var grouping = SidebarAgentSessions()
     @State private var editingBot: BotSummary?
     @Environment(\.dockWorkspaceScale) private var workspaceScale
@@ -153,10 +155,12 @@ struct SessionAgentDirectory<SessionRow: View>: View {
         let _ = revision
         let store = roster.groupChats
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let groups = grouping.groups(sessions, scopeProfileID: runtime.profileScopeID, bots: bots)
-        let content = AgentDirectoryContent.make(
-            order: order, bots: bots, roster: roster, folders: folders, scope: scope, query: query, sort: sort,
-            groups: groups, prefix: prefix)
+        let groups = run?.groups ?? grouping.groups(sessions, scopeProfileID: runtime.profileScopeID, bots: bots)
+        let content =
+            run?.content
+            ?? AgentDirectoryContent.make(
+                order: order, bots: bots, roster: roster, folders: folders, scope: scope, query: query, sort: sort,
+                groups: groups, prefix: prefix)
         let visible = content.visible
         let rooms = content.rooms
         let board = roster.activity
@@ -182,14 +186,18 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                 DockLoadingIndicator().controlSize(.mini).accessibilityLabel("Loading group chats")
             }
         }
-        .onAppear { work.update(runtime.liveBotWork) }
-        .onReceive(runtime.liveBotWorkUpdates) { work.update(runtime.liveBotWork) }
+        .onChange(of: leads, initial: true) { _, active in
+            if active { work.update(runtime.liveBotWork) }
+        }
+        .onReceive(leads ? runtime.liveBotWorkUpdates : Empty().eraseToAnyPublisher()) {
+            work.update(runtime.liveBotWork)
+        }
         .modifier(
             AgentDirectoryLead(
                 enabled: leads, source: source, roster: roster, folders: folders,
                 status: run?.roomStatus ?? $localRoomStatus)
         )
-        .onReceive(store.sidebarInventoryChanges) { _ in revision &+= 1 }
+        .onReceive(run == nil ? store.sidebarInventoryChanges : Empty().eraseToAnyPublisher()) { _ in revision &+= 1 }
         .dockSheet(item: $editingBot) { bot in
             BotProfileEditorSheet(model: roster, bot: roster.botsByID[bot.id] ?? bot) {
                 Task {
@@ -325,6 +333,7 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                         bot: bot, imageData: roster.avatarImages[bot.id], size: 36,
                         animatesToolRing: true, mood: board.mood(for: bot.id)
                     )
+                    .modifier(AgentRowMotion())
                     .overlay(alignment: .bottomTrailing) { gatewayBadge.offset(x: 2, y: 2) }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(bot.name).dockFont(.rowTitle)
@@ -422,15 +431,30 @@ struct SessionAgentDirectory<SessionRow: View>: View {
     }
 }
 
+struct AgentRowMotion: ViewModifier {
+    @Environment(\.dockHostVisible) private var hostVisible
+    @State private var inView = false
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.environment(\.dockHostVisible, hostVisible && inView)
+                .onScrollVisibilityChange(threshold: 0.01) { visible in inView = visible }
+        } else {
+            content
+        }
+    }
+}
+
 enum AgentDirectoryContent {
+    typealias Projection = (
+        visible: [BotSummary], rooms: [GroupRoom], items: [BotChatsItem],
+        sections: (folders: [BotFolderSection], loose: [BotChatsItem]), directory: BotDirectoryOrder
+    )
     /// The agents, group chats and folders one gateway shows, in display order.
     @MainActor static func make(
         order: DockProfilePickerOrder, bots: [BotSummary], roster: BotModeModel, folders: BotFolderStore,
         scope: String?, query: String, sort: ChatListSort, groups: [String: [HermesSession]], prefix: String
-    ) -> (
-        visible: [BotSummary], rooms: [GroupRoom], items: [BotChatsItem],
-        sections: (folders: [BotFolderSection], loose: [BotChatsItem]), directory: BotDirectoryOrder
-    ) {
+    ) -> Projection {
         let store = roster.groupChats
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let visible = order.ordered(bots).filter {
@@ -453,6 +477,10 @@ enum AgentDirectoryContent {
 
 /// One stretch of a Mixed agent list that comes from a single gateway.
 struct AgentDirectoryRun {
+    let bots: [BotSummary]
+    let groups: [String: [HermesSession]]
+    let content: AgentDirectoryContent.Projection
+    let work: SessionAgentWork
     /// This gateway's top-level entry IDs in the stretch, in order.
     let ids: [String]
     /// A gateway's first stretch refreshes its group chats and shows its notices.
@@ -548,6 +576,14 @@ private struct SessionAgentBranch: Shape {
 /// One `SidebarAgentSessions` per gateway prefix, so a Mixed list's date order reuses grouping work.
 @MainActor final class MixedAgentGroupings {
     private var byPrefix: [String: SidebarAgentSessions] = [:]
+    private var workByPrefix: [String: SessionAgentWork] = [:]
+
+    func work(for prefix: String) -> SessionAgentWork {
+        if let cached = workByPrefix[prefix] { return cached }
+        let work = SessionAgentWork()
+        workByPrefix[prefix] = work
+        return work
+    }
 
     func groups(
         _ prefix: String, _ sessions: [HermesSession], scopeProfileID: String?, bots: [BotSummary]

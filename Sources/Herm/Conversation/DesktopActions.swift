@@ -125,9 +125,9 @@ private struct RemoteActions: View {
         .dockPadding(.vertical, DockSpacing.micro)
         .foregroundStyle(Color.dockPrimaryText)
         .tint(Color.dockAccent)
-        .confirmationDialog(
+        .dockConfirmation(
             "Allow \(profile) on \(machine) to request commands on this Mac?", isPresented: $confirming,
-            titleVisibility: .visible, presenting: identity
+            presenting: identity
         ) { identity in
             Button("Ask for each command") {
                 enabling = Task { [identity] in

@@ -96,8 +96,74 @@ extension DockModel {
         restoreComposerDraft(for: composerDraftKey)
     }
 
+    /// Adds a moved draft after anything already waiting in this new chat.
+    /// Bot mentions and project folders only mean something on the gateway they came from.
+    fileprivate func addMovedDraft(_ moved: SessionComposerDraft, sameGateway: Bool) {
+        let waiting = composerDraftSnapshot()
+        let known = Set(waiting?.contexts.map(\.id) ?? [])
+        let contexts = moved.contexts.filter { !known.contains($0.id) }.map { context in
+            var context = context
+            if !sameGateway { context.projectPath = nil }
+            return context
+        }
+        let pdfs = waiting?.pdfURLs ?? []
+        // Mention ranges are offsets into the text, so they survive only when nothing precedes it.
+        let keepsMentions = sameGateway && waiting?.text.isEmpty != false
+        applyComposerDraft(
+            SessionComposerDraft(
+                text: [waiting?.text ?? "", moved.text].filter { !$0.isEmpty }.joined(separator: "\n\n"),
+                images: (waiting?.images ?? []) + moved.images,
+                pdfURLs: pdfs + moved.pdfURLs.filter { !pdfs.contains($0) },
+                contexts: (waiting?.contexts ?? []) + contexts,
+                replyQuote: moved.replyQuote ?? waiting?.replyQuote,
+                attachmentError: moved.attachmentError ?? waiting?.attachmentError,
+                pdfError: moved.pdfError ?? waiting?.pdfError,
+                botMentions: keepsMentions ? moved.botMentions : waiting?.botMentions ?? []))
+    }
+
     func discardComposerDraft(for key: SessionComposerDraft.Key) {
         guard let snapshot = composerDrafts.removeValue(forKey: key) else { return }
         snapshot.discardAttachments()
+    }
+}
+
+/// Carries an unsent draft into a new chat that may reuse the same editor.
+@MainActor
+struct ComposerDraftMove {
+    private let source: DockModel
+    private let key: SessionComposerDraft.Key
+    private let design: DesignOwner?
+    private let projectPath: String?
+    private let projectWasPicked: Bool
+    private let worktree: String?
+
+    init(from source: DockModel) {
+        self.source = source
+        key = source.composerDraftKey
+        design = DesignOwner(source)
+        projectPath = source.newSessionProjectPath
+        projectWasPicked = source.newSessionProjectWasPicked
+        worktree = source.pendingWorktreeDirectory
+    }
+
+    /// Call right after `target` started its new chat.
+    func finish(in target: DockModel) {
+        let sameGateway = target.gatewaySettings.id == source.gatewaySettings.id
+        let draft: SessionComposerDraft?
+        if target !== source {
+            draft = source.takeComposerDraft()
+        } else if key == target.composerDraftKey {
+            draft = nil  // The new chat already restored it.
+        } else {
+            draft = target.composerDrafts.removeValue(forKey: key)
+        }
+        if let draft { target.addMovedDraft(draft, sameGateway: sameGateway) }
+        guard sameGateway else { return }
+        if target === source { target.designDrafts.move(from: design, to: DesignOwner(target)) }
+        if let projectPath {
+            target.chooseNewChatProject(projectPath)
+            target.newSessionProjectWasPicked = projectWasPicked
+            target.pendingWorktreeDirectory = worktree
+        }
     }
 }

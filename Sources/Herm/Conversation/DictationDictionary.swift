@@ -10,10 +10,10 @@ struct DictationDictionary: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Dictation dictionary").dockFont(.pageTitle)
             if projectKey != nil {
-                Picker("Dictionary", selection: $scoped) {
-                    Text("Personal").tag(false)
-                    Text("This project").tag(true)
-                }.labelsHidden().pickerStyle(.segmented)
+                DockSegmentedPicker(
+                    selection: $scoped,
+                    options: [(value: false, title: "Personal"), (value: true, title: "This project")]
+                ).accessibilityLabel("Dictionary")
             }
             Text("One correction per line: git hub = GitHub").dockFont(.metadata).foregroundStyle(
                 Color.dockSecondaryText)
