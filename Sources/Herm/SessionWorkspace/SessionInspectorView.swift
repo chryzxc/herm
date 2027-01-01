@@ -126,6 +126,7 @@ struct SessionInspector: View {
     @State private var closingReview: ClosingReview?
     @State private var recentClosed: [String] = []
     @State private var restoringPresentation = false
+    @State private var pinnedSections = Set<String>()
     @State private var restoredWorkspace: String?
     @State private var restoredBrowserKey: SessionBrowserKey?
     @State private var terminalExtrasByWorkspace: [String: [ExtraTab]] = [:]
@@ -458,6 +459,7 @@ struct SessionInspector: View {
             }
             // Every unsaved chat shares one "new" identity, so never restore tabs into it.
             let saved = model.navigationSessionID == nil ? nil : WorkspacePresentationStore.shared.load(workspace)
+            pinnedSections = Set(saved?.pinnedSections ?? [])
             closedRaw = Section.restoredClosedTabs(saved, gateway: usesGatewayTools)
             if let saved {
                 if !usesGatewayTools { simulatorSections = saved.simulatorSections ?? [] }
@@ -570,7 +572,7 @@ struct SessionInspector: View {
     }
 
     private func handleBrowserPresentation(_ key: SessionBrowserKey?) {
-        guard let key, key == browserKey else { return }
+        guard hostVisible, let key, key == browserKey else { return }
         reopen(.browser)
         // Published emits before assignment; consume after the request is stored.
         Task { @MainActor in
@@ -849,11 +851,12 @@ struct SessionInspector: View {
                 simulatorSections: simulatorSections.filter {
                     $0 != Section.talk.rawValue && $0 != Section.agentScreen.rawValue
                 },
-                browserOwner: previous?.browserOwner),
+                browserOwner: previous?.browserOwner, pinnedSections: pinnedSections.sorted()),
             identity: WorkspaceIdentity.session(model))
     }
 
     private func close(_ section: Section) {
+        guard !pinnedSections.contains("section:" + section.rawValue) else { return }
         if section == .browser, protectReview(nil) { return }
         if section == .terminal, hasRunningCommand(baseTerminalKey) {
             closingTerminal = true
@@ -878,7 +881,7 @@ struct SessionInspector: View {
         } else {
             closedRaw += "|" + section.rawValue
         }
-        if selectedSection == section, selectedPlugin == nil { selectRemainingTab() }
+        if selectedSection == section, showsBaseContent { selectRemainingTab() }
     }
 
     private func selectRemainingTab() {
@@ -935,10 +938,18 @@ struct SessionInspector: View {
         }
     }
 
+    private func openAddress(_ address: URL) {
+        guard let browserWorkspace else { return }
+        isShowingNewTab = false
+        reopen(.browser)
+        selectedExtraID = browserWorkspace.openLink(address)
+    }
+
     private func toolPicker(_ entries: [SessionInspectorNewTab]) -> some View {
         let prefs = (try? JSONDecoder().decode(ToolOrder.self, from: toolData)) ?? ToolOrder()
         let ids = entries.map(\.toolKey)
-        let ordered = prefs.sorted(ids, reveal: managingTools)
+        let ordered = prefs.sorted(ids, reveal: managingTools || !toolQuery.isEmpty)
+        let address = visibleSections.contains(.browser) && !managingTools ? InspectorAddress.parse(toolQuery) : nil
         let tabs = orderedTabs.filter { toolQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(toolQuery) }
             .sorted {
                 $0.title.localizedCaseInsensitiveCompare(toolQuery) == .orderedSame
@@ -953,7 +964,9 @@ struct SessionInspector: View {
                 .onAppear { searchingTools = true }
                 .onSubmit {
                     guard !managingTools else { return }
-                    if let tab = tabs.first {
+                    if let address {
+                        openAddress(address)
+                    } else if let tab = tabs.first {
                         isShowingNewTab = false
                         tab.select()
                     } else if !toolQuery.isEmpty,
@@ -975,6 +988,12 @@ struct SessionInspector: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    if let address {
+                        newTabRow(
+                            toolQuery.trimmingCharacters(in: .whitespaces).hasPrefix("?")
+                                ? "Search Google" : "Open in browser", icon: Section.browser.icon
+                        ) { openAddress(address) }
+                    }
                     if !managingTools && !tabs.isEmpty {
                         Text("Switch to tab").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                         ForEach(tabs) { tab in newTabRow(tab.title, icon: tab.icon, action: tab.select) }
@@ -1172,9 +1191,47 @@ struct SessionInspector: View {
         let tabs =
             openSections.map(sectionTab) + extras.map(extraTab)
             + visiblePreviews.map(messageTab) + openPlugins.map(pluginTab)
-        return tabOrder.ordered(tabs.map(\.id), in: workspace).compactMap { id in
-            tabs.first { $0.id == id }
+        let ids = tabOrder.ordered(tabs.map(\.id), in: workspace)
+        let eligible = bulkClosableIDs
+        return ids.compactMap { id -> SessionInspectorTabItem? in
+            guard var tab = tabs.first(where: { $0.id == id }) else { return nil }
+            if id.hasPrefix("section:"), id != "section:" + Section.diff.rawValue {
+                tab.pinned = pinnedSections.contains(id)
+                tab.togglePin = {
+                    guard WorkspaceIdentity.session(model) == workspace else { return }
+                    if !pinnedSections.insert(id).inserted { pinnedSections.remove(id) }
+                    savePresentation()
+                }
+                if tab.pinned { tab.close = nil }
+            }
+            for range in TabCloseRange.allCases {
+                let targets = range.targets(ids, anchor: id, eligible: eligible)
+                guard !targets.isEmpty else { continue }
+                tab.bulkActions[range] = {
+                    guard WorkspaceIdentity.session(model) == workspace else { return }
+                    let current = orderedTabs
+                    guard let anchor = current.first(where: { $0.id == id }) else { return }
+                    let safe = bulkClosableIDs.intersection(targets)
+                    let previous = current.first(where: \.isSelected)
+                    for item in current where safe.contains(item.id) { item.close?() }
+                    if let previous, safe.contains(previous.id) { anchor.select() }
+                }
+            }
+            return tab
         }
+    }
+
+    // Only pure read-only sections. Never stop a shell, dismiss a chat or unload a browser.
+    private var bulkClosableIDs: Set<String> {
+        let safe: [Section] = [.timeline, .artifacts]
+        var ids = Set(openSections.filter { safe.contains($0) }.map { "section:" + $0.rawValue })
+        for preview in visiblePreviews {
+            switch preview.content {
+            case .message, .dispatch: ids.insert("preview:" + preview.id.uuidString)
+            default: break
+            }
+        }
+        return ids.subtracting(pinnedSections)
     }
 
     private func moveTab(_ drag: SessionInspectorTabDrag, to target: String) -> Bool {
@@ -1393,7 +1450,7 @@ struct SessionInspector: View {
                     onRefresh: { await workflow.refresh(preferences: preferences, control: control) },
                     previewWorkspace: WorkspaceIdentity.session(model)
                 )
-                .id(sessionRepositoryPath)
+                .id((sessionRepositoryPath ?? "") + WorkspaceIdentity.session(model))
             }
         case .diff:
             if let changes = filePreview.attachmentDiff {

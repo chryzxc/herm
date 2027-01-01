@@ -1270,6 +1270,7 @@ struct QueuedPrompt: Identifiable {
 }
 
 struct ImageAttachment: Identifiable {
+    var captureTarget: WindowCaptureTarget? = nil
     let id = UUID()
     let image: NSImage
     let fileURL: URL

@@ -23,16 +23,18 @@ extension DockModel {
         return true
     }
 
-    func captureDesktopWindow() {
+    func captureDesktopWindow(repeating target: WindowCaptureTarget? = nil) {
         let owner = navigationSessionID
         let generation = sessionResumeGeneration
         Task { @MainActor in
             do {
-                let captured = try await DesktopCaptureService.shared.capture()
+                let captured = try await DesktopCaptureService.shared.capture(repeating: target)
                 guard navigationSessionID == owner, sessionResumeGeneration == generation else { return }
                 if stageImage(captured.image) {
-                    attachedContexts.append(
-                        ChatContext(id: UUID().uuidString, title: "Window capture", body: captured.context))
+                    pendingImages[pendingImages.count - 1].captureTarget = captured.target
+                    for (title, body) in captured.parts {
+                        attachedContexts.append(ChatContext(id: UUID().uuidString, title: title, body: body))
+                    }
                 }
             } catch { if navigationSessionID == owner { reportAttachmentError(error.localizedDescription) } }
         }

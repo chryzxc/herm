@@ -59,8 +59,11 @@ struct QuotaRailRing: Equatable {
     }
 
     /// Spoken summary, such as `Active, 5-hour 72% left, weekly 40% left`.
-    var summary: String {
-        let windows = arcs.map { "\(Self.spokenLabel($0.label)) \(Int($0.remaining.rounded()))% left" }
+    var summary: String { summary(used: false) }
+    func summary(used: Bool) -> String {
+        let windows = arcs.map {
+            "\(Self.spokenLabel($0.label)) \(Int((used ? 100 - $0.remaining : $0.remaining).rounded()))% \(used ? "used" : "left")"
+        }
         return ((isActive ? ["Active"] : []) + windows + balances).joined(separator: ", ")
     }
 
@@ -191,6 +194,7 @@ struct QuotaRailRings: View {
 }
 
 private struct QuotaRailIndicator: View {
+    @AppStorage("herm.quota.used") private var used = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let ring: QuotaRailRing
     let isDragging: Bool
@@ -230,6 +234,8 @@ private struct QuotaRailIndicator: View {
         .contentShape(Rectangle())
         .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.2), value: ring.isActive)
         .contextMenu {
+            Toggle("Show percentage used", isOn: $used)
+            Divider()
             Button("Move up", icon: .arrowUp) { onMove(-1) }.disabled(!canMoveUp)
             Button("Move down", icon: .arrowDown) { onMove(1) }.disabled(!canMoveDown)
         }
@@ -250,7 +256,7 @@ private struct QuotaRailIndicator: View {
         }
         .dockPopover(isPresented: $showsDetail, arrowEdge: .trailing) { detail }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(ring.displayName) quota, \(ring.summary)")
+        .accessibilityLabel("\(ring.displayName) quota, \(ring.summary(used: used))")
         .accessibilityActions {
             if canMoveUp { Button("Move up") { onMove(-1) } }
             if canMoveDown { Button("Move down") { onMove(1) } }

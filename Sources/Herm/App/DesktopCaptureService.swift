@@ -2,6 +2,12 @@ import AppKit
 import ApplicationServices
 import ScreenCaptureKit
 
+struct WindowCaptureTarget: Equatable {
+    let pid: pid_t
+    let launched: Date
+    let window: CGWindowID
+}
+
 /// Captures one explicit desktop window; no capture runs in the background.
 @MainActor
 final class DesktopCaptureService {
@@ -23,8 +29,13 @@ final class DesktopCaptureService {
     static func requestAppTextPermission() -> Bool {
         AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
-    func capture() async throws -> (image: NSImage, context: String) {
+    func capture(repeating target: WindowCaptureTarget? = nil) async throws -> (
+        image: NSImage, parts: [(String, String)], target: WindowCaptureTarget?
+    ) {
         let application = lastApplication
+        if let target, application?.processIdentifier != target.pid || application?.launchDate != target.launched {
+            throw QuickDraftError.message("Return to the original window first.")
+        }
         guard let application, application.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
             throw QuickDraftError.message(
                 "Switch to the window you want to capture, then try again. Your draft is kept.")
@@ -33,8 +44,18 @@ final class DesktopCaptureService {
             throw QuickDraftError.message(
                 "Allow Screen Recording for Herm in System Settings, then capture again. Your draft has been kept.")
         }
-        let (image, window) = try await Self.windowImage(of: application)
-        var context = "Captured window: \(application.localizedName ?? "App") · \(window.title ?? "Window")"
+        let (image, window) = try await Self.windowImage(of: application, expected: target?.window)
+        let identity = application.launchDate.map {
+            WindowCaptureTarget(pid: application.processIdentifier, launched: $0, window: window.windowID)
+        }
+        var parts = [(String, String)]()
+        if UserDefaults.standard.bool(forKey: "herm.capture.app"), let app = application.localizedName {
+            parts.append(("App", app))
+        }
+        if UserDefaults.standard.bool(forKey: "herm.capture.title"), let title = window.title, !title.isEmpty {
+            parts.append(("Window", title))
+        }
+        var context = ""
         if UserDefaults.standard.bool(forKey: "herm.capture.includeAppText") {
             if AXIsProcessTrusted() {
                 let app = AXUIElementCreateApplication(application.processIdentifier)
@@ -43,7 +64,7 @@ final class DesktopCaptureService {
                     else {
                         return (
                             NSImage(cgImage: image, size: .zero),
-                            context + "\nApp text omitted because the focused window changed."
+                            parts, identity
                         )
                     }
                     context +=
@@ -54,7 +75,8 @@ final class DesktopCaptureService {
                 context += "\nApp text unavailable: Accessibility permission is required."
             }
         }
-        return (NSImage(cgImage: image, size: .zero), context)
+        if !context.isEmpty { parts.append(("App text", context)) }
+        return (NSImage(cgImage: image, size: .zero), parts, identity)
     }
 
     /// The last app you used before Herm, unless it's a password manager or no longer showing.
@@ -99,7 +121,9 @@ final class DesktopCaptureService {
         return NSBitmapImageRep(cgImage: captured.0).representation(using: .jpeg, properties: [.compressionFactor: 0.7])
     }
 
-    private static func windowImage(of application: NSRunningApplication) async throws -> (CGImage, SCWindow) {
+    private static func windowImage(of application: NSRunningApplication, expected: CGWindowID? = nil) async throws -> (
+        CGImage, SCWindow
+    ) {
         let orderedWindows =
             CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
@@ -108,6 +132,9 @@ final class DesktopCaptureService {
                 row[kCGWindowOwnerPID as String] as? Int32 == application.processIdentifier
                     && row[kCGWindowLayer as String] as? Int == 0
             }?[kCGWindowNumber as String] as? UInt32
+        guard expected == nil || windowID == expected else {
+            throw QuickDraftError.message("Return to the original window first.")
+        }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         guard
             let window = content.windows.first(where: {

@@ -18,6 +18,7 @@ struct ComposerInputEditor: NSViewRepresentable {
     var onPaste: (() -> Bool)? = nil
     let onFocusChanged: (Bool) -> Void
     let onCaretMoved: (String, Int) -> Void
+    var takeSelection: () -> NSRange? = { nil }
     let takePendingCaret: () -> Int?
     let onTextChanged: (String, Int) -> Void
     var onTextReplaced: ((NSRange, String) -> Void)? = nil
@@ -145,8 +146,16 @@ struct ComposerInputEditor: NSViewRepresentable {
         }
 
         func applyPendingCaret(in textView: NSTextView) {
-            guard !textView.hasMarkedText(), let caret = parent.takePendingCaret() else { return }
-            setCaret(caret, in: textView)
+            guard !textView.hasMarkedText() else { return }
+            let selection = parent.takeSelection()
+            if let caret = parent.takePendingCaret() {
+                setCaret(caret, in: textView)
+            } else if let selection, textView.string == parent.text, selection.location != NSNotFound,
+                NSMaxRange(selection) <= textView.string.utf16.count
+            {
+                textView.setSelectedRange(selection)
+                textView.scrollRangeToVisible(selection)
+            }
         }
 
         private func setCaret(_ caret: Int, in textView: NSTextView) {
@@ -170,6 +179,7 @@ struct ComposerInputEditor: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else { return }
             guard !isSynchronizingText else { return }
             // Typing supersedes a completion's queued selection before the next redraw.
+            _ = parent.takeSelection()
             _ = parent.takePendingCaret()
             if !textView.hasMarkedText() { bulletizeCurrentLine(textView) }
             let markdown = synchronization.markdown(in: textView)

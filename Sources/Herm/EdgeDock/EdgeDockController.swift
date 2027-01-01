@@ -2318,7 +2318,7 @@ final class EdgeNotchState: ObservableObject {
                     return
                 }
                 quickFiles.append(file)
-                quickSources.append(captured.context)
+                quickSources += captured.parts.map { "\($0.0): \($0.1)" }
                 saveQuickDraft()
             } catch { if captureRecord().id == owner { quickResult = error.localizedDescription } }
         }

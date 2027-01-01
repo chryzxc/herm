@@ -479,10 +479,17 @@ struct SessionNavRail: View {
         .frame(width: 600, height: 460)
     }
 
+    @State private var skinQuery = ""
     private var skinGrid: some View {
+        TextField("Search themes", text: $skinQuery).textFieldStyle(.roundedBorder)
         ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(dockThemeStore.availableThemes) { theme in
+                ForEach(
+                    dockThemeStore.availableThemes.filter {
+                        skinQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(skinQuery)
+                            || $0.signature.localizedCaseInsensitiveContains(skinQuery)
+                    }
+                ) { theme in
                     let selected = dockThemeStore.selectedThemeID == theme
                     Button {
                         withAnimation(.dockEase(duration: 0.16)) { dockThemeStore.selectedThemeID = theme }

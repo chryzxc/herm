@@ -3625,6 +3625,10 @@ previews; reports stay attached to their owning job and profile.
 
 ### Session inspector
 
+Keep pinned tabs out of bulk close actions. Recheck the session and eligible tabs
+when the action runs. Show the browser destination or search provider before
+opening an address or submitting an explicit `?` search.
+
 Search the + picker with open tabs first; Return prefers an exact open title.
 Escape cancels without selecting. Control-Command-T opens inspector recents;
 arrows preview, Return commits. Hover and focus show a bounded turn pattern,

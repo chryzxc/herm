@@ -99,8 +99,7 @@ struct ArtifactsInspectorView: View {
 
     @State private var query = ""
     @State private var filter: ArtifactFilter = .all
-    @State private var imagePage = 1
-    @State private var filePage = 1
+    @State private var expandedGroups = Set<String>()
     @State private var isLoading = true
     @State private var refreshID = 0
     @State private var automaticRefreshID = 0
@@ -113,9 +112,6 @@ struct ArtifactsInspectorView: View {
     @State private var showsNarrowDetail = false
     @State private var textPreview: ArtifactTextPreview?
     @FocusState private var isBrowserFocused: Bool
-
-    private let imagesPerPage = 24
-    private let filesPerPage = 100
 
     private enum ArtifactFilter: String, CaseIterable, Identifiable {
         case all = "All"
@@ -161,30 +157,6 @@ struct ArtifactsInspectorView: View {
         projection.imageRecords
     }
 
-    private var visibleFiles: [ArtifactRecord] {
-        presentation == .page ? projection.fileRecords : projection.inspectorFileRecords
-    }
-
-    private var imagePageCount: Int {
-        max(1, Int(ceil(Double(visibleImages.count) / Double(imagesPerPage))))
-    }
-
-    private var filePageCount: Int {
-        max(1, Int(ceil(Double(visibleFiles.count) / Double(filesPerPage))))
-    }
-
-    private var pagedImages: [ArtifactRecord] {
-        let page = min(imagePage, imagePageCount)
-        let start = (page - 1) * imagesPerPage
-        return Array(visibleImages.dropFirst(start).prefix(imagesPerPage))
-    }
-
-    private var pagedFiles: [ArtifactRecord] {
-        let page = min(filePage, filePageCount)
-        let start = (page - 1) * filesPerPage
-        return Array(visibleFiles.dropFirst(start).prefix(filesPerPage))
-    }
-
     var body: some View {
         let _ = modelRevision
         let request = projectionRequest
@@ -201,8 +173,8 @@ struct ArtifactsInspectorView: View {
         }
         .onReceive(model.artifactPresentationChanges) { modelRevision &+= 1 }
         .onChange(of: model.isSending) { _, sending in if !sending { automaticRefreshID += 1 } }
-        .onChange(of: query) { resetPages() }
-        .onChange(of: filter) { resetPages() }
+        .onChange(of: query) { expandedGroups.removeAll() }
+        .onChange(of: filter) { expandedGroups.removeAll() }
         .task(id: hostVisible ? request : nil) {
             guard hostVisible, request == projectionRequest, let next = await presentationCache.project(request),
                 !Task.isCancelled, request == projectionRequest
@@ -243,16 +215,12 @@ struct ArtifactsInspectorView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("ARTIFACTS")
-                        .dockFont(.compactStatus, weight: .bold, design: .monospaced)
-                        .foregroundStyle(Color.dockMetadataText)
-                        .tracking(0.8)
-                    Text("Generated outputs")
+                    Text("Artifacts")
                         .dockFont(.metric, weight: .semibold)
                         .foregroundStyle(Color.dockPrimaryText)
-                    Text(summaryText)
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockSecondaryText)
+                    if isLoading || failedSessionCount > 0 || errorMessage != nil {
+                        Text(summaryText).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                    }
                 }
                 Spacer(minLength: 8)
                 Button {
@@ -939,20 +907,41 @@ struct ArtifactsInspectorView: View {
         }
     }
 
+    @ViewBuilder private func outputGroup<Rows: View>(
+        _ title: String, _ records: [ArtifactRecord], @ViewBuilder rows: ([ArtifactRecord]) -> Rows
+    ) -> some View {
+        if !records.isEmpty {
+            let full = expandedGroups.contains(title) || !query.isEmpty || filter != .all
+            HStack {
+                DockSectionLabel(title: title, count: records.count)
+                Spacer()
+                if records.count > 4 && query.isEmpty && filter == .all {
+                    Button(full ? "Show less" : "See all") {
+                        if !expandedGroups.insert(title).inserted { expandedGroups.remove(title) }
+                    }.buttonStyle(.dockLink)
+                }
+            }
+            rows(full ? records : Array(records.prefix(4)))
+        }
+    }
+
     private var artifactResults: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
-                if !pagedImages.isEmpty {
-                    DockSectionLabel(title: "Images", count: visibleImages.count)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 10)], spacing: 10) {
-                        ForEach(pagedImages) { record in imageCard(record) }
-                    }
-                    pagination(current: min(imagePage, imagePageCount), total: imagePageCount) { imagePage = $0 }
+            LazyVStack(alignment: .leading, spacing: 12) {
+                outputGroup("Documents", projection.documents) { records in
+                    ForEach(records) { record in fileRow(record) }
                 }
-
-                ForEach(projection.generatedRecords) { record in
-                    if let generated = record.generated {
-                        RichArtifactPreview(model: model, generated: generated)
+                outputGroup("Links", projection.links) { records in
+                    ForEach(records) { record in fileRow(record) }
+                }
+                outputGroup("Images", visibleImages) { records in
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 10)], spacing: 10) {
+                        ForEach(records) { record in imageCard(record) }
+                    }
+                }
+                outputGroup("Interactive", projection.generatedRecords) { records in
+                    ForEach(records) { record in
+                        if let generated = record.generated { RichArtifactPreview(model: model, generated: generated) }
                     }
                 }
                 ForEach(projection.unavailableRecords) { record in
@@ -967,16 +956,8 @@ struct ArtifactsInspectorView: View {
                         }
                     }
                 }
-                if !pagedFiles.isEmpty {
-                    DockSectionLabel(title: "Files and links", count: visibleFiles.count)
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(pagedFiles) { record in fileRow(record) }
-                    }
-                    pagination(current: min(filePage, filePageCount), total: filePageCount) { filePage = $0 }
-                }
-            }
-            .dockPadding(14)
-        }
+            }.dockPadding(14)
+        }.onChange(of: WorkspaceIdentity.session(model)) { _, _ in expandedGroups.removeAll() }
     }
 
     private var filterBar: some View {
@@ -1204,35 +1185,6 @@ struct ArtifactsInspectorView: View {
         .buttonStyle(.dockCompact)
     }
 
-    private func pagination(current: Int, total: Int, select: @escaping (Int) -> Void) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                select(max(1, current - 1))
-            } label: {
-                DockIcon(.caretLeft)
-            }
-            .accessibilityLabel("Previous page")
-            .help("Previous page")
-            .disabled(current <= 1)
-            Text("Page \(current) of \(total)")
-                .dockFont(.compactStatus, weight: .regular, design: .monospaced)
-                .foregroundStyle(Color.dockSecondaryText)
-            Button {
-                select(min(total, current + 1))
-            } label: {
-                DockIcon(.caretRight)
-            }
-            .accessibilityLabel("Next page")
-            .help("Next page")
-            .disabled(current >= total)
-        }
-        .buttonStyle(.dockCompact)
-        .foregroundStyle(Color.dockAccent)
-        .frame(maxWidth: .infinity, alignment: .center)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Page \(current) of \(total)")
-    }
-
     private func state(title: String, detail: String, icon: Ph) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             DockIconLabel(title, icon: icon)
@@ -1282,11 +1234,6 @@ struct ArtifactsInspectorView: View {
     }
 
     private func reveal(_ value: String) { ArtifactOpener.reveal(value) }
-
-    private func resetPages() {
-        imagePage = 1
-        filePage = 1
-    }
 
     private func reconcileSelection() {
         guard presentation == .page else { return }
@@ -1426,7 +1373,7 @@ struct ArtifactsInspectorView: View {
         guard !Task.isCancelled, refreshGeneration == generation else { return }
         completedManualRefreshID = manualRefreshID
         completedAutomaticRefreshID = automaticID
-        resetPages()
+        expandedGroups.removeAll()
     }
 }
 

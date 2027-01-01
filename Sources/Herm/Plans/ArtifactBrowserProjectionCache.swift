@@ -38,6 +38,8 @@ final class ArtifactBrowserProjectionCache {
         var visibleIDs: [String] = []
         var sections: [ArtifactDaySection] = []
         var imageRecords: [ArtifactRecord] = []
+        var documents: [ArtifactRecord] = []
+        var links: [ArtifactRecord] = []
         var fileRecords: [ArtifactRecord] = []
         var inspectorFileRecords: [ArtifactRecord] = []
         var generatedRecords: [ArtifactRecord] = []
@@ -129,9 +131,10 @@ final class ArtifactBrowserProjectionCache {
             var projection = Projection(counts: counts)
             var order: [String] = []
             var byDay: [String: [ArtifactRecord]] = [:]
+            var seen = Set<String>()
             for entry in request.savedOnly ? saved : latest {
                 try Task.checkCancellation()
-                guard entry.matches(query, kind: request.kind) else { continue }
+                guard entry.matches(query, kind: request.kind), seen.insert(entry.id).inserted else { continue }
                 let record = entry.record
                 projection.visible.append(record)
                 projection.visibleIDs.append(entry.id)
@@ -141,6 +144,8 @@ final class ArtifactBrowserProjectionCache {
                     projection.imageRecords.append(record)
                 } else {
                     projection.fileRecords.append(record)
+                    if entry.kind == .file { projection.documents.append(record) }
+                    if entry.kind == .link { projection.links.append(record) }
                     if entry.kind != .interactive { projection.inspectorFileRecords.append(record) }
                 }
                 if record.generated != nil { projection.generatedRecords.append(record) }

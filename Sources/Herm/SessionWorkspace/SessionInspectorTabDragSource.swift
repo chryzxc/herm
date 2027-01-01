@@ -38,12 +38,14 @@ struct SessionInspectorTabDragSource<Content: View>: NSViewRepresentable {
     let entered: () -> Void
     let content: Content
     var preview: () -> NSView? = { nil }
+    var middleClose: (() -> Void)? = nil
     var focusChanged: (Bool) -> Void = { _ in }
 
     func makeNSView(context: Context) -> SessionInspectorTabDragView { SessionInspectorTabDragView() }
 
     func updateNSView(_ view: SessionInspectorTabDragView, context: Context) {
         view.payload = payload
+        view.middleClose = middleClose
         view.select = select
         view.dragging = dragging
         view.entered = entered
@@ -82,6 +84,30 @@ class SessionInspectorTabDragView: NSView, NSDraggingSource {
         focusChanged?(false)
         return true
     }
+    var middleClose: (() -> Void)?
+    private var middlePress: SessionInspectorTabDrag?
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else {
+            super.otherMouseDown(with: event)
+            return
+        }
+        middlePress = payload
+    }
+    override func otherMouseDragged(with event: NSEvent) {
+        middlePress = nil
+        super.otherMouseDragged(with: event)
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        defer { middlePress = nil }
+        guard event.buttonNumber == 2 else {
+            super.otherMouseUp(with: event)
+            return
+        }
+        guard let middlePress, middlePress.id == payload?.id, middlePress.workspace == payload?.workspace,
+            visibleRect.contains(convert(event.locationInWindow, from: nil))
+        else { return }
+        middleClose?()
+    }
     private var pressPoint: NSPoint?
     private var didDrag = false
 
@@ -112,6 +138,12 @@ class SessionInspectorTabDragView: NSView, NSDraggingSource {
     }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 51, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+            let middleClose
+        {
+            middleClose()
+            return
+        }
         if event.keyCode == 36 || event.keyCode == 49 { select?() } else { super.keyDown(with: event) }
     }
 

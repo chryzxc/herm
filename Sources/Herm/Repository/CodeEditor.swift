@@ -27,6 +27,7 @@ struct CodeEditor: NSViewRepresentable {
     let wrapsLines: Bool
     /// Incrementing this asks the editor to show its find bar.
     let findRequest: Int
+    var startingLine: Int? = nil
     var onCursorChange: (CodeEditorCursor) -> Void = { _ in }
     var onHoverBlame: (CodeEditorBlameHover?) -> Void = { _ in }
     var commitURL: (RepositoryBlameCommit) -> URL? = { _ in nil }
@@ -35,6 +36,23 @@ struct CodeEditor: NSViewRepresentable {
         let view = CodeEditorContainerView(text: text, filePath: filePath)
         view.onTextChanged = { text = $0 }
         apply(to: view)
+        if let startingLine, startingLine > 0 {
+            let source = text as NSString
+            var offset = 0
+            var number = 1
+            while number < startingLine && offset < source.length {
+                offset = NSMaxRange(source.lineRange(for: NSRange(location: offset, length: 0)))
+                number += 1
+            }
+            if number == startingLine {
+                let range = NSRange(location: offset, length: 0)
+                view.textView.setSelectedRange(range)
+                DispatchQueue.main.async { [weak view] in
+                    guard let view, view.textView.selectedRange() == range else { return }
+                    view.textView.scrollRangeToVisible(range)
+                }
+            }
+        }
         return view
     }
 

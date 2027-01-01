@@ -8,7 +8,10 @@ struct SessionInspectorTabItem: Identifiable {
     let icon: Ph
     let isSelected: Bool
     let select: () -> Void
-    let close: (() -> Void)?
+    var close: (() -> Void)?
+    var pinned = false
+    var togglePin: (() -> Void)?
+    var bulkActions: [TabCloseRange: () -> Void] = [:]
     /// Set for a group chat tab, whose members' avatars replace the icon.
     var groupRoomID: String?
     /// The Hermes profile a session tab belongs to; its bot's avatar replaces the icon.
@@ -123,7 +126,7 @@ struct SessionInspectorTab: View {
     var body: some View {
         HStack(spacing: 0) {
             selectionButton
-            if showsTitle, let close = tab.close {
+            if showsTitle, !tab.pinned, let close = tab.close {
                 DockTabCloseButton(title: tab.title, compact: false, action: close)
             }
         }
@@ -149,7 +152,13 @@ struct SessionInspectorTab: View {
         .contextMenu {
             Button("Move tab left", icon: .arrowLeft) { moveLeft?() }.disabled(moveLeft == nil)
             Button("Move tab right", icon: .arrowRight) { moveRight?() }.disabled(moveRight == nil)
-            if let close = tab.close {
+            if let toggle = tab.togglePin {
+                Button(tab.pinned ? "Unpin tab" : "Pin tab", icon: .pushPin, action: toggle)
+            }
+            ForEach(TabCloseRange.allCases, id: \.self) { range in
+                if let action = tab.bulkActions[range] { Button(range.rawValue, action: action) }
+            }
+            if !tab.pinned, let close = tab.close {
                 Divider()
                 Button("Close tab", icon: .x, action: close)
             }
@@ -162,7 +171,7 @@ struct SessionInspectorTab: View {
         return SessionInspectorTabDragSource(
             payload: drag, title: tab.title, isSelected: tab.isSelected, select: tab.select,
             dragging: { _ in }, entered: { hovered = true }, content: selectionLabel, preview: { surface.view },
-            focusChanged: { keyboardFocused = $0 }
+            middleClose: tab.pinned ? nil : tab.close, focusChanged: { keyboardFocused = $0 }
         )
         .background(
             DockHoverTipAnchor(
@@ -203,7 +212,9 @@ struct SessionInspectorTab: View {
     private var selectionLabel: some View {
         HStack(spacing: 6) {
             // Known file types show their type icon; anything else keeps the generic glyph.
-            if let fileName = tab.fileName, ArtifactFileIcon.mappedName(for: fileName) != nil,
+            if tab.pinned {
+                DockIcon(.pushPin, size: 12, color: .dockAccent)
+            } else if let fileName = tab.fileName, ArtifactFileIcon.mappedName(for: fileName) != nil,
                 let image = ArtifactFileIcon.image(for: fileName)
             {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFit()

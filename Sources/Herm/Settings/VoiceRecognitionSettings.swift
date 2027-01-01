@@ -64,6 +64,8 @@ struct VoiceRecognitionSettings: View {
                 .labelsHidden()
                 retryButton
             }
+            Divider().overlay(Color.dockBorderLight)
+            VoiceInputCheck()
         }
     }
 

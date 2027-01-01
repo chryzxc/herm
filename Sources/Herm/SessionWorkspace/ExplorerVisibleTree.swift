@@ -101,11 +101,18 @@ final class ExplorerVisibleTree {
             // Parent buckets can be interleaved in the original tree order.
             visible = positions.sorted().map { entries[$0] }
         } else {
+            let parsed = ExplorerQuery(query)
+            let literal = parsed.line != nil && paths.contains { $0.filename == query }
             var matchingParents = Set<Int>()
             var matches = [Bool](repeating: false, count: entries.count)
             for i in entries.indices {
                 if i.isMultiple(of: 128), Task.isCancelled { return .empty }
-                guard !entries[i].isDirectory, paths[i].filename.contains(query) else { continue }
+                guard !entries[i].isDirectory else { continue }
+                if literal || (parsed.terms.count == 1 && parsed.line == nil && !query.contains("/")) {
+                    guard paths[i].filename.contains(query) else { continue }
+                } else if !parsed.matches(entries[i].path) {
+                    continue
+                }
                 matches[i] = true
                 matchingParents.insert(paths[i].parent)
             }
@@ -123,8 +130,13 @@ final class ExplorerVisibleTree {
             }
             visible = results
         }
+        let term = ExplorerQuery(query).terms.last
+        let exact = term.flatMap { name in
+            visible.first { !$0.isDirectory && ($0.path as NSString).lastPathComponent.lowercased() == name }
+        }
         return Result(
-            entries: visible, fileCount: visible.count { !$0.isDirectory }, firstFile: visible.first { !$0.isDirectory }
+            entries: visible, fileCount: visible.count { !$0.isDirectory },
+            firstFile: exact ?? visible.first { !$0.isDirectory }
         )
     }
 }

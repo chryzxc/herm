@@ -213,7 +213,7 @@ struct GatewayTerminalView: View {
                 }
                 SessionTerminalCanvas(
                     terminalView: terminal.view, conversation: conversation, sessionOwner: terminal.owner,
-                    directory: terminal.cwd)
+                    directory: terminal.cwd, remoteSession: conversation.gatewaySettings.mode != .local)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

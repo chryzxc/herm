@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -42,11 +43,16 @@ struct ChatComposerView: View {
     @State private var lostTurnConfirmation: LostTurnConfirmation?
     @State private var refreshingConversation: SessionComposerDraft.Key?
     @State private var historyMonitor: Any?
+    @State private var comparingImages = false
     @State private var showingAttachmentPopover = false
     @State private var showingFilePicker = false
     @State private var attachmentPicker: AttachmentPopoverFilePicker = .files
     /// Separate from voice mode's `speechInput`: dictation only fills the draft.
     @StateObject private var dictation = SpeechInput(isDictation: true)
+    @State private var finishedDictation = ComposerDictation()
+    @State private var activeRules = ""
+    @State private var dictionaryOpen = false
+    @AppStorage("herm.dictation.pause") private var pauseSeconds = 0
     @State private var liveDictation = ComposerDictation()
     @StateObject private var completions = ComposerCompletionController()
     @FocusState private var isComposerFocused: Bool
@@ -123,6 +129,7 @@ struct ChatComposerView: View {
             .onChange(of: dictation.isRecording) { _, isRecording in
                 if !isRecording {
                     updateDictation()
+                    finishedDictation = liveDictation
                     liveDictation = ComposerDictation()
                 }
             }
@@ -130,6 +137,9 @@ struct ChatComposerView: View {
                 updateDictation()
             }
             .onChange(of: model.sessionID) { _, _ in
+                finishedDictation = ComposerDictation()
+                dictionaryOpen = false
+                comparingImages = false
                 liveDictation = ComposerDictation()
                 dictation.reset()
             }
@@ -432,6 +442,10 @@ struct ChatComposerView: View {
                                     // Moving the caret retargets or closes an open popover; only typing opens one.
                                     completions.caretMoved(text: text, caret: caret)
                                 },
+                                takeSelection: {
+                                    defer { composer.pendingSelection = nil }
+                                    return composer.pendingSelection
+                                },
                                 takePendingCaret: {
                                     defer { composer.pendingCaret = nil }
                                     return composer.pendingCaret
@@ -547,6 +561,30 @@ struct ChatComposerView: View {
                                 .buttonStyle(.dockHover)
                                 .help("Attach or insert content")
                                 .accessibilityLabel("Attach")
+                                .contextMenu {
+                                    if let target = model.pendingImages.last?.captureTarget {
+                                        Button("Capture same window again") {
+                                            model.captureDesktopWindow(repeating: target)
+                                        }
+                                    }
+                                    if model.pendingImages.count >= 2 {
+                                        Button("Compare last two images") { comparingImages = true }
+                                    }
+                                    Button("Draft a reply") { insertSnippet("Draft a reply to the attached context.") }
+                                    Button("Rewrite selection") { insertSnippet("Rewrite the attached selection.") }
+                                }
+                                .sheet(isPresented: $comparingImages) {
+                                    VStack {
+                                        HStack {
+                                            ForEach(Array(model.pendingImages.suffix(2))) { item in
+                                                Image(nsImage: item.image).resizable().scaledToFit().accessibilityLabel(
+                                                    item.fileName)
+                                            }
+                                        }.frame(width: 760, height: 400)
+                                        Button("Done") { comparingImages = false }.keyboardShortcut(.cancelAction)
+                                            .buttonStyle(.dockSecondary)
+                                    }.dockPadding(12).background(Color.dockCanvas)
+                                }
                                 .dockPopover(isPresented: $showingAttachmentPopover, arrowEdge: .bottom) {
                                     AttachmentPopover(
                                         pasteImageAvailable: pasteImageAvailable,
@@ -584,6 +622,25 @@ struct ChatComposerView: View {
                                     .disabled(model.isRestoringSession || dictation.isStarting)
                                     .help(dictation.isRecording ? "Stop dictation" : "Dictate into draft")
                                     .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate into draft")
+                                    .contextMenu {
+                                        if !dictation.isRecording,
+                                            let original = finishedDictation.original(
+                                                text: composer.text, owner: WorkspaceIdentity.session(model))
+                                        {
+                                            Button("Restore original dictation") {
+                                                composer.text = original
+                                                finishedDictation = ComposerDictation()
+                                            }
+                                        }
+                                        Button("Dictation dictionary…") { dictionaryOpen = true }
+                                        Picker("Stop after silence", selection: $pauseSeconds) {
+                                            Text("Never").tag(0)
+                                            ForEach([30, 60, 120], id: \.self) { Text("\($0) seconds").tag($0) }
+                                        }
+                                    }
+                                    .sheet(isPresented: $dictionaryOpen) {
+                                        DictationDictionary(projectKey: dictionaryKey)
+                                    }
                                 }
 
                                 conversationRefreshButton
@@ -861,8 +918,22 @@ struct ChatComposerView: View {
         .help("Select model")
     }
 
+    private var dictionaryKey: String? {
+        guard
+            let path = model.sessionWorkspace?.cwd ?? model.sessionID.flatMap({ model.createdSessionProjectPaths[$0] })
+                ?? (model.sessionID == nil ? model.newSessionProjectPath : nil), !path.isEmpty
+        else { return nil }
+        let identity = model.workspaceIdentity(
+            profileID: model.sessionProfileID ?? model.profileScopeID, sessionID: "dictionary:" + path)
+        return "herm.dictionary." + SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     private func beginDictation() {
         speechInput.dismissError()
+        finishedDictation = ComposerDictation()
+        activeRules = (["herm.dictionary.personal"] + [dictionaryKey].compactMap { $0 }).compactMap {
+            UserDefaults.standard.string(forKey: $0)
+        }.joined(separator: "\n")
         liveDictation.begin(owner: WorkspaceIdentity.session(model), text: composer.text)
         dictation.startListening()
     }
@@ -885,7 +956,7 @@ struct ChatComposerView: View {
         guard
             let text = liveDictation.update(
                 dictation.transcript, text: composer.text,
-                owner: WorkspaceIdentity.session(model))
+                owner: WorkspaceIdentity.session(model), rules: activeRules)
         else {
             liveDictation = ComposerDictation()
             dictation.stop()

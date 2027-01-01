@@ -172,6 +172,11 @@ Select a finished chat to inspect a generated chart in the notch. Pick a point t
 
 ## Chats and inspector tabs
 
+Right-click an inspector tab to pin it or close other eligible tabs. In Files,
+search by path or enter a file and line number, such as `App.swift:42`.
+The inspector’s + menu accepts web addresses. Start a query with `?` and
+press Return to search Google.
+
 <details>
 <summary>See Inbox, session history, individual steps and Artifacts</summary>
 

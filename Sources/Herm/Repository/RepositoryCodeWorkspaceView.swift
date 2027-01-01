@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 
 struct RepositoryEditorDraft: Equatable {
@@ -48,14 +49,17 @@ struct RepositoryCodeWorkspaceView: View {
     var isStandalonePane = false
 
     @AppStorage("codeWorkspace.showsBlame") private var showsBlame = true
-    @AppStorage("codeWorkspace.wrapsLines") private var wrapsLines = true
+    private let startingLine: Int?
+    @AppStorage private var wrapsLines: Bool
+    @AppStorage private var readingLine: Int
     @State private var draft: RepositoryEditorDraft
     @State private var blameState: BlameState = .loading
     @State private var hover: CodeEditorBlameHover?
     @State private var cursor = CodeEditorCursor()
-    @State private var showsSource = false
+    @AppStorage private var prefersSource: Bool
+    @State private var forceSource: Bool
     private var previewKind: FilePreviewKind? { FilePreviewKind(path: document.path) }
-    private var isPreviewing: Bool { previewKind?.hasSourceToggle == true && !showsSource }
+    private var isPreviewing: Bool { previewKind?.hasSourceToggle == true && !(prefersSource || forceSource) }
     @State private var findRequest = 0
     @State private var githubRemote: GitHubRepositoryReference?
     @State private var isSaving = false
@@ -69,9 +73,20 @@ struct RepositoryCodeWorkspaceView: View {
     }
 
     init(
-        repositoryPath: String, document: RepositoryFileDocument, onClose: @escaping () -> Void,
+        repositoryPath: String, document: RepositoryFileDocument, startingLine: Int? = nil, readingScope: String? = nil,
+        onClose: @escaping () -> Void,
         onSave: @escaping (String, String) async -> Bool, isStandalonePane: Bool = false
     ) {
+        self.startingLine = startingLine
+        let key = SHA256.hash(data: Data(((readingScope ?? repositoryPath) + "\0" + document.path).utf8)).map {
+            String(format: "%02x", $0)
+        }.joined()
+        _wrapsLines = AppStorage(
+            wrappedValue: UserDefaults.standard.object(forKey: "codeWorkspace.wrapsLines") as? Bool ?? true,
+            "codeWorkspace.wrap.\(key)")
+        _readingLine = AppStorage(wrappedValue: 0, "codeWorkspace.line.\(key)")
+        _prefersSource = AppStorage(wrappedValue: false, "codeWorkspace.source.\(key)")
+        _forceSource = State(initialValue: startingLine != nil)
         self.repositoryPath = repositoryPath
         self.document = document
         self.onClose = onClose
@@ -97,7 +112,13 @@ struct RepositoryCodeWorkspaceView: View {
             header
             Color.dockBorderLight.frame(height: DockLayout.hairline)
             FileDocumentPreview(
-                kind: previewKind, text: draft.text, showsSource: $showsSource
+                kind: previewKind, text: draft.text,
+                showsSource: Binding(
+                    get: { prefersSource || forceSource },
+                    set: {
+                        forceSource = false
+                        prefersSource = $0
+                    })
             ) {
                 editor
             }.id(document.path)
@@ -141,7 +162,10 @@ struct RepositoryCodeWorkspaceView: View {
             draft.receive(contents)
         }
         .onChange(of: draft) { _, value in RepositoryEditorDraftStore.shared.save(value, for: draftKey) }
-        .onDisappear { RepositoryEditorDraftStore.shared.save(draft, for: draftKey) }
+        .onDisappear {
+            if !isPreviewing { readingLine = cursor.line }
+            RepositoryEditorDraftStore.shared.save(draft, for: draftKey)
+        }
     }
 
     // MARK: Header
@@ -257,7 +281,7 @@ struct RepositoryCodeWorkspaceView: View {
                 blame: activeBlame,
                 showsBlameGutter: showsBlame,
                 wrapsLines: wrapsLines,
-                findRequest: findRequest,
+                findRequest: findRequest, startingLine: startingLine ?? readingLine,
                 onCursorChange: { cursor = $0 },
                 onHoverBlame: { hover = $0 },
                 commitURL: { commit in githubRemote.map { $0.webURL.appendingPathComponent("commit/\(commit.hash)") } }

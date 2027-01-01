@@ -304,6 +304,13 @@ struct SharedDiffView: View {
                     } catch { state.contextError = error.localizedDescription }
                 }
             }.disabled(state.loadingContext || state.contextLines >= 200)
+            if state.contextPatch != nil {
+                DockIconButton(icon: .arrowsInLineVertical, label: "Collapse extra context", style: toolbarStyle) {
+                    state.contextPatch = nil
+                    state.contextLines = 3
+                    state.contextError = nil
+                }.disabled(state.loadingContext)
+            }
         }
     }
     @ViewBuilder private func expandControl(isExpanded: Bool) -> some View {

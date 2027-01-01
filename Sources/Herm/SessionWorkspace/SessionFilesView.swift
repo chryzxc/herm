@@ -32,6 +32,7 @@ struct SessionFilesView: View {
     @State private var isRefreshing = false
     @State private var isOpeningFile = false
     @State private var error: String?
+    @State private var startingLine: Int?
     @State private var filterText = ""
     @State private var selectedPath: String?
     private struct FileSearch: Equatable, Sendable {
@@ -48,7 +49,8 @@ struct SessionFilesView: View {
     @State private var openRequestID = UUID()
 
     private var presentationIdentity: String {
-        (gateway?.workspace ?? contextRouter?.model.map { WorkspaceIdentity.session($0) } ?? scope?.identity ?? "local")
+        (gateway?.workspace ?? previewWorkspace ?? contextRouter?.model.map { WorkspaceIdentity.session($0) } ?? scope?
+            .identity ?? "local")
             + ":files:"
             + (projectPath ?? "")
     }
@@ -65,8 +67,11 @@ struct SessionFilesView: View {
             if let document, let projectPath, onOpenFile == nil {
                 RepositoryCodeWorkspaceView(
                     repositoryPath: projectPath,
-                    document: document,
-                    onClose: { self.document = nil },
+                    document: document, startingLine: startingLine, readingScope: presentationIdentity,
+                    onClose: {
+                        self.document = nil
+                        startingLine = nil
+                    },
                     onSave: { draft, expected in
                         guard
                             await RepositoryService.saveDocument(
@@ -325,8 +330,14 @@ struct SessionFilesView: View {
 
     private var filterField: some View {
         DockSearchField(
-            placeholder: "Search files by name", text: $filterText,
-            resultLabel: filterText.isEmpty ? nil : (isSearchingLargeTree ? "…" : "\(visibleTreeResult.fileCount)")
+            placeholder: "File name or path", text: $filterText,
+            resultLabel: filterText.isEmpty ? nil : (isSearchingLargeTree ? "…" : "\(visibleTreeResult.fileCount)"),
+            onEscape: {
+                submittedSearch = nil
+                filterText = ""
+                contextRouter?.model?.composer.inputView?.window?.makeFirstResponder(
+                    contextRouter?.model?.composer.inputView)
+            }
         )
         .onSubmit {
             if let search = largeTreeSearch, searchResult?.0 != search {
@@ -533,9 +544,10 @@ struct SessionFilesView: View {
             SessionMessageTabs.shared.open(.file(URL(fileURLWithPath: path)), in: gateway.workspace)
             return
         }
+        let line = entryName(entry).lowercased() == filterQuery ? nil : ExplorerQuery(filterQuery).line
         let requestID = UUID()
         openRequestID = requestID
-        if let previewWorkspace,
+        if let previewWorkspace, line == nil,
             let url = RepositoryService.documentURL(repositoryPath: projectPath, filePath: entry.path),
             FilePreviewKind(url: url)?.usesNativeViewer == true
         {
@@ -566,6 +578,7 @@ struct SessionFilesView: View {
             if let onOpenFile, let requestedScope {
                 onOpenFile(requestedScope, loaded)
             } else {
+                startingLine = line
                 document = loaded
             }
         }

@@ -1385,6 +1385,7 @@ struct QuotaWorkspacePresentation {
 /// One quota window as the Quota page shows it: label and reset, remaining figure, meter, and
 /// up to two insight lines. Shared with the navigation rail's quota popover.
 struct QuotaWindowCell: View {
+    @AppStorage("herm.quota.used") private var used = false
     let window: ProviderQuotaWindow
     let now: Date
     /// Smaller figures for the rail popover and combined account list.
@@ -1434,10 +1435,10 @@ struct QuotaWindowCell: View {
 
     private func percentage(_ remaining: Double) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text("\(Int(remaining.rounded()))%")
+            Text("\(Int((used ? 100 - remaining : remaining).rounded()))%")
                 .dockFont(isCompact ? .navigation : .metric, weight: isCompact ? .semibold : nil)
                 .foregroundStyle(QuotaWorkspaceView.figureColor(for: window.threshold))
-            Text("left")
+            Text(used ? "used" : "left")
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockMetadataText)
         }
@@ -1473,7 +1474,10 @@ struct QuotaWindowCell: View {
                     color: QuotaWorkspaceView.color(for: window.threshold),
                     budgetMarker: QuotaForecasting.visibleDailyBudgetMarker(for: window, now: now)
                 )
-                .accessibilityLabel("\(window.label), \(Int(remaining.rounded())) percent remaining")
+                .contextMenu { Toggle("Show percentage used", isOn: $used) }
+                .accessibilityLabel(
+                    "\(window.label), \(Int((used ? 100 - remaining : remaining).rounded())) percent \(used ? "used" : "remaining")"
+                )
             } else {
                 heading()
                 Text(window.remainingDisplay ?? "No percentage reported")

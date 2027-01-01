@@ -23,6 +23,7 @@ final class SpeechInput: ObservableObject {
     @Published var completedTranscript: String?
     /// Dictation fills the composer instead of submitting: no completedTranscript is published.
     let isDictation: Bool
+    var localTestOnly = false
 
     init(isDictation: Bool = false) { self.isDictation = isDictation }
     /// Smoothed microphone loudness in the 0...1 range for the voice orb.
@@ -262,10 +263,15 @@ final class SpeechInput: ObservableObject {
                 : "Speech recognition is currently unavailable."
             return false
         }
+        guard !localTestOnly || recognizer.supportsOnDeviceRecognition else {
+            stop()
+            errorMessage = "On-device transcription is unavailable for this language."
+            return false
+        }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
-        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        request.requiresOnDeviceRecognition = localTestOnly || recognizer.supportsOnDeviceRecognition
         feed.request = request
         let requestID = ObjectIdentifier(request)
         recognitionTask = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
@@ -319,7 +325,16 @@ final class SpeechInput: ObservableObject {
 
     private func scheduleAutomaticSubmit(after transcript: String) {
         silenceTask?.cancel()
-        guard !isDictation else { return }
+        let pause = UserDefaults.standard.integer(forKey: "herm.dictation.pause")
+        if isDictation {
+            guard [30, 60, 120].contains(pause) else { return }
+            silenceTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(pause))
+                guard !Task.isCancelled, let self, self.isRecording, self.transcript == transcript else { return }
+                self.stop()
+            }
+            return
+        }
         silenceTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.2))
             guard !Task.isCancelled,

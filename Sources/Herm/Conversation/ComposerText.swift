@@ -251,6 +251,7 @@ final class ComposerText: ObservableObject {
     var isCompletionOpen = false
     /// UTF-16 caret the editor applies after a completion rewrites the text.
     var pendingCaret: Int?
+    var pendingSelection: NSRange?
     private(set) var historyIndex: Int?
     /// True while the text is an unedited recalled prompt.
     var isBrowsingHistory: Bool { historyIndex != nil }
@@ -268,6 +269,7 @@ final class ComposerText: ObservableObject {
         historyIndex = nil
         restoreDraft = ""
         restoreBotMentions = []
+        pendingSelection = nil
         pendingCaret = nil
         isCompletionOpen = false
     }

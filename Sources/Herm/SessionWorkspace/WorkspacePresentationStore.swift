@@ -13,6 +13,7 @@ struct InspectorPresentation: Codable {
     var simulatorSections: [String]?
     /// Optional proof of ownership for legacy presentation records.
     var browserOwner: SessionBrowserKey?
+    var pinnedSections: [String]?
 
     /// Activity became Trace, which became Timeline.
     static func migratedTab(_ value: String) -> String { value == "Activity" || value == "Trace" ? "Timeline" : value }

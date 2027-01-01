@@ -16,6 +16,7 @@ struct SessionComposerDraft {
     let attachmentError: String?
     let pdfError: String?
     var botMentions: [ComposerBotMention] = []
+    var selection: NSRange?
 
     func discardAttachments() {
         for image in images { DockModel.removeOwnedImageFile(image) }
@@ -37,11 +38,14 @@ extension DockModel {
     }
 
     private func composerDraftSnapshot() -> SessionComposerDraft? {
-        let snapshot = SessionComposerDraft(
+        var snapshot = SessionComposerDraft(
             text: draft, images: pendingImages, pdfURLs: pendingPDFURLs,
             contexts: attachedContexts, replyQuote: replyQuote,
             attachmentError: pendingAttachmentError, pdfError: pendingPDFError, botMentions: composer.botMentions
         )
+        if let view = composer.inputView, !view.hasMarkedText(), view.string == draft {
+            snapshot.selection = composer.pendingSelection ?? view.selectedRange()
+        }
         return snapshot.isEmpty ? nil : snapshot
     }
 
@@ -65,6 +69,7 @@ extension DockModel {
     func applyComposerDraft(_ snapshot: SessionComposerDraft?) {
         composer.reset(to: snapshot?.text ?? "")
         composer.botMentions = snapshot?.botMentions ?? []
+        composer.pendingSelection = snapshot?.selection
         // Unchanged published values would invalidate the entire workspace.
         let images = snapshot?.images ?? []
         if !pendingImages.elementsEqual(images, by: { $0.id == $1.id }) { pendingImages = images }

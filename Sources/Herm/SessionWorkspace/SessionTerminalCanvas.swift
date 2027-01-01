@@ -50,6 +50,7 @@ struct SessionTerminalCanvas: NSViewRepresentable {
     let sessionOwner: String?
     let directory: String?
     var openLink: ((URL) -> Void)? = nil
+    var remoteSession = false
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -65,6 +66,7 @@ struct SessionTerminalCanvas: NSViewRepresentable {
         let owner = ObjectIdentifier(context.coordinator)
         guard view.presentationOwner == owner else { return }
         let actions = context.coordinator
+        view.remoteSession = remoteSession
         view.actions = nil
         if hostVisible, let conversation, let sessionOwner,
             WorkspaceIdentity.terminalSession(conversation) == sessionOwner
@@ -135,6 +137,21 @@ final class ContextTerminalView: TerminalView {
     weak var actions: SessionTerminalCanvas.Coordinator?
     var presentationOwner: ObjectIdentifier?
     var requestsInitialFocus = false
+    var remoteSession = false
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, !getTerminal().isCurrentBufferAlternate,
+            event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
+        else { return super.performKeyEquivalent(with: event) }
+        switch event.keyCode {
+        case 115: scroll(toPosition: 0)
+        case 119: scroll(toPosition: 1)
+        case 116: scrollUp(lines: max(1, getTerminal().rows - 1))
+        case 121: scrollDown(lines: max(1, getTerminal().rows - 1))
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
     private var hasPendingDisplay = false
     var presentsOutput = false {
         didSet {
@@ -194,10 +211,15 @@ final class ContextTerminalView: TerminalView {
         if let host = url.host {
             menu.addItem(withTitle: host, action: nil, keyEquivalent: "").isEnabled = false
         }
-        addOpenInHerm(url, to: menu)
-        addItem(
-            "Open in default browser", to: menu, icon: .arrowSquareOut, help: "Open this link outside Herm."
-        ) { ExternalOpen.open(url) }
+        if remoteSession && InspectorAddress.isLocal(url.host ?? "") {
+            menu.addItem(withTitle: "This address belongs to the remote host", action: nil, keyEquivalent: "")
+                .isEnabled = false
+        } else {
+            addOpenInHerm(url, to: menu)
+            addItem(
+                "Open in default browser", to: menu, icon: .arrowSquareOut, help: "Open this link outside Herm."
+            ) { ExternalOpen.open(url) }
+        }
         addItem("Copy link", to: menu, icon: .copy, help: "Copy the link without opening it.") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.absoluteString, forType: .string)
@@ -206,7 +228,8 @@ final class ContextTerminalView: TerminalView {
     }
 
     private func addOpenInHerm(_ url: URL, to menu: NSMenu) {
-        guard let actions, let openLink = actions.openLink else { return }
+        guard !(remoteSession && InspectorAddress.isLocal(url.host ?? "")), let actions, let openLink = actions.openLink
+        else { return }
         addItem("Open in Herm", to: menu, icon: .browser, help: "Open this link in the current chat’s Browser.") {
             [weak self, weak actions] in
             guard let actions, self?.actions === actions else { return }
