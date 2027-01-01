@@ -121,8 +121,9 @@ private struct HermesSubagentPage: View {
         .task {
             await model.load()
             initialLoad = false
+            await ModelCatalogReread.run { await model.rereadProviders() }
         }
-        .confirmationDialog(
+        .dockConfirmation(
             "Change subagent routing?",
             isPresented: Binding(get: { choosingBackend != nil }, set: { if !$0 { choosingBackend = nil } })
         ) {
@@ -137,7 +138,7 @@ private struct HermesSubagentPage: View {
                 "Changes future delegations for profile “\(model.service?.profile ?? "")”. Running subagents keep their current model and tools."
             )
         }
-        .confirmationDialog("Install Advanced Delegation?", isPresented: $installingPlugin) {
+        .dockConfirmation("Install Advanced Delegation?", isPresented: $installingPlugin) {
             Button("Install and enable plugin") {
                 Task {
                     await model.perform { service in
@@ -156,7 +157,7 @@ private struct HermesSubagentPage: View {
                 HermesSubagentRoutesEditor(model: model, routing: routing, bots: bots, avatarImages: avatarImages)
             }
         }
-        .confirmationDialog("Enable Advanced Delegation?", isPresented: $enablingPlugin) {
+        .dockConfirmation("Enable Advanced Delegation?", isPresented: $enablingPlugin) {
             if let plugin = model.disabledRoutingPlugin {
                 Button("Enable plugin") { Task { await model.enableRoutingPlugin(plugin) } }
             }
@@ -300,7 +301,7 @@ private struct HermesSubagentDefaultsEditor: View {
         .onChange(of: draft.provider) { _, _ in
             if draft.provider != saved.provider { draft.model = "" }
         }
-        .confirmationDialog("Apply subagent defaults?", isPresented: $confirming) {
+        .dockConfirmation("Apply subagent defaults?", isPresented: $confirming) {
             Button("Apply changes") {
                 let draft = draft
                 Task { await model.perform { try await $0.saveDefaults(draft, previous: saved) } }

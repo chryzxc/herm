@@ -989,6 +989,8 @@ final class DockModel: ObservableObject {
     var openingUnreadReviewTask: Task<Void, Never>?
     var transcriptTimelineTask: Task<Void, Never>?
     var runtimeModelOptionsTask: Task<Void, Never>?
+    var modelCatalogRereadTask: Task<Void, Never>?
+    var modelCatalogRereadDelays = ModelCatalogReread.delays
     var runtimeModelOptionsRequestKey: (sessionID: String?, profileID: String?, generation: Int)?
     var gatewayAuthenticationObserver: AnyCancellable?
     var sessionSwitchStartedAt: UInt64 = 0
@@ -1318,6 +1320,7 @@ final class DockModel: ObservableObject {
         allBotSessionsTask?.cancel()
         sessionTranscriptPreloadTask?.cancel()
         runtimeModelOptionsTask?.cancel()
+        modelCatalogRereadTask?.cancel()
         clearStoredTranscriptProjection()
         if sessionID != nil {
             sessionTranscriptLoadState = .failed("Connection changed. Retry loading this conversation.")

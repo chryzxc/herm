@@ -290,6 +290,33 @@ struct ModelPickerTests {
 
     @Test
     @MainActor
+    func modelsHermesWasStillFetchingAppearWithoutARefresh() async {
+        let client = ModelPickerRefreshRPCClient()
+        let model = DockModel(rpcClient: client)
+        model.modelCatalogRereadDelays = [.zero, .zero]
+        model.sessionModelOptionID = "openai|late"
+
+        model.refreshRuntimeModelOptions()
+        while client.requests.isEmpty { await Task.yield() }
+        client.releaseNext(with: ["providers": [["slug": "openai", "models": ["early"]]]])
+        while client.requests.count < 2 { await Task.yield() }
+        #expect(model.runtimeModelOptions.map(\.id) == ["openai|early"])
+        #expect(model.sessionModelOptionID == nil)
+        #expect(!model.isLoadingRuntimeModelOptions)
+
+        client.releaseNext(with: ["providers": [["slug": "openai", "models": ["early", "late"]]]])
+        while client.requests.count < 3 { await Task.yield() }
+        #expect(model.runtimeModelOptions.map(\.id) == ["openai|early", "openai|late"])
+        #expect(model.sessionModelOptionID == "openai|late")
+
+        client.rejectNext()
+        await model.modelCatalogRereadTask?.value
+        #expect(model.runtimeModelOptions.count == 2)
+        #expect(model.runtimeModelOptionsError == nil)
+    }
+
+    @Test
+    @MainActor
     func latestRefreshWinsWhenGatewayResponsesCompleteOutOfOrder() async {
         let client = ModelPickerRefreshRPCClient()
         let model = DockModel(initialSessionID: "session-race", rpcClient: client)

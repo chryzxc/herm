@@ -29,6 +29,7 @@ extension DockModel {
         gatewayReplayHistory = GatewayReplayHistory()
         transcriptTimelineTask?.cancel()
         runtimeModelOptionsTask?.cancel()
+        modelCatalogRereadTask?.cancel()
         allBotSessionsTask?.cancel()
         sessionTranscriptPreloadTask?.cancel()
         gatewayAuthenticationObserver = nil

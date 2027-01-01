@@ -1849,8 +1849,6 @@ extension DockModel {
         clearStoredSearch()
         storedTranscriptAttach = nil
         pendingAttachedEvents.removeAll()
-        // A new chat has no session catalog; reload the global one or effort stays unavailable.
-        refreshRuntimeModelOptions()
         resetEffortTransition()
         workspaceStartup.newChatStarted()
         restoreGeneration &+= 1
@@ -1867,6 +1865,8 @@ extension DockModel {
         replaceTranscriptRowIDs([:])
         clearMessagePins()
         newSessionCreationAuthorized = true
+        // A new chat has no session catalog; reload the global one or effort stays unavailable.
+        refreshRuntimeModelOptions()
         newSessionProjectPath = projectPath
         newSessionProjectWasPicked = false
         restoreComposerDraft(for: composerDraftKey)
@@ -1887,7 +1887,7 @@ extension DockModel {
         defaults.removeObject(forKey: lastSessionIDKey(for: sessionProfileID ?? profileScopeID))
         currentSessionTitle = nil
         currentModelName = nil
-        let selection = lastComposerSelection(for: profileScopeID)
+        let selection = lastComposerSelection(for: draftProfileID)
         sessionModelOptionID = selection.model?.id
         sessionModelValue = selection.model?.displayName
         draftReasoningVariant = selection.reasoning

@@ -60,6 +60,14 @@ final class HermesSubagentModel: ObservableObject {
         }
     }
 
+    func rereadProviders() async {
+        guard let service,
+            let latest = try? await service.rpc.subagentModelProviders(profileID: service.profile),
+            !Task.isCancelled, !latest.isEmpty
+        else { return }
+        providers = latest
+    }
+
     func enableRoutingPlugin(_ plugin: WorkflowPlugin) async {
         var restart = false
         let applied = await perform { service in

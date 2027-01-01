@@ -63,7 +63,7 @@ struct HermesSubagentRoutesEditor: View {
                 }
             }.disabled(model.busy || !model.routingAvailable)
         }
-        .confirmationDialog("Remove model route?", isPresented: $deleting) {
+        .dockConfirmation("Remove model route?", isPresented: $deleting) {
             Button("Remove route", role: .destructive) {
                 let originalName = selectedName
                 Task {
@@ -77,7 +77,7 @@ struct HermesSubagentRoutesEditor: View {
                 "Removes “\(selectedName)” for future delegations. If it was the default route, the default is cleared."
             )
         }
-        .confirmationDialog("Apply profile routes?", isPresented: $savingProfiles) {
+        .dockConfirmation("Apply profile routes?", isPresented: $savingProfiles) {
             Button("Apply routes") {
                 let routes = profiles
                 let defaultName = defaultName
@@ -92,7 +92,7 @@ struct HermesSubagentRoutesEditor: View {
                 "Replaces allowed delegation profiles for “\(model.service?.profile ?? "")”. Future subagents may use their tools and credentials; running subagents are unchanged."
             )
         }
-        .confirmationDialog("Change default model route?", isPresented: $settingDefault) {
+        .dockConfirmation("Change default model route?", isPresented: $settingDefault) {
             Button("Make default") {
                 let name = selectedName
                 Task {

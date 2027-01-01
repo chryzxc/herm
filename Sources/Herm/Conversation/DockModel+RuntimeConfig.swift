@@ -5,6 +5,21 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
 
+/// Hermes answers `model.options` from its cache and fetches missing or old provider lists in the
+/// background without announcing when they arrive, so every model list is read again shortly after.
+enum ModelCatalogReread {
+    // ponytail: fixed delays; a provider slower than this appears on the next load.
+    static let delays: [Duration] = [.seconds(3), .seconds(10)]
+
+    @MainActor
+    static func run(after delays: [Duration] = delays, _ read: () async -> Void) async {
+        for delay in delays {
+            do { try await Task.sleep(for: delay) } catch { return }
+            await read()
+        }
+    }
+}
+
 extension DockModel {
     func dateValue(_ value: Any?) -> Date? {
         guard let number = value as? NSNumber else { return nil }
@@ -58,6 +73,7 @@ extension DockModel {
     }
 
     func invalidateRuntimeModelOptionsRefresh(keepingCatalog: Bool = false) {
+        modelCatalogRereadTask?.cancel()
         runtimeModelOptionsTask?.cancel()
         runtimeModelOptionsTask = nil
         runtimeModelOptionsRequestKey = nil
@@ -67,18 +83,24 @@ extension DockModel {
         runtimeModelOptionsError = nil
     }
 
+    /// The bot a new chat will be created with; the selected scope when no new chat is open.
+    var draftProfileID: String? {
+        sessionID == nil && newSessionCreationAuthorized ? sessionProfileID ?? profileScopeID : profileScopeID
+    }
+
     /// `keepingCatalog` keeps the effort choices available while refreshing after a model switch.
     func refreshRuntimeModelOptions(
         sessionID: String? = nil, keepingCatalog: Bool = false, afterConfirmedResume: Bool = false
     ) {
         guard sessionID == nil || sessionActionsReady || afterConfirmedResume else { return }
         let resumeGeneration = sessionResumeGeneration
-        let profile = sessionID == nil ? profileScopeID : (sessionProfileID ?? profileScopeID)
+        let profile = sessionID == nil ? draftProfileID : (sessionProfileID ?? profileScopeID)
         if let request = runtimeModelOptionsRequestKey,
             request.sessionID == sessionID, request.profileID == profile, request.generation == resumeGeneration
         {
             return
         }
+        modelCatalogRereadTask?.cancel()
         runtimeModelOptionsTask?.cancel()
         runtimeModelOptionsRequestKey = (sessionID, profile, resumeGeneration)
         runtimeModelOptionsRefreshGeneration += 1
@@ -102,7 +124,7 @@ extension DockModel {
                     HermesFeatureIDs.ID.modelOptions.rawValue, params: params)
                 guard generation == runtimeModelOptionsRefreshGeneration,
                     resumeGeneration == sessionResumeGeneration,
-                    profile == (sessionID == nil ? profileScopeID : (sessionProfileID ?? profileScopeID)),
+                    profile == (sessionID == nil ? draftProfileID : (sessionProfileID ?? profileScopeID)),
                     sessionID == nil || sessionID == self.sessionID
                 else {
                     return
@@ -115,9 +137,11 @@ extension DockModel {
                 {
                     defaultModelOptionID = HermesModelOption(provider: provider, model: model).id
                 }
+                var droppedPick: (id: String, value: String?)?
                 if sessionID == nil, self.sessionID == nil, let selected = sessionModelOptionID,
                     !runtimeModelOptions.contains(where: { $0.id == selected })
                 {
+                    droppedPick = (selected, sessionModelValue)
                     sessionModelOptionID = nil
                     sessionModelValue = nil
                 }
@@ -136,15 +160,47 @@ extension DockModel {
                     sessionReasoningWire = nil
                     sessionModelValue = model
                 }
+                rereadModelCatalog(params: params, generation: generation, droppedPick: droppedPick)
             } catch {
                 guard generation == runtimeModelOptionsRefreshGeneration,
                     resumeGeneration == sessionResumeGeneration,
-                    profile == (sessionID == nil ? profileScopeID : (sessionProfileID ?? profileScopeID)),
+                    profile == (sessionID == nil ? draftProfileID : (sessionProfileID ?? profileScopeID)),
                     sessionID == nil || sessionID == self.sessionID
                 else {
                     return
                 }
                 runtimeModelOptionsError = "Hermes could not load its model catalog."
+            }
+        }
+    }
+
+    /// Picks up models Hermes was still fetching when it answered the first request. Failures keep the
+    /// shown list. Only the catalog changes, so a model switch made meanwhile is never overwritten.
+    private func rereadModelCatalog(
+        params: [String: Any], generation: Int, droppedPick: (id: String, value: String?)?
+    ) {
+        let resumeGeneration = sessionResumeGeneration
+        let owner = params["session_id"] as? String
+        let profile = sessionProfileID ?? profileScopeID
+        modelCatalogRereadTask = Task { [weak self, delays = modelCatalogRereadDelays] in
+            await ModelCatalogReread.run(after: delays) {
+                guard let client = self?.sessionRPCClient,
+                    let result = try? await client.request(
+                        HermesFeatureIDs.ID.modelOptions.rawValue, params: params),
+                    let self, !Task.isCancelled, generation == self.runtimeModelOptionsRefreshGeneration,
+                    resumeGeneration == self.sessionResumeGeneration, owner == nil || owner == self.sessionID,
+                    profile == self.sessionProfileID ?? self.profileScopeID,
+                    let options = try? Self.runtimeModelOptions(from: result), !options.isEmpty
+                else { return }
+                if options != self.runtimeModelOptions { self.runtimeModelOptions = options }
+                self.effortCatalog = HermesEffortCatalog(result: result)
+                // A saved pick missing from the partial first list comes back unless another was chosen.
+                if let droppedPick, self.sessionID == nil, self.sessionModelOptionID == nil,
+                    options.contains(where: { $0.id == droppedPick.id })
+                {
+                    self.sessionModelOptionID = droppedPick.id
+                    self.sessionModelValue = droppedPick.value
+                }
             }
         }
     }
@@ -286,7 +342,7 @@ extension DockModel {
             // No session yet: hold the pick until createAuthorizedSession.
             sessionModelOptionID = option.id
             sessionModelValue = option.displayName
-            rememberComposerSelection(modelID: option.id, profileID: profileScopeID)
+            rememberComposerSelection(modelID: option.id, profileID: draftProfileID)
             return
         }
         guard !isUpdatingSessionModel, !isUpdatingSessionReasoning else { return }
@@ -390,7 +446,7 @@ extension DockModel {
     func updateDefaultReasoning(_ variant: HermesReasoningVariant) {
         draftReasoningVariant = variant
         rememberComposerSelection(
-            modelID: sessionModelOptionID ?? defaultModelOptionID, reasoning: variant, profileID: profileScopeID)
+            modelID: sessionModelOptionID ?? defaultModelOptionID, reasoning: variant, profileID: draftProfileID)
     }
 
     /// Settings writes Hermes' global thinking default (`agent.reasoning_effort`).
