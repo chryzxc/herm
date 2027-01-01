@@ -30,7 +30,10 @@ struct ConversationPageReadiness {
         guard viewportHeight > 0, consumed >= 0, limit > 0 else { return limit }
         var height: CGFloat = 0
         for offset in 0..<limit where bodyHeights.indices.contains(consumed + offset) {
-            height += bodyHeights[consumed + offset]
+            let estimate = bodyHeights[consumed + offset]
+            // A rich reply without a measurement gets its own layout pass.
+            if estimate.isInfinite { return max(1, offset) }
+            height += estimate
             if height >= viewportHeight { return offset + 1 }
         }
         return limit
@@ -59,6 +62,15 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         didSet { controller.isLandingHistoryPage = pendingPage?.isHistoryReveal == true }
     }
     private(set) var rowViewports: [MessageNavigatorViewport] = []
+    private var rowContext: NativeMarkdownDocumentContainerView.MeasurementContext?
+    private var recentHeights: [UUID: (revision: Int, height: CGFloat)] = [:]
+
+    func measuredHeight(for message: ChatMessage) -> CGFloat? {
+        guard let saved = recentHeights[message.id], saved.revision == message.contentRevision,
+            rowContext == controller.markdownMeasurementContext
+        else { return nil }
+        return saved.height
+    }
     let controller: ConversationScrollController
     let presentation = ConversationScrollPresentationState()
     let performance = ConversationPerformanceMonitor()
@@ -176,6 +188,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         countedMessagesRevision = nil
         consumedPrependGeneration = 0
         rowViewports = []
+        recentHeights.removeAll()
         compactsWhenSettled = false
         checksOpeningCoverage = false
         presentation.reset()
@@ -293,6 +306,13 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     }
 
     private func setRange(_ range: Range<Int>) {
+        // Remember evicted rows only, not every live layout or wheel event.
+        if recentHeights.count >= 4 * ConversationMessageWindow.pageSize { recentHeights.removeAll() }
+        for row in rowViewports where !range.contains(row.index) && row.maxY > row.minY {
+            if let revision = row.contentRevision {
+                recentHeights[row.target.messageID] = (revision, row.maxY - row.minY)
+            }
+        }
         generation &+= 1
         mountedRange = range
         // Narrowing or expanding the opening window invalidates its previous reveal timeout.
@@ -553,6 +573,11 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             }
         }
         onAcceptedLayout(layout.sessionID)
+        let context = controller.markdownMeasurementContext
+        if rowContext != context {
+            recentHeights.removeAll()
+            rowContext = context
+        }
         rowViewports = layout.rows
         laidOutGeneration = layout.generation
         if runNavigationIfAttached() { return }

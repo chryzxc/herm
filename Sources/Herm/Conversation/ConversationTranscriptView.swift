@@ -283,7 +283,7 @@ struct ConversationTranscriptView: View, Equatable {
                             reviewHistory: reviewAction(snapshot),
                             onSelect: { jumpToMessage($0, proxy: proxy) }
                         )
-                        .popover(item: $historyReview) { review in
+                        .dockPopover(item: $historyReview) { review in
                             historyPanel(review, proxy: proxy)
                         }
                         .onChange(of: snapshot.layoutSessionID) { _, _ in historyReview = nil }
@@ -662,7 +662,7 @@ struct ConversationTranscriptView: View, Equatable {
             )
             .equatable()
             .generativeUIMessage(model: model, message: message)
-            .contextMenu {
+            .dockContextMenu {
                 if !snapshot.isPreview && message.role == .user && chapters.groups[message.id] == nil
                     && snapshot.context.streamingID == nil && !model.isSending
                 {

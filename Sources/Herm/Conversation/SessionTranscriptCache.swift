@@ -72,6 +72,7 @@ final class SessionTranscriptCache {
     private let maximumEntries = 8
     private let maximumCost = 16 * 1024 * 1024
     private var entries: [String: Entry] = [:]
+    private var rejected: [String: Activity] = [:]
     private var order: [String] = []
     private var totalCost = 0
     private struct PageKey: Hashable {
@@ -117,6 +118,7 @@ final class SessionTranscriptCache {
     func warmFirstPage(path: String, client: HermesRPCClientProtocol) async throws -> [String: Any] {
         let key = PageKey(client: ObjectIdentifier(client), path: path)
         if let pending = warmingPages[key] {
+            HermPerformanceRecorder.mark("preload.shared")
             pending.readers += 1
             defer { releasePage(pending, for: key) }
             let value = try await pending.task.value.value
@@ -140,7 +142,10 @@ final class SessionTranscriptCache {
             defer { releasePage(pending, for: key) }
             do {
                 let value = try await pending.task.value.value
-                if !pending.invalidated { return value }
+                if !pending.invalidated {
+                    HermPerformanceRecorder.mark("preload.reused")
+                    return value
+                }
             } catch {
                 try Task.checkCancellation()
                 // A failed speculative request must not prevent a foreground retry.
@@ -191,6 +196,7 @@ final class SessionTranscriptCache {
 
     func openingValue(for key: String, botSource: BotPreviewSource) -> SessionTranscriptPreview? {
         guard let preview = value(for: key), let entry = entries[key] else { return nil }
+        if preview.isPreloaded { HermPerformanceRecorder.mark("preload.opened") }
         return entry.botSource == botSource ? entry.botPreview ?? preview : preview
     }
 
@@ -303,6 +309,13 @@ final class SessionTranscriptCache {
     }
 
     func needsPreload(_ session: HermesSession, for key: String) -> Bool {
+        if let last = rejected[key], last.updated == session.lastUpdatedAt, last.count == session.messageCount,
+            last.working == session.isWorking, last.unread == session.hasUnreadUpdate,
+            last.fetched.duration(to: .now) < .seconds(session.isWorking ? 5 : 60)
+        {
+            HermPerformanceRecorder.mark("preload.suppressed")
+            return false
+        }
         guard let entry = entries[key] else {
             return hasPreloadCapacity || (entries.count >= maximumEntries && replacement(for: session) != nil)
         }
@@ -375,10 +388,21 @@ final class SessionTranscriptCache {
         replacing expectedID: UUID?
     ) {
         let previous = entries[key]
-        guard previous?.id == expectedID, !restored.messages.isEmpty,
+        guard previous?.id == expectedID else { return }
+        guard !restored.messages.isEmpty,
             let entry = refreshedEntry(
                 restored, references: references, previous: previous?.preview, readCoverage: readCoverage)
-        else { return }
+        else {
+            // Never suppress foreground reads, transport retries or a newer revision.
+            if rejected.count >= maximumEntries * 4,
+                let oldest = rejected.min(by: { $0.value.fetched < $1.value.fetched })
+            {
+                rejected[oldest.key] = nil
+            }
+            rejected[key] = Activity(session)
+            HermPerformanceRecorder.mark("preload.rejected")
+            return
+        }
         entry.activity = Activity(session)
         if let previous, !catchesUp(entry.preview, to: previous.preview) {
             previous.activity = entry.activity
@@ -393,6 +417,8 @@ final class SessionTranscriptCache {
         guard totalCost - (entries[victim]?.cost ?? 0) + entry.cost <= maximumCost else { return }
         remove(victim)
         insert(entry, for: key)
+        HermPerformanceRecorder.mark("preload.admitted")
+        HermPerformanceRecorder.mark("preload.previewBytes", count: entry.cost)
     }
 
     private func makeEntry(
@@ -424,6 +450,7 @@ final class SessionTranscriptCache {
     }
 
     private func insert(_ entry: Entry, for key: String) {
+        rejected[key] = nil
         entries[key] = entry
         order.append(key)
         totalCost += entry.cost
@@ -434,6 +461,7 @@ final class SessionTranscriptCache {
     }
 
     func remove(_ key: String) {
+        rejected[key] = nil
         if let entry = entries.removeValue(forKey: key) {
             entry.botWork?.cancel()
             totalCost -= entry.cost
@@ -442,6 +470,7 @@ final class SessionTranscriptCache {
     }
 
     func removeAll() {
+        rejected.removeAll()
         preloadTokens.removeAll()
         for flight in warmingPages.values { flight.invalidated = true }
         warmingPages.removeAll()

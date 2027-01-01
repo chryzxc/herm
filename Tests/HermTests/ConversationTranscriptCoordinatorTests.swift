@@ -5,6 +5,13 @@ import Testing
 
 @MainActor
 struct ConversationTranscriptCoordinatorTests {
+    @Test func historyDoesNotMountAnUnmeasuredRichReplyAlongsideOtherRows() {
+        let page = ConversationPageReadiness(count: 4, preparedPage: nil, bodyHeights: [40, .infinity, 0, 30])
+        #expect(page.mountCount(available: 4, consumed: 0, viewportHeight: 600) == 1)
+        #expect(page.mountCount(available: 3, consumed: 1, viewportHeight: 600) == 1)
+        #expect(page.mountCount(available: 2, consumed: 2, viewportHeight: 600) == 2)
+    }
+
     @Test func historyMountsThroughTheFirstScreenOfMeasuredContent() {
         let ready = ConversationPageReadiness(count: 6, preparedPage: nil, bodyHeights: [0, 4_000, 0, 0, 0, 0])
         #expect(ready.mountCount(available: 6, consumed: 0, viewportHeight: 600) == 2)
@@ -178,6 +185,13 @@ struct ConversationTranscriptCoordinatorTests {
         messages[29] = ChatMessage(id: messages[29].id, role: .hermes, text: "Edited reply")
         open("one")
         #expect(coordinator.mountedRange == initial)
+        measureRows(height: 850)
+        coordinator.jump(to: 0)
+        #expect(coordinator.measuredHeight(for: messages[29]) == 850)
+        let edited = ChatMessage(id: messages[29].id, role: .hermes, text: "New body")
+        #expect(coordinator.measuredHeight(for: edited) == nil)
+        open("two")
+        #expect(coordinator.measuredHeight(for: messages[29]) == nil)
     }
 
     @Test func partialHistoryRetainsItsRequestAcrossLayoutAndReversalCancelsIt() async throws {

@@ -355,7 +355,7 @@ final class ConversationTranscriptSource: ObservableObject {
                     || snapshot.rows.contains(where: { !$0.message.activity.isEmpty })
             {
                 // Worker progress can wait for the reader to stop scrolling.
-                workerRefreshHold.run { [weak self] in
+                workerRefreshHold.run(in: coordinator.controller.clipView?.window) { [weak self] in
                     guard let self, hasVisibleWorkerChanges else { return }
                     scheduleRefresh()
                 }
@@ -625,7 +625,11 @@ final class ConversationTranscriptSource: ObservableObject {
         let count = ordered.prefix(ready.count).prefix { mountedRows.isPrepared(at: $0) }.count
         return .init(
             count: count, preparedPage: ready.page,
-            bodyHeights: ids.prefix(count).map(markdownPrefetch.preparedBodyHeight))
+            bodyHeights: ordered.prefix(count).map { index in
+                let message = current[index]
+                let height = markdownPrefetch.preparedBodyHeight(for: message.id)
+                return height.isInfinite ? coordinator.measuredHeight(for: message) ?? height : height
+            })
     }
 
     private static func makeSnapshot(

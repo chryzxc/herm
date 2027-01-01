@@ -58,6 +58,23 @@ private final class PreloadingRegressionRPC: HermesRPCClientProtocol {
 
 @MainActor
 struct SessionPreloadingRegressionTests {
+    @Test func emptyPreloadWaitsForAChangedRevisionOrInvalidation() {
+        let cache = SessionTranscriptCache()
+        func session(_ count: Int) -> HermesSession {
+            HermesSession(
+                id: "chat", profileID: "one", title: "Chat", preview: "", startedAt: nil,
+                messageCount: count, source: "test", isWorking: false)
+        }
+        cache.preload(
+            RestoredTranscript(messages: [], rowIDs: [:]), references: [:], for: "chat",
+            readCoverage: nil, session: session(2), replacing: nil)
+        #expect(!cache.needsPreload(session(2), for: "chat"))
+        #expect(!cache.contains("chat"))
+        #expect(cache.needsPreload(session(3), for: "chat"))
+        cache.remove("chat")
+        #expect(cache.needsPreload(session(2), for: "chat"))
+    }
+
     @Test func runningChatPreemptsIdlePreloadsAndRefreshesOnCompletion() async throws {
         let suite = "SessionPreloadingRegressionTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

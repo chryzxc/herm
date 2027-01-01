@@ -239,6 +239,7 @@ extension DockModel {
                     offset: 0, inlineImages: !refreshing)
             else { continue }
             attempted += 1
+            HermPerformanceRecorder.mark("preload.attempted")
             do {
                 let token = sessionTranscriptCache.beginPreload(for: key)
                 defer { sessionTranscriptCache.endPreload(token, for: key) }
@@ -255,9 +256,12 @@ extension DockModel {
                 }
                 guard await DockScrollActivity.waitForInputIdle(), profileScopeID == scope else { return }
                 let previewRows = Array(page.rows.suffix(TranscriptHistoryPaging.pageRowLimit))
+                let started = DispatchTime.now().uptimeNanoseconds
                 let rows = await Self.projectStoredRowsOffMain(previewRows, priority: .utility)
                 let (restored, references) = await Self.parseMessagesOffMain(
                     rows, defaultBotProfileID: nil, defaultBotDisplayName: nil, priority: .utility)
+                HermPerformanceRecorder.recordWork(
+                    "preload.parse", milliseconds: Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
                 guard await sessionTranscriptCache.waitForBackgroundReadWindow(),
                     !Task.isCancelled, !hasShutDown, profileScopeID == scope, key != transcriptPresentationID,
                     sessionTranscriptCache.isCurrentPreload(token, for: key)

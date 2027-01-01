@@ -71,6 +71,7 @@ final class ConversationMarkdownPrefetch {
     private var warmQueue: [WarmJob] = []
     private var generation: UInt64 = 0
     private var inputsByMessage: [UUID: [Input]] = [:]
+    private var richMessages = Set<UUID>()
     private var pendingMessages: Set<UUID> = []
     private var requestedMessageIDs: Set<UUID> = []
     private var requestedOrder: [UUID] = []
@@ -297,6 +298,7 @@ final class ConversationMarkdownPrefetch {
         warmWait = nil
         warmQueue.removeAll()
         inputsByMessage.removeAll()
+        richMessages.removeAll()
         pendingMessages.removeAll()
         cancelRequest()
         activeController = nil
@@ -338,23 +340,21 @@ final class ConversationMarkdownPrefetch {
         }
         pendingMessages = Set(candidates.map(\.messageID))
         task = Task.detached(priority: .utility) { [weak self] in
-            var segmented: [(Candidate, [String])] = []
+            var segmented: [(Candidate, [String]?)] = []
             for candidate in candidates {
                 guard !Task.isCancelled else { return }
+                if RichDocument.mentionsSurface(candidate.source) {
+                    segmented.append((candidate, nil))
+                    continue
+                }
                 let segments = ChatMediaSegment.prepared(
                     messageID: candidate.messageID, revision: candidate.revision, text: candidate.source,
                     activity: candidate.activity)
-                let sources: [String]
-                if RichDocument.mentionsSurface(candidate.source) {
-                    sources = []
-                } else {
-                    sources = segments.compactMap { segment in
-                        guard case .markdown(let text) = segment else { return nil }
-                        // Match ConversationReplyBody exactly. Indentation and
-                        // trailing spaces are part of the native layout key.
-                        let source = text.trimmingCharacters(in: .newlines)
-                        return source.isEmpty ? nil : source
-                    }
+                let sources = segments.compactMap { segment -> String? in
+                    guard case .markdown(let text) = segment else { return nil }
+                    // Preserve indentation and trailing spaces in the native layout key.
+                    let source = text.trimmingCharacters(in: .newlines)
+                    return source.isEmpty ? nil : source
                 }
                 segmented.append((candidate, sources))
             }
@@ -365,6 +365,10 @@ final class ConversationMarkdownPrefetch {
                 for (candidate, sources) in preparedSegments {
                     defer { self.pendingMessages.remove(candidate.messageID) }
                     guard isCurrent(candidate.messageID, candidate.revision) else { continue }
+                    guard let sources else {
+                        self.richMessages.insert(candidate.messageID)
+                        continue
+                    }
                     for source in sources {
                         let key = MarkdownMessageView.renderKey(for: source)
                         let input = Input(
@@ -600,7 +604,8 @@ final class ConversationMarkdownPrefetch {
 
     /// Only completed native segments have exact frames. Other parts of the row add height.
     func preparedBodyHeight(for messageID: UUID) -> CGFloat {
-        (inputsByMessage[messageID] ?? []).reduce(0) { height, input in
+        if richMessages.contains(messageID) { return .infinity }
+        return (inputsByMessage[messageID] ?? []).reduce(0) { height, input in
             height + (requestedLayouts[input.key]?.frames.last?.maxY ?? 0)
         }
     }

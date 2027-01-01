@@ -36,6 +36,17 @@ struct ConversationTranscriptStack: Layout {
             y += size.height
         }
     }
+
+    // Nothing aligns to a row inside the transcript. The default asks every row for its guides.
+    func explicitAlignment(
+        of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews,
+        cache: inout Cache
+    ) -> CGFloat? { nil }
+
+    func explicitAlignment(
+        of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews,
+        cache: inout Cache
+    ) -> CGFloat? { nil }
 }
 
 private enum ConversationRowCoordinateSpace: Hashable {
