@@ -59,6 +59,8 @@ private struct GatewayBranch: View {
         if model.isBotModeLoaded {
             let names = model.botMode.$inventory.map { $0.bots.map(\.name) }.removeDuplicates().dropFirst()
             changes.append(names.map { _ in () }.eraseToAnyPublisher())
+            let avatars = model.botMode.$avatarImages.removeDuplicates().dropFirst()
+            changes.append(avatars.map { _ in () }.eraseToAnyPublisher())
         }
         if let chat = control.conversationModel {
             changes += [
@@ -129,7 +131,9 @@ private struct GatewayBranch: View {
         }
         return VStack(alignment: .leading, spacing: 5) {
             GatewayHealthSummary(
-                health: health, agents: model.isBotModeLoaded ? model.botMode.bots.map(\.name) : nil,
+                health: health,
+                agents: model.isBotModeLoaded
+                    ? model.botMode.bots.map { .init(bot: $0, imageData: model.botMode.avatarImages[$0.id]) } : nil,
                 processOwner: processOwner, processStates: control.processes.map(\.state))
             if active.isEmpty { Text("No active sessions reported.") }
             ForEach(active, id: \.scopedID) { session in

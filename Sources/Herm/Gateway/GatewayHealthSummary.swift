@@ -30,7 +30,7 @@ struct GatewayHealthSummary: View {
     }
 
     let health: Health
-    let agents: [String]?
+    let agents: [BotAvatarSource]?
     let processOwner: String?
     let processStates: [String]
 
@@ -40,7 +40,22 @@ struct GatewayHealthSummary: View {
                 Text("Last known activity. Delivery not verified.")
             }
             if let agents {
-                Text(agents.isEmpty ? "No bots reported." : "Bots: " + agents.joined(separator: ", "))
+                if agents.isEmpty {
+                    Text("No bots reported.")
+                } else {
+                    DockChipFlow {
+                        ForEach(agents, id: \.bot.id) { agent in
+                            HStack(spacing: DockSpacing.micro) {
+                                BotAvatarView(bot: agent.bot, imageData: agent.imageData, size: 18, animated: false)
+                                    .accessibilityHidden(true)
+                                Text(agent.bot.name).lineLimit(1)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Bots")
+                }
             } else {
                 Text("Bot inventory unavailable.").foregroundStyle(Color.dockSecondaryText)
             }

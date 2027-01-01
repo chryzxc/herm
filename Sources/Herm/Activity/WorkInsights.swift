@@ -65,47 +65,7 @@ struct WorkInsights: View {
         DisclosureGroup("Project trends", isExpanded: $expanded) {
             if expanded {
                 let _ = presentationRevision
-                let projects = control.projects.filter(\.isRenderableProject)
-                let project = projects.first { $0.id == projectID }
-                VStack(alignment: .leading, spacing: 6) {
-                    Picker("Project", selection: $projectID) {
-                        Text("All projects").tag(String?.none)
-                        ForEach(projects) { Text($0.name).tag(Optional($0.id)) }
-                    }
-                    if projectID != nil && project == nil {
-                        Text("Project no longer available.")
-                    } else {
-                        Text("\(control.dockModel?.gatewaySettings.name ?? "Current gateway") · Loaded dates only")
-                        Text(
-                            project == nil
-                                ? "Usage is reported by day. Missing readings are unknown."
-                                : "Only linked chats and completed tasks. Token usage isn’t attributed to projects."
-                        )
-                        .foregroundStyle(Color.dockMetadataText)
-                        let sessions = range.sessions.filter { session in
-                            guard let project else { return true }
-                            guard session.profileID == control.projectProfileID else { return false }
-                            return project.sessionIDs.contains(session.id)
-                                || control.projectIDBySessionID[session.id] == project.id
-                        }
-                        let tasks = range.tasks.filter { project == nil || $0.projectID == project?.id }
-                        let chats = counts(sessions.compactMap(\.updatedAt))
-                        let done = counts(tasks.compactMap(\.completedAt))
-                        ForEach(range.points) { point in
-                            let usage = control.workCalendar?.day(point.date)?.usage
-                            let tokens = usage.map { "\($0.inputTokens + $0.outputTokens) tokens" } ?? "Usage unknown"
-                            HStack {
-                                Button(point.date.formatted(date: .abbreviated, time: .omitted)) { select(point.date) }
-                                    .buttonStyle(.dockLink)
-                                Spacer()
-                                Text(
-                                    "\(chats[point.date, default: 0]) chats · \(done[point.date, default: 0]) tasks done"
-                                )
-                                if project == nil { Text(tokens) }
-                            }.monospacedDigit()
-                        }
-                    }
-                }.dockPadding(.top, 8)
+                trends
                     .onReceive(
                         Publishers.MergeMany(
                             DockModel.changed(control.$projects), DockModel.changed(control.$projectProfileID),
@@ -113,10 +73,133 @@ struct WorkInsights: View {
                         )
                     ) { presentationRevision &+= 1 }
             }
-        }.disclosureGroupStyle(DockDisclosureGroupStyle()).dockFont(.body)
+        }.disclosureGroupStyle(DockDisclosureGroupStyle(indentsContent: false)).dockFont(.body)
+    }
+
+    private var trends: some View {
+        let projects = control.projects.filter(\.isRenderableProject)
+        let project = projects.first { $0.id == projectID }
+        let titles = Self.shortNames(projects.map(\.name))
+        return VStack(alignment: .leading, spacing: DockSpacing.control) {
+            HStack(spacing: DockSpacing.group) {
+                DockMenuPicker(
+                    title: project.flatMap { titles[$0.name] } ?? (projectID == nil ? "All projects" : "Unavailable"),
+                    selection: $projectID, leading: AnyView(DockIcon(.folder, size: 14, color: .dockSecondaryText)),
+                    maxTitleWidth: 220
+                ) {
+                    DockMenuOption("All projects", value: String?.none)
+                    ForEach(projects) { item in
+                        let title = titles[item.name] ?? item.name
+                        DockMenuOption(title, value: Optional(item.id), detail: title == item.name ? nil : item.name)
+                    }
+                }
+                .accessibilityLabel("Project").help(project?.name ?? "Choose a project")
+                Spacer(minLength: 0)
+                Text("\(control.dockModel?.gatewaySettings.name ?? "Current gateway") · Loaded dates only")
+                    .dockFont(.metadata).foregroundStyle(Color.dockMetadataText).lineLimit(1)
+            }
+            if projectID != nil && project == nil {
+                Text("Project no longer available.").foregroundStyle(Color.dockSecondaryText)
+            } else {
+                days(project)
+                Text(
+                    project == nil
+                        ? "Usage is reported by day. Missing readings are unknown."
+                        : "Only linked chats and completed tasks. Token usage isn’t attributed to projects."
+                )
+                .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }.dockPadding(.top, DockSpacing.control)
+    }
+
+    private func days(_ project: ProjectSummary?) -> some View {
+        let sessions = range.sessions.filter { session in
+            guard let project else { return true }
+            guard session.profileID == control.projectProfileID else { return false }
+            return project.sessionIDs.contains(session.id)
+                || control.projectIDBySessionID[session.id] == project.id
+        }
+        let chats = counts(sessions.compactMap(\.updatedAt))
+        let done = counts(
+            range.tasks.filter { project == nil || $0.projectID == project?.id }.compactMap(\.completedAt))
+        let peak = range.points.map { chats[$0.date, default: 0] + done[$0.date, default: 0] }.max() ?? 0
+        return VStack(spacing: 0) {
+            ForEach(range.points) { point in
+                let usage = control.workCalendar?.day(point.date)?.usage
+                WorkInsightDay(
+                    date: point.date, chats: chats[point.date, default: 0], done: done[point.date, default: 0],
+                    peak: peak,
+                    usage: project == nil
+                        ? usage.map {
+                            "\(($0.inputTokens + $0.outputTokens).formatted(.number.notation(.compactName))) tokens"
+                        }
+                            ?? "Usage unknown" : nil
+                ) { select(point.date) }
+            }
+        }
     }
 
     private func counts(_ dates: [Date]) -> [Date: Int] {
         Dictionary(grouping: dates) { Calendar.current.startOfDay(for: $0) }.mapValues(\.count)
+    }
+
+    /// Names a project by its folder when Hermes reports a full path. Folders that share a name keep their parent.
+    nonisolated static func shortNames(_ names: [String]) -> [String: String] {
+        func tail(_ name: String, _ count: Int) -> String {
+            guard name.hasPrefix("/") || name.hasPrefix("~") else { return name }
+            let parts = name.split(separator: "/").suffix(count)
+            return parts.isEmpty ? name : parts.joined(separator: "/")
+        }
+        let unique = Set(names)
+        let uses = Dictionary(grouping: unique) { tail($0, 1) }.mapValues(\.count)
+        let parents = Dictionary(grouping: unique) { tail($0, 2) }.mapValues(\.count)
+        return Dictionary(
+            uniqueKeysWithValues: unique.map { name in
+                let short = tail(name, 1)
+                if uses[short] == 1 { return (name, short) }
+                let longer = tail(name, 2)
+                return (name, parents[longer] == 1 ? longer : name)
+            })
+    }
+}
+
+/// One day: how much happened, against the busiest day shown. Selecting it opens that day.
+private struct WorkInsightDay: View {
+    let date: Date
+    let chats: Int
+    let done: Int
+    let peak: Int
+    let usage: String?
+    let open: () -> Void
+
+    private var summary: String {
+        if chats + done == 0 { return "No activity" }
+        return "\(chats) \(chats == 1 ? "chat" : "chats") · \(done) done"
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: DockSpacing.group) {
+                Text(date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                    .frame(width: 92, alignment: .leading)
+                DockProgressBar(fraction: peak > 0 ? Double(chats + done) / Double(peak) : 0, tint: .dockAccent)
+                    .accessibilityHidden(true)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(summary)
+                        .foregroundStyle(chats + done == 0 ? Color.dockMetadataText : Color.dockPrimaryText)
+                    if let usage { Text(usage).dockFont(.metadata).foregroundStyle(Color.dockMetadataText) }
+                }
+                .frame(width: 128, alignment: .trailing)
+                DockIcon(.caretRight, size: 10, color: .dockMetadataText)
+            }
+            .lineLimit(1).monospacedDigit()
+            .dockHoverInset()
+        }
+        .buttonStyle(.dockHover)
+        .dockEdgeAligned()
+        .help("Open this day")
+        .accessibilityElement(children: .combine)
+        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
     }
 }
