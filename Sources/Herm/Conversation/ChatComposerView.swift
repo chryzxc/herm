@@ -923,8 +923,6 @@ struct ChatComposerView: View {
         .disabled(!model.sessionActionsReady)
         .dockFont(.control)
         .foregroundStyle(Color.dockSecondaryText)
-        .dockPadding(.horizontal, 8)
-        .frame(height: 28)
         .background(
             DockThemeShape(cornerRadius: DockLayout.controlRadius)
                 .dockControlFace(DockSkinPresentation.current.composerControlFill)

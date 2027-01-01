@@ -199,6 +199,9 @@ struct ModelPickerView: View {
                 }
                 DockIcon(.caretDown, size: 10, color: Color.dockMetadataText)
             }
+            // Inside the label, so the hover fill and hit area cover the whole chip.
+            .dockPadding(.horizontal, DockSpacing.control)
+            .frame(height: 28)
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
