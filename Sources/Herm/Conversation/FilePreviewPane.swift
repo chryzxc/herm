@@ -9,6 +9,8 @@ struct FilePreviewZoom {
 
     mutating func increase() { scale = min(Self.maximum, scale * 2) }
     mutating func decrease() { scale = max(Self.minimum, scale / 2) }
+    /// Double-click: enlarge, or return to fit from any enlarged scale.
+    mutating func toggle() { scale = scale > 1 ? 1 : 2 }
 
     static func fittedSize(image: CGSize, viewport: CGSize, scale: CGFloat) -> CGSize {
         guard image.width > 0, image.height > 0 else { return .zero }
@@ -17,9 +19,96 @@ struct FilePreviewZoom {
     }
 }
 
+/// Covers an image inside a scroll view: drag to pan, double-click to zoom at the pointer.
+/// Trackpad scrolling still goes to the scroll view itself.
+struct ImagePanSurface: NSViewRepresentable {
+    let onDoubleClick: () -> Void
+
+    func makeNSView(context: Context) -> ImagePanView { ImagePanView() }
+    func updateNSView(_ view: ImagePanView, context: Context) { view.onDoubleClick = onDoubleClick }
+}
+
+final class ImagePanView: NSView {
+    var onDoubleClick: () -> Void = {}
+    private var drag: (pointer: NSPoint, origin: NSPoint)?
+    /// The clicked spot as a fraction of the image, and where it sat in the viewport.
+    private var zoomAnchor: (fraction: CGPoint, inViewport: CGPoint)?
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    private var canPan: Bool {
+        guard let scroll = enclosingScrollView, let document = scroll.documentView else { return false }
+        let viewport = scroll.contentView.bounds.size
+        return document.frame.width > viewport.width + 1 || document.frame.height > viewport.height + 1
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let clip = enclosingScrollView?.contentView else { return }
+        if event.clickCount == 2, bounds.width > 0, bounds.height > 0 {
+            drag = nil
+            let point = convert(event.locationInWindow, from: nil)
+            let inClip = convert(point, to: clip)
+            zoomAnchor = (
+                CGPoint(x: point.x / bounds.width, y: point.y / bounds.height),
+                CGPoint(x: inClip.x - clip.bounds.minX, y: inClip.y - clip.bounds.minY)
+            )
+            onDoubleClick()
+        } else if canPan {
+            drag = (event.locationInWindow, clip.bounds.origin)
+            NSCursor.closedHand.set()
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let drag, let clip = enclosingScrollView?.contentView else { return }
+        let dx = event.locationInWindow.x - drag.pointer.x
+        let dy = event.locationInWindow.y - drag.pointer.y
+        scroll(to: NSPoint(x: drag.origin.x - dx, y: drag.origin.y + (clip.isFlipped ? dy : -dy)))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        drag = nil
+        cursorUpdate(with: event)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        guard changed, zoomAnchor != nil else { return }
+        // The scroll view's content takes its new size in the same layout pass, after this view.
+        DispatchQueue.main.async { [weak self] in self?.restoreZoomAnchor() }
+    }
+
+    private func restoreZoomAnchor() {
+        guard let anchor = zoomAnchor, let clip = enclosingScrollView?.contentView else { return }
+        zoomAnchor = nil
+        let point = convert(
+            CGPoint(x: anchor.fraction.x * bounds.width, y: anchor.fraction.y * bounds.height), to: clip)
+        scroll(to: NSPoint(x: point.x - anchor.inViewport.x, y: point.y - anchor.inViewport.y))
+        (canPan ? NSCursor.openHand : .arrow).set()
+    }
+
+    private func scroll(to origin: NSPoint) {
+        guard let scroll = enclosingScrollView else { return }
+        let clip = scroll.contentView
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(
+            NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func cursorUpdate(with event: NSEvent) { (canPan ? NSCursor.openHand : .arrow).set() }
+}
+
 private struct FilePreviewImage: View {
     let url: URL
-    let scale: CGFloat
+    @Binding var zoom: FilePreviewZoom
     @State private var image: CGImage?
     @State private var failed = false
 
@@ -30,10 +119,11 @@ private struct FilePreviewImage: View {
                     let size = FilePreviewZoom.fittedSize(
                         image: CGSize(width: image.width, height: image.height),
                         viewport: CGSize(width: geometry.size.width - 32, height: geometry.size.height - 32),
-                        scale: scale)
+                        scale: zoom.scale)
                     Image(decorative: image, scale: 1)
                         .resizable()
                         .frame(width: size.width, height: size.height)
+                        .overlay { ImagePanSurface { zoom.toggle() } }
                         .dockPadding(16)
                 } else if failed {
                     VStack {
@@ -355,7 +445,7 @@ struct FilePreviewPane: View {
     @ViewBuilder
     private var bodyContent: some View {
         if kind == .image {
-            FilePreviewImage(url: url, scale: zoom.scale)
+            FilePreviewImage(url: url, zoom: $zoom)
         } else if kind == .quickLook || kind == .pdf {
             FileQuickLook(url: url)
         } else {

@@ -5308,7 +5308,9 @@ missing local files remain unavailable.
 
 Local image attachments open the same session inspector file tab from the image
 and its Open action. The image viewer offers keyboard-accessible zoom controls
-and scrolls in both directions when enlarged.
+and scrolls in both directions when enlarged. Double-clicking the image zooms to
+200% at the pointer, or back to fit when enlarged. Dragging an enlarged image
+pans it, with open- and closed-hand cursors.
 
 Refreshing or recovering a transcript preserves Hermes' saved row order. Locally
 retained prompts use saved timestamps to recover their place, without treating
