@@ -3,6 +3,12 @@ import Foundation
 struct ConversationExcerptPage: Equatable, Sendable {
     let messages: [String]
     let partial: Bool
+
+    /// Splits the "role: text" form sent to the agent into what the picker shows.
+    static func display(_ message: String) -> (author: String, text: String) {
+        guard let separator = message.range(of: ": ") else { return ("Herm", message) }
+        return (message[..<separator.lowerBound] == "user" ? "You" : "Herm", String(message[separator.upperBound...]))
+    }
 }
 
 @MainActor

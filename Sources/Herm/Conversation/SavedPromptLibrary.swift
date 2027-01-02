@@ -12,61 +12,70 @@ struct SavedPromptLibrary: View {
     @State private var playground = false
     @State private var plan = BranchPlan()
     @State private var planError: String?
+    @State private var deleting: QuickDraftRecord?
+    @DockChromeTheme private var theme
     @Environment(\.dismiss) private var dismiss
     private var prompts: [QuickDraftRecord] {
         store.savedPrompts(for: model.profileScopeID)
     }
     var body: some View {
-        DockModal(title: "Saved prompts", width: nil) {
-            HStack {
-                TextField("Name for current draft", text: $name).textFieldStyle(.dockGlass)
-                Button("Save current draft") { save() }.buttonStyle(.dockPrimary)
-                    .disabled(
-                        saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || (model.draft.isEmpty && model.pendingImages.isEmpty && model.pendingPDFURLs.isEmpty
-                                && model.attachedContexts.isEmpty)
-                    )
-            }
-            ScrollView {
-                ForEach(prompts) { record in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(record.savedName ?? "Prompt").dockFont(.body, weight: .semibold)
-                            Spacer()
-                            Button("Copy link") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(LocalPromptLink(id: record.id).value, forType: .string)
-                            }.buttonStyle(.dockSecondary).help("Paste into a Herm composer to preview the text")
-                            Button("Restore") { restore(record) }.buttonStyle(.dockCompact)
-                            Button("Delete") {
-                                store.remove(record)
-                                store.flush()
-                            }.buttonStyle(.dockCompact)
-                        }
-                        Text(
-                            (record.contexts ?? []).reduce(record.text) { value, context in
-                                context.inlineToken.map {
-                                    value.replacingOccurrences(of: $0, with: "[" + context.title + "]")
-                                } ?? value
-                            }
-                        ).dockFont(.body).foregroundStyle(Color.dockSecondaryText).lineLimit(3)
-                        Divider().overlay(Color.dockBorderLight)
-                    }.dockPadding(.vertical, 8)
+        DockModal(title: "Saved prompts", width: nil, contentPadding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: DockSpacing.control) {
+                    TextField(hasDraft ? "Name this draft" : "Write a message first to save it here", text: $name)
+                        .textFieldStyle(.dockGlass)
+                        .disabled(!hasDraft)
+                        .onSubmit { if canSave { save() } }
+                    Button("Save draft") { save() }.buttonStyle(.dockPrimary).disabled(!canSave)
                 }
+                .dockPadding(.horizontal, DockSpacing.page)
+                .dockPadding(.vertical, DockSpacing.section)
+                if let error {
+                    ModalNote(text: error, icon: .warning, tone: .dockWarning)
+                        .dockPadding(.horizontal, DockSpacing.page)
+                        .dockPadding(.bottom, DockSpacing.control)
+                }
+                Color.dockBorderLight.frame(height: DockLayout.hairline)
                 if prompts.isEmpty {
-                    Text("Save a draft to reuse its text and attachments later.").dockFont(.body)
-                        .foregroundStyle(Color.dockSecondaryText)
+                    DockEmptyState(
+                        title: "No saved prompts", detail: "Save a draft to reuse its text and attachments later.",
+                        icon: .bookmark
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(prompts) { row($0) }
+                        }
+                        // With the row's own inset this lines text up with the sheet title.
+                        .dockPadding(DockSpacing.control)
+                    }
                 }
             }
-            if let error { Text(error).dockFont(.body).foregroundStyle(Color.dockWarning) }
         } footer: {
-            Button("Goal tree") { startPlan(decision: false) }.buttonStyle(.dockSecondary)
-            Button("Decision tree") { startPlan(decision: true) }.buttonStyle(.dockSecondary)
+            DockMenu(outlined: true) {
+                Button("Goal tree") { startPlan(decision: false) }
+                Button("Decision tree") { startPlan(decision: true) }
+            } label: {
+                DockMenuLabel("New plan")
+            }
             Button("Prompt playground") { playground = true }.buttonStyle(.dockSecondary)
             Spacer()
-            Button("Close") { dismiss() }.buttonStyle(.dockSecondary)
         }.dockFont(.body).foregroundStyle(Color.dockPrimaryText).frame(width: 560, height: 440)
             .interactiveDismissDisabled(saving).disabled(saving)
+            .dockConfirmation(
+                "Delete “\(deleting?.savedName ?? "Prompt")”?",
+                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                presenting: deleting
+            ) { record in
+                Button("Delete", role: .destructive) {
+                    store.remove(record)
+                    store.flush()
+                }
+                Button("Cancel", role: .cancel) { deleting = nil }
+            } message: { _ in
+                Text("Removes the saved text and its attachments. Links to this prompt stop working.")
+            }
             .dockSheet(isPresented: $playground) {
                 DockModal(
                     title: "Prompt playground", subtitle: "Text only. No attachments, model changes or new runs.",
@@ -104,12 +113,58 @@ struct SavedPromptLibrary: View {
             }
     }
 
+    private var hasDraft: Bool {
+        !model.draft.isEmpty || !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty
+            || !model.attachedContexts.isEmpty
+    }
+
+    private var canSave: Bool {
+        hasDraft && !saving && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func row(_ record: QuickDraftRecord) -> some View {
+        let title = record.savedName ?? "Prompt"
+        let text = record.readableText
+        return HStack(spacing: DockSpacing.group) {
+            VStack(alignment: .leading, spacing: DockSpacing.micro) {
+                HStack(spacing: DockSpacing.tight) {
+                    Text(title).dockFont(.body, weight: .semibold).lineLimit(1)
+                    if !record.files.isEmpty {
+                        Text(record.files.count == 1 ? "1 file" : "\(record.files.count) files").fixedSize().dockPill()
+                    }
+                }
+                if !text.isEmpty {
+                    Text(text).foregroundStyle(Color.dockSecondaryText).lineLimit(2).help(text)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Restore") { restore(record) }
+                .buttonStyle(.dockSecondary)
+                .help("Put this prompt in the composer without sending it")
+                .accessibilityLabel("Restore \(title)")
+            DockMenu {
+                Button("Copy link", icon: .link) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(LocalPromptLink(id: record.id).value, forType: .string)
+                }
+                .help("Paste into a Herm composer to preview the text")
+                Button("Delete…", icon: .trash, role: .destructive) { deleting = record }
+            } label: {
+                DockIconButtonLabel(
+                    icon: .dotsThree, hasBackground: false, size: DockLayout.iconControlSize,
+                    style: DockThemePalette(theme: theme))
+            }
+            .fixedSize()
+            .help("More actions")
+            .accessibilityLabel("More actions for \(title)")
+        }
+        .dockListRow()
+        .dockButtonSize(.compact)
+    }
+
     private var textTemplates: [PromptTemplateText] {
         prompts.compactMap { record in
-            let text = (record.contexts ?? []).reduce(record.text) { result, context in
-                context.inlineToken.map { result.replacingOccurrences(of: $0, with: "[" + context.title + "]") }
-                    ?? result
-            }
+            let text = record.readableText
             guard !text.isEmpty else { return nil }
             return PromptTemplateText(id: record.id, name: record.savedName ?? "Prompt", text: text)
         }
@@ -188,6 +243,15 @@ struct SavedPromptLibrary: View {
     }
 }
 
+extension QuickDraftRecord {
+    /// The saved text with inline context tokens shown as their titles.
+    fileprivate var readableText: String {
+        (contexts ?? []).reduce(text) { value, context in
+            context.inlineToken.map { value.replacingOccurrences(of: $0, with: "[" + context.title + "]") } ?? value
+        }
+    }
+}
+
 extension PromptRun {
     /// Only adjacent chat turns. Never attribute a notice or a teammate delivery to the preceding prompt.
     static func recorded(_ messages: [ChatMessage]) -> [Self] {
@@ -217,10 +281,7 @@ struct LocalPromptPreview: View {
             Text("Insert into \(model.currentSessionTitle ?? "New chat") · \(model.profileScopeID ?? "default")")
                 .dockFont(.body, weight: .medium)
             if let record = store.savedPrompts(for: model.profileScopeID).first(where: { $0.id == link.id }) {
-                let text = (record.contexts ?? []).reduce(record.text) { value, context in
-                    context.inlineToken.map { value.replacingOccurrences(of: $0, with: "[" + context.title + "]") }
-                        ?? value
-                }
+                let text = record.readableText
                 ScrollView { Text(verbatim: text).textSelection(.enabled) }.frame(maxHeight: 220)
                 Text("Text only. Files and context stay detached.").dockFont(.metadata)
                 Button("Insert editable text") {

@@ -59,6 +59,8 @@ struct DockModal<Content: View, Footer: View>: View {
         .frame(width: width)
         .background(DockPaneBackground())
         .dockThemedRoot()
+        // Sheets inherit the presenting pane's environment but have no shell toolbar to clear.
+        .environment(\.dockShellToolbarHeight, 0)
         .onExitCommand { if isEnabled { close() } }
     }
 

@@ -6910,6 +6910,12 @@ Preview discovery is limited to
 Herm terminal process descendants and never opens a server automatically. Desktop
 capture stages one explicit window in a draft, with optional app text off by default.
 Capture failures retain the draft. Saved prompts restore for editing without sending.
+Each saved prompt is one divider-led row with a two-line preview, a labeled Restore action
+and a More menu for Copy link and Delete, which asks first. Naming is off until the
+composer holds a draft. New plan in the footer opens Goal tree or Decision tree.
+Attach conversation excerpts keeps search and conversations on the left. Choosing one
+highlights its row and loads its messages on the right; the attach button counts the
+selection. Loading, empty and failed states stay in the message pane, with Retry on failure.
 Prompt playground inserts typed context at `{{context}}` or appends it to saved text.
 Compare two recorded replies in the current chat by model and optionally exact input
 text. Show each original input beside its output. Never restore attachments, switch

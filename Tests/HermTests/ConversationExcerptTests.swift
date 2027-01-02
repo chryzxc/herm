@@ -16,6 +16,12 @@ struct ConversationExcerptTests {
             try HermesConversationExcerptService.parse(["profile": "other", "data": []], session: session)
         }
     }
+    @Test func displaySplitsOnlyTheRolePrefix() {
+        let user = ConversationExcerptPage.display("user: Note: keep this")
+        #expect(user.author == "You")
+        #expect(user.text == "Note: keep this")
+        #expect(ConversationExcerptPage.display("assistant: Done").author == "Herm")
+    }
     @Test func boundsMessagesAndIgnoresToolPayloads() throws {
         var rows: [[String: Any]] = (0..<501).map { ["role": "user", "content": "Message \($0)"] }
         rows.append(["role": "tool", "content": "Internal tool payload"])
