@@ -1,5 +1,54 @@
 # Changelog
 
+## [0.13.0](https://github.com/chryzxc/herm/compare/v0.12.0...v0.13.0) (2027-01-02)
+
+
+### Features
+
+* **chat:** choose where a new chat starts and carry its draft over ([8aa9138](https://github.com/chryzxc/herm/commit/8aa91380472a3cbc384436e817807e77454046fc))
+* **chat:** refresh readable session ages on a shared clock ([c4476e9](https://github.com/chryzxc/herm/commit/c4476e9da2d0690a8b1b0d154bf97ba2c98732d9))
+* **composer:** edit queued messages in the composer and compact attachments ([660494a](https://github.com/chryzxc/herm/commit/660494ad3d504ada211c055b994c33857166e241))
+* connect conversation history, planning and visual review in Herm ([#452](https://github.com/chryzxc/herm/issues/452)) ([843d513](https://github.com/chryzxc/herm/commit/843d513f9f0d69c6c4deb4253d08c83f17f4ae87))
+* **design-system:** add dock dialogs, form controls and a shared refresh delay ([5892a47](https://github.com/chryzxc/herm/commit/5892a47fb4c64d0bfc7339f88b50cb22a0589c98))
+* **generative-ui:** add task, calculator, organizer and comparison views ([28692f1](https://github.com/chryzxc/herm/commit/28692f188b89ce5b5ef7c0ef7aa9ade189b5e534))
+* **insights:** show daily work by project and bot avatars in gateway health ([8b86c6c](https://github.com/chryzxc/herm/commit/8b86c6c99372e239af55ebfa9647b7538f3021f7))
+* **navigation:** make workspace overview a pinnable compact list ([751d6a5](https://github.com/chryzxc/herm/commit/751d6a518795e09d6c9b3b089cf0d5aa75686e32))
+* **preview:** double-click to zoom images and drag to pan ([c7dba96](https://github.com/chryzxc/herm/commit/c7dba969f227020c14e02defb29881c1fe73cda3))
+* **voice:** ask before sharing screen context with a voice request ([fd5e31a](https://github.com/chryzxc/herm/commit/fd5e31ae130bcad8f3844a3d470fea2186434cd7))
+* **voice:** use SpeechTranscriber for composer dictation ([c123b89](https://github.com/chryzxc/herm/commit/c123b8978207597a94ca2adc908e7e8a61e2fca2))
+* **workflows:** plan, launch and follow workflows from a chat ([2faa303](https://github.com/chryzxc/herm/commit/2faa303fd4a0ae840dc72a16d8f64e503595fd91))
+* **workspace:** add inspector shortcuts, file navigation and dictation controls ([b8f2a6b](https://github.com/chryzxc/herm/commit/b8f2a6b5e1e6a7710194848e9b09739a50869748))
+
+
+### Bug Fixes
+
+* **browser:** keep agent previews for chats that are not on screen ([891ce51](https://github.com/chryzxc/herm/commit/891ce516f28de189cc13a635f66cdb0bdf89dde6))
+* **chat:** show turn summary only for changed files or test results ([8d671b6](https://github.com/chryzxc/herm/commit/8d671b6472a4f07aa6c33b6e6a691eb46801b920))
+* **composer:** pad the model button inside its highlight ([df07506](https://github.com/chryzxc/herm/commit/df07506eeaecff992063e48e3ad27356d62d7f96))
+* **gateway:** show and download files from remote gateways ([#453](https://github.com/chryzxc/herm/issues/453)) ([d5bb32a](https://github.com/chryzxc/herm/commit/d5bb32a1b34f9b45a5bc7583c652ac2beccfb128))
+* keep the loading screen visible while the local gateway starts ([#455](https://github.com/chryzxc/herm/issues/455)) ([cfbf3aa](https://github.com/chryzxc/herm/commit/cfbf3aa5d269309681991f1b4f5627e658c90bb1))
+* **models:** show models hermes was still fetching ([412f0c0](https://github.com/chryzxc/herm/commit/412f0c03e143f7715c5504c87e09335e1d2975db))
+* **notch:** normalize dock typography and keep unavailable updates readable ([df0bfb0](https://github.com/chryzxc/herm/commit/df0bfb07dc56546de88dd6c814a0151c9430909a))
+* protect local snapshots and bound preview work off the UI thread ([b077613](https://github.com/chryzxc/herm/commit/b0776130758ef5cfb6cd17eba3f5607b8b05f01b))
+* **review:** back off review guide checks while nothing changes ([59df29a](https://github.com/chryzxc/herm/commit/59df29ac1a0d62130e0887fb218ba4faf72b52b1))
+* **runtime:** keep uploads alive and ignore replayed answered prompts ([a1e761b](https://github.com/chryzxc/herm/commit/a1e761b1ff751e755de5db501832dd4351356e0b))
+* **sidebar:** apply the neutral folder preference to session rows and cards ([1009b71](https://github.com/chryzxc/herm/commit/1009b7116d5f8d0bb6980674bed44d5fa4d1f901))
+* **sidebar:** keep newer sessions out from behind show more ([accba3c](https://github.com/chryzxc/herm/commit/accba3c1124c6b193b95097f3289df4f29be853f))
+* **sidebar:** move next decision into the needs you heading ([59099d2](https://github.com/chryzxc/herm/commit/59099d245e11679b00e94e7eb8966ddebad0d676))
+* **ui:** align hover insets and empty states across pages ([ce2092b](https://github.com/chryzxc/herm/commit/ce2092b699db3ee32a956acfa62386d0695b86d1))
+* **ui:** keep overlay scrollers when macos changes the scroller style ([43e85c6](https://github.com/chryzxc/herm/commit/43e85c64a188c196cf2a49c8963c46091bbe6efc))
+* **workspace:** keep subagent controls in place across journal pages ([fa09bdd](https://github.com/chryzxc/herm/commit/fa09bdd6d8189f18fb5da7d8948113e443255b5a))
+* **workspace:** separate stacked worker details from the worker list ([4c71ddd](https://github.com/chryzxc/herm/commit/4c71ddd12864eb64946c03c9275d9cdd0fd6ca98))
+
+
+### Performance Improvements
+
+* **browser:** merge wheel bursts without losing scroll distance ([370129f](https://github.com/chryzxc/herm/commit/370129ffc2ecc0ef78e094d0c26f58ba65acab91))
+* **chat:** publish session recency and activity together ([c91e1e0](https://github.com/chryzxc/herm/commit/c91e1e0d23fe3416444dd8625207d649f6bc192c))
+* improve workspace responsiveness and handle gateway startup ([#456](https://github.com/chryzxc/herm/issues/456)) ([4909b62](https://github.com/chryzxc/herm/commit/4909b62e1fbd8fc8eafb026632554ea3dca186cc))
+* **motion:** host bot faces natively and hold redraws per scrolling window ([8186dcb](https://github.com/chryzxc/herm/commit/8186dcb5227ca7a0ed783141445f1bb89a9cd832))
+* **transcript:** reuse measured heights and isolate rich replies ([24549a0](https://github.com/chryzxc/herm/commit/24549a09f33021a6ad2148f529c7809efa4da7c1))
+
 ## [0.12.0](https://github.com/chryzxc/herm/compare/v0.11.0...v0.12.0) (2026-12-28)
 
 
