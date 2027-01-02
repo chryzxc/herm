@@ -81,6 +81,25 @@ private struct RemoteActions: View {
         .fixedSize()
     }
 
+    private var accessStatus: some View {
+        let host = ProcessInfo.processInfo.hostName
+        let name = host.hasSuffix(".local") ? String(host.dropLast(6)) : host
+        return HStack(spacing: DockSpacing.tight) {
+            DockIcon(.laptop, size: 14)
+                .accessibilityHidden(true)
+            Text("Can request commands on \(name)")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text("Asks every time")
+                .fixedSize()
+                .dockPill()
+        }
+        .foregroundStyle(Color.dockMetadataText)
+        .dockPadding(.bottom, DockSpacing.tight)
+        .accessibilityElement(children: .combine)
+        .help("\(profile) on \(machine) can request commands on \(host). Each command needs your approval.")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: DockSpacing.control) {
@@ -102,7 +121,7 @@ private struct RemoteActions: View {
             }
             if !access.message.isEmpty { Text(access.message) }
             if let scope = access.scope, scope.session == session, scope.profile == profile {
-                Text("\(profile) on \(machine) → \(ProcessInfo.processInfo.hostName) · Ask every time")
+                accessStatus
                 if let approval = access.pending {
                     Text(approval.title).dockFont(.body, weight: .semibold)
                     ScrollView {

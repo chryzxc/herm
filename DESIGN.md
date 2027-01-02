@@ -5419,6 +5419,9 @@ one line with middle truncation and the full name in its tooltip. The monitor
 button opens Agent screen in the focused chat’s inspector, even when a secondary
 gateway is selected. Keep Use this Mac… and Stop Mac access labeled
 in remote chats, with command details and approval actions below.
+While Mac access is on, a quiet row under the gateway name shows a laptop icon, this
+Mac's short name and an Asks every time pill. The profile, gateway and full hostname
+stay in its tooltip.
 
 The composer background-process tray uses a shared disclosure with a terminal icon,
 separate running count or neutral Finished label, and the last running process's
