@@ -163,7 +163,15 @@ struct GatewayPageLayoutTests {
             selection: .constant(nil))
         for width in [860, 1440] {
             let kanban = VStack(spacing: 0) {
-                DockPageHeader(title: "Kanban", subtitle: "Tasks across active gateways", trailing: { picker })
+                DockPageHeader(
+                    title: "Kanban", subtitle: "Tasks across active gateways",
+                    trailing: {
+                        HStack(spacing: DockSpacing.control) {
+                            picker
+                            GatewayNewTaskMenu(sources: sources)
+                        }
+                        .dockButtonSize(.compact)
+                    })
                 GatewayKanbanBoard(sources: sources, onOpen: { _, _ in })
                     .dockPadding(.horizontal, 16)
                     .dockPadding(.bottom, 12)

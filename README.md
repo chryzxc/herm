@@ -343,6 +343,8 @@ Switch between **Pull requests**, **Issues** and **Repositories** in the toolbar
 
 Turn a suggestion from **Tasks → To plan** into a task when you’re ready. Assign it to a bot on its gateway, track it on [Kanban](docs/guide.md#kanban), or attach it to a chat. Pin frequently used pages from the sidebar’s **…** menu.
 
+To add a card, choose **Add task** in Kanban. With **All gateways** selected, choose **New task** and pick the gateway.
+
 Kanban tasks display their Hermes tenant as a pill wherever task metadata is shown, when a tenant is available.
 
 Open a Kanban card to read or copy the full description in **Overview**, reply and follow runs in **Activity**, or check the board, branch, model and timing in **Details**. Use the pencil to edit, the chat icon to attach the card, and the status dropdown to move it between available lanes. You can switch tabs without losing an unsent comment. Completed cards show lead time from creation to completion when both dates are available.

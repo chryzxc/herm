@@ -101,9 +101,12 @@ extension WorkspaceActivitySidebar {
                 DockPageHeader(
                     title: selectedMode.pageHeaderTitle,
                     subtitle: pageHeaderSubtitle,
-                    onRefresh: { applyKanbanFilters() },
+                    onRefresh: {
+                        applyKanbanFilters()
+                        if !combinedKanban { control.refreshTaskCreationCapabilities(force: true) }
+                    },
                     isRefreshing: !combinedKanban && control.isKanbanRefreshPending,
-                    trailing: { if titleRow != nil { kanbanToolbarControls } else { gatewayPicker } }
+                    trailing: { if titleRow != nil || combinedKanban { kanbanToolbarControls } else { gatewayPicker } }
                 ))
         } else if selectedMode == .automations {
             AnyView(
@@ -672,7 +675,7 @@ extension WorkspaceActivitySidebar {
                     control.visibleSidebarTabs[sidebarVisibilityID] = hostVisible ? selectedMode : nil
                     guard hostVisible else { return }
                     control.bind(to: model)
-                    if selectedMode == .tasks { control.refreshTaskCreationCapabilities() }
+                    if selectedMode == .tasks || selectedMode == .kanban { control.refreshTaskCreationCapabilities() }
                     if selectedMode == .kanban || selectedMode == .tasks {
                         control.refreshSidebarCapabilities()
                     }

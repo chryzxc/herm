@@ -59,6 +59,48 @@ struct GatewayTaskComposer: View {
     }
 }
 
+/// New task for pages that combine gateways: the menu picks which gateway owns the task.
+struct GatewayNewTaskMenu: View {
+    let sources: [GatewayReportSource]
+    @State private var request: Request?
+
+    private struct Request: Identifiable {
+        let id: String
+        let gatewayName: String
+        let destination: TaskComposerDestination
+        let projects: [TaskProjectEntry]
+    }
+
+    var body: some View {
+        DockMenu(primary: true) {
+            ForEach(sources) { source in
+                Button(source.name) { open(source) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                DockIconLabel("New task", icon: .plus)
+                DockIcon(.caretDown, size: 8)
+            }
+        }
+        .fixedSize()
+        .help("Choose the gateway for the new task")
+        .dockSheet(item: $request) { request in
+            GatewayTaskComposer(
+                destination: request.destination, projects: request.projects, projectID: nil,
+                gatewayName: request.gatewayName)
+        }
+    }
+
+    private func open(_ source: GatewayReportSource) {
+        let control = source.control
+        request = Request(
+            id: source.id, gatewayName: source.name, destination: TaskComposerDestination(control: control),
+            projects: TaskWorkspacePresentation.make(
+                tasks: control.globalKanbanTasks, projects: control.projects, scope: .all
+            ).projects)
+    }
+}
+
 /// New task form. The task is created in Hermes Kanban, linked to the chosen
 /// Hermes project so a Bot later works in that project's repository.
 struct TaskComposerSheet: View {

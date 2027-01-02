@@ -213,17 +213,7 @@ struct GatewayTaskOverview: View {
                             }
                             .buttonStyle(.dockPrimary)
                         } else if !groups.isEmpty {
-                            DockMenu(primary: true) {
-                                ForEach(groups) { group in
-                                    Button(group.source.name) { openNewTask(in: group, projectID: nil) }
-                                }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    DockIconLabel("New task", icon: .plus)
-                                    DockIcon(.caretDown, size: 8)
-                                }
-                            }
-                            .help("Choose the gateway for the new task")
+                            GatewayNewTaskMenu(sources: groups.map(\.source))
                         }
                     }
                     .dockButtonSize(.compact)

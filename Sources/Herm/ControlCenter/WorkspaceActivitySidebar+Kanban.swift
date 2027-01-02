@@ -14,6 +14,13 @@ extension WorkspaceActivitySidebar {
                     .dockPadding(.horizontal, 16)
                     .dockPadding(.bottom, 12)
             }
+            .task(id: selectedMode == .kanban && hostVisible) {
+                guard selectedMode == .kanban && hostVisible else { return }
+                // New task offers each gateway's projects, which load on first visit.
+                for source in reportSources where source.control.refreshState(for: "projects")?.lastSuccess == nil {
+                    await source.control.refreshEventActivity()
+                }
+            }
         } else {
             singleGatewayKanbanContent
         }
@@ -243,7 +250,11 @@ extension WorkspaceActivitySidebar {
     @ViewBuilder
     var kanbanToolbarControls: some View {
         if combinedKanban {
-            gatewayPicker
+            HStack(spacing: DockSpacing.control) {
+                gatewayPicker
+                GatewayNewTaskMenu(sources: reportSources)
+            }
+            .dockButtonSize(.compact)
         } else {
             singleGatewayKanbanToolbar
         }
@@ -308,7 +319,8 @@ extension WorkspaceActivitySidebar {
 
             Spacer(minLength: 8)
 
-            if control.capabilityAvailable("kanban.create"), !kanbanCurrentSessionOnly {
+            if !kanbanCurrentSessionOnly {
+                let canCreate = control.capabilityAvailable("kanban.create")
                 Button {
                     withAnimation(.dockEase(duration: 0.2)) {
                         isShowingKanbanComposer.toggle()
@@ -319,6 +331,12 @@ extension WorkspaceActivitySidebar {
                 }
                 .buttonStyle(.dockPrimary)
                 .dockFont(.metadata, weight: .semibold)
+                .fixedSize()
+                .disabled(!canCreate)
+                .help(
+                    canCreate
+                        ? "Add a task to this board"
+                        : "Kanban task creation isn’t verified on this gateway. Use Refresh to check again.")
             }
         }
     }
