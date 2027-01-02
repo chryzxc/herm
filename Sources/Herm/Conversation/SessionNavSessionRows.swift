@@ -103,10 +103,8 @@ struct SessionNavConversationSessionRow: View, Equatable {
                     .lineLimit(1)
             }
             if let timestamp = session.lastUpdatedAt {
-                Text(timestamp, style: .relative)
-                    .dockFont(.metadata)
+                SidebarSessionAge(date: timestamp)
                     .foregroundStyle(style.metadataText)
-                    .lineLimit(1)
             }
         }
         .dockPadding(.leading, 12)
@@ -489,6 +487,25 @@ struct ProjectSessionActionPresentation: Equatable {
 }
 
 enum SidebarSessionTime {
+    /// Readable age for session rows, with no formatter allocation.
+    static func ago(_ date: Date, now: Date = .now) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        guard seconds < Double(Int.max) else { return "Unknown" }
+        switch seconds {
+        case ..<60:
+            return "just now"
+        case ..<3_600:
+            let minutes = Int(seconds / 60)
+            return "\(minutes) \(minutes == 1 ? "min" : "mins") ago"
+        case ..<86_400:
+            let hours = Int(seconds / 3_600)
+            return "\(hours) \(hours == 1 ? "hr" : "hrs") ago"
+        default:
+            let days = Int(seconds / 86_400)
+            return "\(days) \(days == 1 ? "day" : "days") ago"
+        }
+    }
+
     /// Compact rail timestamp: "now", "9m", "3h", "5d", then "Sep 2".
     static func short(_ date: Date, now: Date = .now) -> String {
         let seconds = max(0, now.timeIntervalSince(date))
@@ -499,6 +516,39 @@ enum SidebarSessionTime {
         case ..<604_800: return "\(Int(seconds / 86_400))d"
         default: return date.formatted(.dateTime.month(.abbreviated).day())
         }
+    }
+}
+
+/// One shared, tolerance-aware clock for mounted timestamp labels.
+@MainActor
+private enum SidebarSessionAgeClock {
+    static let ticks = Timer.publish(every: 60, tolerance: 10, on: .main, in: .common).autoconnect()
+}
+
+struct SidebarSessionAge: View {
+    let date: Date
+    @State private var label: String
+
+    init(date: Date) {
+        self.date = date
+        _label = State(initialValue: SidebarSessionTime.ago(date))
+    }
+
+    var body: some View {
+        Text(verbatim: label)
+            .dockFont(.metadata)
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityLabel("Last updated \(label)")
+            .onAppear { refresh(now: .now) }
+            .onChange(of: date) { _, _ in refresh(now: .now) }
+            .onReceive(SidebarSessionAgeClock.ticks) { refresh(now: $0) }
+    }
+
+    private func refresh(now: Date) {
+        let next = SidebarSessionTime.ago(date, now: now)
+        if label != next { label = next }
     }
 }
 
@@ -616,10 +666,8 @@ struct SessionNavBotSessionRow: View, Equatable {
                         .fixedSize()
                     Spacer(minLength: 4)
                     if let date = session.lastUpdatedAt {
-                        Text(SidebarSessionTime.short(date))
-                            .dockFont(.metadata).monospacedDigit()
+                        SidebarSessionAge(date: date)
                             .foregroundStyle(style.metadataText)
-                            .fixedSize()
                     }
                 }
                 let preview = SessionRowDetail.text(
@@ -791,13 +839,12 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     @ViewBuilder private var visibleSessionRow: some View {
         let _ = HermPerformanceRecorder.countBody("SessionNavSidebarSessionRow")
         let source = session.sourceBadgeTitle
-        let time = session.lastUpdatedAt.map { SidebarSessionTime.short($0) }
         let detail = SessionRowDetail.text(
             title: session.displayTitle, preview: hidesChatPreviews ? nil : session.displayPreview,
             status: sessionStatus,
             messageCount: session.messageCount)
         SidebarConversationLines(selected: isSelected, hovered: isHovered, focused: rowFocused, style: style) {
-            titleLine(time: time)
+            titleLine
         } detail: {
             HStack(spacing: 0) {
                 HStack(spacing: 5) {
@@ -860,7 +907,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityLabel(accessibilityLabel(source: source, time: time))
+        .accessibilityLabel(accessibilityLabel(source: source))
         .accessibilityAction { if !isEditingTitle { openMarkedSession() } }
         // Use the row's existing hover region. Scrolling past a row never
         // needs to build its preview or a second hover tracker.
@@ -903,7 +950,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     }
 
     @ViewBuilder
-    private func titleLine(time: String?) -> some View {
+    private var titleLine: some View {
         HStack(spacing: 6) {
             if isEditingTitle {
                 DockTextField("Session title", text: $titleDraft)
@@ -933,13 +980,9 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if showsActions {
                     actionSurface
-                } else if let time {
-                    Text(time)
-                        .dockFont(.metadata)
-                        .monospacedDigit()
+                } else if let date = session.lastUpdatedAt {
+                    SidebarSessionAge(date: date)
                         .foregroundStyle(style.metadataText)
-                        .lineLimit(1)
-                        .fixedSize()
                 }
             }
         }
@@ -991,7 +1034,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         return DockHoverTipAnchor(text: tooltip, edge: .trailing, gap: 8, hovering: true, preview: preview)
     }
 
-    private func accessibilityLabel(source: String?, time: String?) -> String {
+    private func accessibilityLabel(source: String?) -> String {
         var parts = [session.displayTitle]
         if let gatewayName { parts.append("Gateway: \(gatewayName)") }
         if let ownerBot { parts.append("Agent: \(ownerBot.name)") }
@@ -999,7 +1042,6 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         if sessionStatus != .none { parts.append(sessionStatus.label) }
         if marker?.unread == true && sessionStatus == .none { parts.append("Unread") }
         if let repositoryName, !repositoryName.isEmpty { parts.append(repositoryName) }
-        if let time { parts.append(time) }
         return parts.joined(separator: ", ")
     }
 

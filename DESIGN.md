@@ -2797,6 +2797,11 @@ line only while Main chat is open. Keep the divider visible across selection cha
 When the picker shows the selected agent, omit the duplicate avatar in Main chat,
 matching sessions and that agent’s message headers on the same gateway. Keep unread
 and activity marks visible. Align agent and group timestamps at the trailing edge.
+Show the latest recorded activity age in readable units (for example, 4 mins ago,
+1 hr ago or 1 day ago) on mounted session rows. A shared minute tick refreshes
+only the timestamp labels whose text changes. Missing dates omit the label.
+Keep the timestamp in the existing trailing metadata slot and truncate long titles.
+Selecting a session opens its existing chat.
 Use 14pt glyphs in 28pt square targets with 2pt spacing for trailing Chats view actions. Share the bare icon hover treatment and horizontal ellipsis. Fill the pin when Pinned is active.
 In Inbox, show conversations directly without a Recents heading, count, or disclosure.
 Snooze a primary chat for an hour, a day, tomorrow at 9 AM local time, or a chosen future date and time.

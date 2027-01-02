@@ -649,10 +649,8 @@ struct BotChatSidebarRowLabel: View {
                         }
                     }
                     if let date = bot.chat?.lastActive {
-                        Text(SidebarSessionTime.short(date))
-                            .dockFont(.metadata).monospacedDigit()
+                        SidebarSessionAge(date: date)
                             .foregroundStyle(style.metadataText)
-                            .fixedSize()
                     }
                 }
                 if !hidesChatPreviews {

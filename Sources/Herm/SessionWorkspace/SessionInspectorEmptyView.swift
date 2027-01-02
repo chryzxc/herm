@@ -282,8 +282,8 @@ struct SessionPickerRows: View {
                         Text(session.displayTitle).lineLimit(1).frame(maxWidth: 280, alignment: .leading)
                         if let date = session.lastUpdatedAt {
                             Spacer(minLength: 12)
-                            Text(SidebarSessionTime.short(date))
-                                .foregroundStyle(Color.dockMetadataText).monospacedDigit()
+                            SidebarSessionAge(date: date)
+                                .foregroundStyle(Color.dockMetadataText)
                         }
                     }
                 }

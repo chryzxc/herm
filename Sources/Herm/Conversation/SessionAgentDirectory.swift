@@ -380,11 +380,12 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                         + (split == nil ? "" : ". Drag into the chat to split.")
                 )
                 VStack(alignment: .trailing, spacing: 0) {
-                    Group {
+                    HStack(spacing: 4) {
                         if status == .blocked {
                             Text("Waiting").foregroundStyle(style.warning)
-                        } else if let date = SessionAgentDetail.date(bot: bot, latest: latest) {
-                            Text(SidebarSessionTime.short(date)).monospacedDigit().foregroundStyle(style.metadataText)
+                        }
+                        if let date = SessionAgentDetail.date(bot: bot, latest: latest) {
+                            SidebarSessionAge(date: date).foregroundStyle(style.metadataText)
                         }
                     }
                     .dockFont(.metadata)

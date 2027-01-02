@@ -61,36 +61,26 @@ struct GroupChatSidebarRow: View {
                         DockActivityIndicator(state: activity)
                             .accessibilityLabel(activity == .approval ? "Approval required" : "Running")
                     }
-                    Group {
-                        if activity == nil {
-                            Text(SidebarSessionTime.short(date))
-                                .dockFont(.metadata)
-                                .monospacedDigit()
-                                .foregroundStyle(style.metadataText)
-                                .lineLimit(1)
+                    SidebarSessionAge(date: date)
+                        .foregroundStyle(style.metadataText)
+                        .opacity(isHovered ? 0 : 1)
+                        .frame(minWidth: 24, alignment: .trailing)
+                        .overlay(alignment: .trailing) {
+                            if isHovered {
+                                DockMenu {
+                                    actions
+                                } label: {
+                                    Ph.dotsThree.image(size: 13, color: NSColor(Color.dockSecondaryText))
+                                        .frame(width: 24, height: 24)
+                                        .contentShape(Rectangle())
+                                }
                                 .fixedSize()
-                                .opacity(isHovered ? 0 : 1)
-                        } else {
-                            Color.clear.frame(width: 24)
-                        }
-                    }
-                    .frame(minWidth: 24, alignment: .trailing)
-                    .overlay(alignment: .trailing) {
-                        if isHovered {
-                            DockMenu {
-                                actions
-                            } label: {
-                                Ph.dotsThree.image(size: 13, color: NSColor(Color.dockSecondaryText))
-                                    .frame(width: 24, height: 24)
-                                    .contentShape(Rectangle())
+                                .help("More group actions")
+                                .accessibilityLabel("More actions for \(room.name)")
+                                .transition(.opacity)
                             }
-                            .fixedSize()
-                            .help("More group actions")
-                            .accessibilityLabel("More actions for \(room.name)")
-                            .transition(.opacity)
                         }
-                    }
-                    .dockHighlight(isHovered)
+                        .dockHighlight(isHovered)
                 }
                 .frame(height: 24)
                 Text(

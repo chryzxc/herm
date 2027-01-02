@@ -207,6 +207,19 @@ struct ControlCenterProjectTests {
         #expect(hidden.pendingAction == .visibility)
     }
 
+    @Test func sidebarSessionAgeUsesReadableUnits() {
+        let now = Date(timeIntervalSince1970: 1_000_000_000)
+        #expect(SidebarSessionTime.ago(Date(timeIntervalSince1970: -.infinity), now: now) == "Unknown")
+        #expect(SidebarSessionTime.ago(now.addingTimeInterval(-59), now: now) == "just now")
+        #expect(SidebarSessionTime.ago(now.addingTimeInterval(-60), now: now) == "1 min ago")
+        #expect(SidebarSessionTime.ago(now.addingTimeInterval(-240), now: now) == "4 mins ago")
+        #expect(SidebarSessionTime.ago(now.addingTimeInterval(-3_600), now: now) == "1 hr ago")
+        #expect(SidebarSessionTime.ago(now.addingTimeInterval(-7_200), now: now) == "2 hrs ago")
+        #expect(SidebarSessionTime.ago(now.addingTimeInterval(-86_400), now: now) == "1 day ago")
+        #expect(SidebarSessionTime.ago(now.addingTimeInterval(-30 * 86_400), now: now) == "30 days ago")
+        #expect(SidebarSessionTime.ago(now.addingTimeInterval(60), now: now) == "just now")
+    }
+
     @Test func sidebarSessionTimeIsCompact() {
         let now = Date(timeIntervalSince1970: 1_000_000_000)
         #expect(SidebarSessionTime.short(now.addingTimeInterval(-10), now: now) == "now")
