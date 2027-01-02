@@ -14,6 +14,7 @@ final class RichHostActionRouter: ObservableObject {
         var status: DockStatusIconState? = nil
         var statusLabel: String? = nil
         var facts: [String] = []
+        var kanbanTenant: String? = nil
         var steps: [Step] = []
         /// Drawn only when the record reports a real total.
         var meter: [DockSegmentMeter.Segment] = []
@@ -143,8 +144,9 @@ struct RichConnectedRecordView: View {
                 if record.hiddenSteps > 0 {
                     Text("\(record.hiddenSteps) more").foregroundStyle(Color.dockSecondaryText)
                 }
-                if !record.facts.isEmpty {
+                if !record.facts.isEmpty || record.kanbanTenant != nil {
                     DockChipFlow {
+                        KanbanTenantPill(tenant: record.kanbanTenant)
                         ForEach(Array(record.facts.enumerated()), id: \.offset) {
                             DockMetadataPill(text: $0.element, compact: true)
                         }

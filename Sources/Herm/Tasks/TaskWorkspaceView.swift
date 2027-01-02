@@ -254,6 +254,7 @@ struct TaskWorkspaceView: View {
                                         GatewaySessionPill(name: gatewayBadge.name, isLocal: gatewayBadge.isLocal)
                                     }
                                 }
+                                KanbanTenantPill(tenant: task.tenant)
                                 if let note = task.latestEventNote, !note.isEmpty {
                                     Text(verbatim: HermesDiagnosticsService.safeSummary(note))
                                         .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(2)

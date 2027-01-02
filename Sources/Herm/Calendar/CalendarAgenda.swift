@@ -23,6 +23,8 @@ struct CalendarItem: Identifiable, Equatable, Sendable {
     /// The EventKit calendar's color; nil for Hermes items.
     var color: Color?
 
+    var kanbanTenant: String? { if case .task(let task) = kind { task.tenant } else { nil } }
+
     var isEvent: Bool { if case .event = kind { true } else { false } }
 
     /// What "Attach to chat" and "Create Kanban task" carry.

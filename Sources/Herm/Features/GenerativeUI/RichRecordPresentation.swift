@@ -53,7 +53,8 @@ extension RichHostActionRouter.ResolvedRecord {
         let lane = KanbanBoardPresentation.lane(for: task.status)
         self.init(
             title: task.title, detail: task.latestEventNote ?? task.id, status: lane.statusIconState,
-            statusLabel: lane.rawValue, facts: [task.assignee, task.boardSlug].compactMap { $0 }, open: open)
+            statusLabel: lane.rawValue, facts: [task.assignee, task.boardSlug].compactMap { $0 },
+            kanbanTenant: task.tenant, open: open)
     }
 
     init(subagent agent: HermesSubagent, open: @escaping @MainActor () -> Void) {

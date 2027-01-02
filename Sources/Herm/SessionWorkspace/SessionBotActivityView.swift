@@ -68,6 +68,9 @@ struct SessionBotActivityView: View {
 
     var body: some View {
         let snapshot = snapshot
+        let tenants = Dictionary(
+            kanbanTasks.compactMap { task in task.tenant.map { (task.id, $0) } },
+            uniquingKeysWith: { first, _ in first })
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text("BOT ACTIVITY")
@@ -88,7 +91,8 @@ struct SessionBotActivityView: View {
                         BotActivityRow(
                             record: record, bot: bot, avatar: bot.flatMap { botMode.avatarImages[$0.id] },
                             expanded: expandedRecordIDs.contains(record.id),
-                            onToggle: { toggle(record.id) }, onOpenBotChat: onOpenBotChat
+                            onToggle: { toggle(record.id) }, onOpenBotChat: onOpenBotChat,
+                            tenant: record.linkedCardID.flatMap { tenants[$0] }
                         )
                         .transition(
                             .asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
@@ -124,6 +128,7 @@ private struct BotActivityRow: View {
     let expanded: Bool
     let onToggle: () -> Void
     let onOpenBotChat: ((BotSummary) -> Void)?
+    var tenant: String? = nil
     @State private var hovering = false
 
     private var working: Bool { record.state == .working }
@@ -154,6 +159,7 @@ private struct BotActivityRow: View {
                             .dockFont(.navigation, weight: .semibold)
                             .foregroundStyle(Color.dockPrimaryText)
                             .lineLimit(1)
+                        KanbanTenantPill(tenant: tenant)
                         Text(record.summary)
                             .dockFont(.metadata)
                             .foregroundStyle(Color.dockSecondaryText)

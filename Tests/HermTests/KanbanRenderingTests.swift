@@ -14,7 +14,7 @@ struct KanbanRenderingTests {
                 id: "task-\(index)", title: "Task \(index)", status: "todo",
                 detail: "TASK_ID: task-\(index)\nOBJECTIVE: Keep this board responsive\n"
                     + String(repeating: "Task context. ", count: 100),
-                priority: "50", assignee: nil)
+                priority: "50", assignee: nil, tenant: index.isMultiple(of: 2) ? "platform" : nil)
         }
     }
 

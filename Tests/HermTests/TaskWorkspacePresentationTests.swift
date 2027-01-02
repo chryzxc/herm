@@ -165,6 +165,27 @@ struct TaskWorkspacePresentationTests {
         #expect(bare?.parentCount == 0)
     }
 
+    @MainActor
+    @Test func tenantSurvivesKanbanProjections() throws {
+        let row: [String: Any] = ["id": "t_1", "title": "Work", "tenant": " platform "]
+        let task = try #require(ControlCenterModel.parseKanbanTaskSummary(row, boardSlug: "default"))
+        #expect(task.tenant == "platform")
+        #expect(task.forCombinedBoard(id: "gateway:t_1").tenant == "platform")
+        #expect(ControlCenterModel.fallbackKanbanTaskDetail(task).tenant == "platform")
+        let envelope = ["task": row]
+        let data = try JSONSerialization.data(withJSONObject: envelope)
+        #expect(ControlCenterModel.parseKanbanTaskSummary(String(decoding: data, as: UTF8.self))?.tenant == "platform")
+        #expect(
+            ControlCenterModel.parseKanbanTaskDetail(envelope, fallback: task, boardSlug: "default")?.tenant
+                == "platform")
+        for value in [NSNull() as Any, " ", 42] {
+            var missing = row
+            missing["tenant"] = value
+            #expect(ControlCenterModel.parseKanbanTaskSummary(missing, boardSlug: nil)?.tenant == nil)
+            #expect(ControlCenterModel.parseKanbanTaskDetail(missing, fallback: task, boardSlug: nil)?.tenant == nil)
+        }
+    }
+
     @Test func sectionsFollowTrackerOrderAndStayVisibleWhenEmpty() {
         let snapshot = TaskWorkspacePresentation.make(
             tasks: [task("a", status: "done"), task("b", status: "running"), task("c", status: "triage")],

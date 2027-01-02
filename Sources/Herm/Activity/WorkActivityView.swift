@@ -1195,6 +1195,7 @@ private struct CalendarActivityDetails: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
+                KanbanTenantPill(tenant: task.tenant)
                 if let bot = task.assignee, !bot.isEmpty {
                     BotChip(id: bot, botsByID: botsByID, avatarImages: avatarImages)
                 }

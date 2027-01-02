@@ -569,6 +569,7 @@ struct TaskPlanLineRow: View, Equatable {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .layoutPriority(1)
+                    KanbanTenantPill(tenant: task.tenant)
                     if line.lane != .done, line.lane != .todo, line.lane != .ready {
                         Text(statusTitle)
                             .dockStatusPill(tint: isParked ? nil : line.lane.tone.pillTint)
@@ -624,8 +625,9 @@ struct TaskPlanLineRow: View, Equatable {
         .buttonStyle(.dockHover)
         .help("\(task.title)\nClick for details · \(task.id)")
         .accessibilityLabel(
-            [task.title, statusTitle, gatewayBadge.map { "Gateway: \($0.name)" }].compactMap { $0 }.joined(
-                separator: ", ")
+            [task.title, statusTitle, task.tenant.map { "Tenant: \($0)" }, gatewayBadge.map { "Gateway: \($0.name)" }]
+                .compactMap { $0 }.joined(
+                    separator: ", ")
         )
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }

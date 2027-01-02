@@ -74,6 +74,7 @@ struct KanbanTraceBar: View {
                             DockStatusIcon(state: lane.statusIconState, size: 12, animates: false)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: task.title).lineLimit(2)
+                                KanbanTenantPill(tenant: task.tenant)
                                 Text(verbatim: "\(lane.rawValue) · \(task.id)")
                                     .dockFont(.metadata).lineLimit(1).truncationMode(.middle)
                             }

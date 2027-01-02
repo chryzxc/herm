@@ -251,6 +251,7 @@ struct OfficePreviewTaskData: Identifiable, Equatable, Sendable {
     let startedAt: Date?
     let skills: [String]
     let workflowTemplateID: String?
+    let tenant: String?
     let lane: OfficePreviewLane
     var work: OfficeWorkClassification { OfficeWorkClassifier.classify(self) }
 
@@ -270,6 +271,7 @@ struct OfficePreviewTaskData: Identifiable, Equatable, Sendable {
         startedAt = task.startedAt
         skills = task.skills
         workflowTemplateID = task.workflowTemplateID
+        tenant = task.tenant
     }
 
     var phase: OfficePreviewPhase {

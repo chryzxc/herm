@@ -1091,6 +1091,7 @@ struct KanbanNoticeCard: View {
                         .foregroundStyle(Color.dockPrimaryText)
                         .lineLimit(1)
                         .layoutPriority(1)
+                    KanbanTenantPill(tenant: card?.tenant)
                     if !isExpanded, let detail = notice.detail {
                         Text(detail.split(separator: "\n").first.map(String.init) ?? detail)
                             .dockFont(.body)

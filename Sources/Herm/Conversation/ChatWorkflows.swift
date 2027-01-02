@@ -166,6 +166,7 @@ private struct WorkflowRunStrip: View {
             ForEach(run.ids, id: \.self) { id in
                 HStack {
                     Text(tasks[id]?.title ?? id).lineLimit(2)
+                    KanbanTenantPill(tenant: tasks[id]?.tenant)
                     Spacer()
                     Text(tasks[id]?.status ?? "Unavailable")
                 }

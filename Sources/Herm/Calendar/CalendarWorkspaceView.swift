@@ -348,6 +348,7 @@ struct CalendarWorkspaceView: View, Equatable {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.title).foregroundStyle(Color.dockPrimaryText)
                     Text(source(item)).foregroundStyle(Color.dockMetadataText)
+                    KanbanTenantPill(tenant: item.kanbanTenant)
                 }
                 Spacer(minLength: 0)
                 DockIcon(.caretRight, size: 10, color: .dockMetadataText)
@@ -580,6 +581,7 @@ struct CalendarWorkspaceView: View, Equatable {
                     .dockFont(.body, weight: .medium)
                     .foregroundStyle(Color.dockPrimaryText)
                     .lineLimit(1)
+                KanbanTenantPill(tenant: item.kanbanTenant)
             }
         }
         .dockPadding(.vertical, 4)
@@ -782,6 +784,7 @@ struct CalendarWorkspaceView: View, Equatable {
                             .foregroundStyle(Color.dockPrimaryText)
                             .lineLimit(isSelected ? nil : 2)
                             .multilineTextAlignment(.leading)
+                        KanbanTenantPill(tenant: item.kanbanTenant)
                         if overlaps {
                             Text("Overlaps another event")
                                 .dockFont(.metadata)

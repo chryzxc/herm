@@ -797,6 +797,7 @@ extension WorkspaceActivitySidebar {
                     .lineLimit(3)
                     .help(detail.title)
                     .textSelection(.enabled)
+                KanbanTenantPill(tenant: detail.tenant)
             }
             .foregroundStyle(Color.dockSecondaryText)
             .dockPadding(.horizontal, 16)

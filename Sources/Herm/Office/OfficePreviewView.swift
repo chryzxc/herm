@@ -740,6 +740,7 @@ private struct OfficeAgentInspector: View {
                     DockStatusPill(
                         tone: OfficeBoardInspector.status(for: task.lane).tone, text: task.status.capitalized,
                         symbol: OfficeBoardInspector.status(for: task.lane).symbol)
+                    KanbanTenantPill(tenant: task.tenant)
                     if let priority = task.priority, !priority.isEmpty {
                         TaskPriorityBars(priority: priority, showsValue: true)
                             .dockFont(.compactStatus, weight: .medium)
@@ -798,6 +799,7 @@ private struct OfficeAgentInspector: View {
                                 .dockFont(.body)
                                 .foregroundStyle(Color.dockPrimaryText)
                                 .lineLimit(2)
+                            KanbanTenantPill(tenant: task.tenant)
                         }
                         .help(task.status.capitalized)
                     }
@@ -900,6 +902,7 @@ struct OfficeBoardInspector: View {
                         .foregroundStyle(Color.dockPrimaryText)
                         .lineLimit(expanded ? nil : 2)
                         .multilineTextAlignment(.leading)
+                    KanbanTenantPill(tenant: task.tenant)
                     HStack(spacing: 6) {
                         if let priority = task.priority, !priority.isEmpty {
                             TaskPriorityBars(priority: priority, showsValue: true)

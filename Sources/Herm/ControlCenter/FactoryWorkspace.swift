@@ -326,6 +326,7 @@ struct FactoryWorkspace: View {
                             HStack {
                                 agentLabel(current?.assignee ?? stage.agent)
                                 if let current {
+                                    KanbanTenantPill(tenant: current.tenant)
                                     Button {
                                         open(current)
                                     } label: {
@@ -957,6 +958,7 @@ struct FactoryWorkspace: View {
                                         Text(verbatim: task.title).dockFont(.body, weight: chosen ? .semibold : .medium)
                                             .foregroundStyle(Color.dockPrimaryText).multilineTextAlignment(.leading)
                                             .lineLimit(2)
+                                        KanbanTenantPill(tenant: task.tenant)
                                         HStack {
                                             status(task)
                                             Spacer(minLength: 4)
@@ -990,6 +992,7 @@ struct FactoryWorkspace: View {
             if wide && graph {
                 status(task)
                 Text(verbatim: task.title).dockFont(.body, weight: .semibold).textSelection(.enabled)
+                KanbanTenantPill(tenant: task.tenant)
             }
             DockChipFlow(spacing: 12) {
                 if wide && graph { agentLabel(task.assignee) }

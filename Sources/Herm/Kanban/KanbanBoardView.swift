@@ -624,7 +624,9 @@ private struct KanbanTaskCard: View, Equatable {
         .dockContextMenu { actionMenu }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityLabel("\(task.title), \(lane.rawValue)")
+        .accessibilityLabel(
+            [task.title, lane.rawValue, task.tenant.map { "Tenant: \($0)" }].compactMap { $0 }.joined(separator: ", ")
+        )
         .accessibilityAction { onSelect(task) }
     }
 
@@ -643,6 +645,7 @@ private struct KanbanTaskCard: View, Equatable {
                     if let gateway {
                         GatewaySessionPill(name: gateway.name, isLocal: gateway.isLocal)
                     }
+                    KanbanTenantPill(tenant: task.tenant)
                     Text(originalID ?? task.id).truncationMode(.middle)
                     if task.parentCount > 0 {
                         DockIconLabel("\(task.parentCount)", icon: .link)
@@ -689,6 +692,8 @@ private struct KanbanTaskCard: View, Equatable {
             if let gateway {
                 GatewaySessionPill(name: gateway.name, isLocal: gateway.isLocal)
             }
+
+            KanbanTenantPill(tenant: task.tenant)
 
             // Format only mounted cards, and only the head of the body: two lines
             // never show more, and old boards can carry very large task bodies.

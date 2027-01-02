@@ -708,6 +708,7 @@ struct KanbanTaskSummary: Identifiable, Equatable {
     let workspacePath: String?
     /// The Hermes project (`p_<hex>`) the task belongs to, when it has one.
     let projectID: String?
+    let tenant: String?
     let createdAt: Date?
     /// Tasks this one depends on, from the board's `link_counts.parents`.
     let parentCount: Int
@@ -720,9 +721,10 @@ struct KanbanTaskSummary: Identifiable, Equatable {
         currentStepKey: String? = nil, latestEventKind: String? = nil, latestEventNote: String? = nil,
         latestEventAt: Date? = nil, modelOverride: String? = nil, providerOverride: String? = nil,
         skills: [String] = [], workflowTemplateID: String? = nil, workspacePath: String? = nil,
-        projectID: String? = nil, createdAt: Date? = nil, parentCount: Int? = nil
+        projectID: String? = nil, createdAt: Date? = nil, parentCount: Int? = nil, tenant: String? = nil
     ) {
         self.projectID = projectID
+        self.tenant = tenant
         self.createdAt = createdAt
         self.knownParentCount = parentCount
         self.parentCount = parentCount ?? 0
@@ -751,7 +753,7 @@ struct KanbanTaskSummary: Identifiable, Equatable {
         Self(
             id: id, boardSlug: boardSlug, title: title, status: status, detail: detail, priority: priority,
             assignee: assignee, startedAt: startedAt, currentStepKey: currentStepKey,
-            latestEventAt: latestEventAt, createdAt: createdAt, parentCount: knownParentCount)
+            latestEventAt: latestEventAt, createdAt: createdAt, parentCount: knownParentCount, tenant: tenant)
     }
 
 }
@@ -836,6 +838,7 @@ struct KanbanTaskDetail: Identifiable, Equatable {
     var runs: [KanbanRunSummary]
     let modelOverride: String?
     let providerOverride: String?
+    let tenant: String?
     // Fields below come from `kanban show --json`; older Hermes versions and
     // the summary fallback leave them empty.
     var latestSummary: String?
@@ -872,7 +875,8 @@ struct KanbanTaskDetail: Identifiable, Equatable {
 
     init(
         id: String, boardSlug: String? = nil, title: String, body: String?, status: String, priority: String?,
-        assignee: String?, runs: [KanbanRunSummary], modelOverride: String? = nil, providerOverride: String? = nil
+        assignee: String?, runs: [KanbanRunSummary], modelOverride: String? = nil, providerOverride: String? = nil,
+        tenant: String? = nil
     ) {
         self.id = id
         self.boardSlug = boardSlug
@@ -882,6 +886,7 @@ struct KanbanTaskDetail: Identifiable, Equatable {
         self.priority = priority
         self.assignee = assignee
         self.runs = runs
+        self.tenant = tenant
         self.modelOverride = modelOverride
         self.providerOverride = providerOverride
     }

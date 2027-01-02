@@ -583,6 +583,7 @@ struct EdgeTaskPreview: View {
                     Text(task.title)
                         .dockFont(.metadata, weight: .medium)
                         .lineLimit(1)
+                    KanbanTenantPill(tenant: task.kanbanTask?.tenant)
                 }
                 .frame(maxWidth: 152, alignment: .leading)
                 .accessibilityElement(children: .ignore)
@@ -821,6 +822,7 @@ struct EdgeTaskPreview: View {
         .accessibilityLabel(
             [
                 task.previewTitle(in: bots), task.kanbanBoardLabel, task.gatewayName.map { "Gateway: \($0)" },
+                task.kanbanTask?.tenant.map { "Tenant: \($0)" },
                 task.isCurrent ? "current session" : nil, task.displayStatus, task.detail,
             ]
             .compactMap { $0 }.joined(separator: ". ")
@@ -871,6 +873,7 @@ struct EdgeTaskPreview: View {
                     Text(task.previewTitle(in: bots))
                         .dockFont(.body)
                         .lineLimit(1)
+                    KanbanTenantPill(tenant: task.kanbanTask?.tenant)
                     if let board = task.kanbanBoardLabel {
                         Text(board)
                             .lineLimit(1)

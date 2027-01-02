@@ -4352,6 +4352,13 @@ order with a status icon and label, title, original ID, known dependency count
 when positive, priority, assignee and activity. Both layouts keep the same
 More menu, including Copy task ID. Dragging is confined to Board.
 
+To identify which tenant owns a task, show its Hermes-reported tenant as a static
+neutral pill on Board/List cards, the inspector and task previews across
+workspaces. For example, a card with tenant “platform” displays the platform
+pill. Missing or blank tenants have no pill. The label truncates at narrow
+widths and exposes its full value to VoiceOver and help. Selecting the card
+continues to open the existing task inspector.
+
 Lane headers use the shared status icon vocabulary for work states.
 Task cards show the exact priority next to the same ascending bars as the Tasks
 outline. Zero or negative values fill no bars, 1–39 fills one, 40–79 fills two,

@@ -77,6 +77,7 @@ struct KanbanDependencyPage {
     struct Card {
         let link: Link
         let title: String
+        let tenant: String?
         let status: String?
         private let eventNote: String?
         let result: String?
@@ -93,6 +94,7 @@ struct KanbanDependencyPage {
         init(current detail: KanbanTaskDetail) {
             link = Link(direction: .current, id: detail.id)
             title = detail.title
+            tenant = detail.tenant
             status = detail.status
             eventNote = KanbanInspectorPresentation.readableEventNote(
                 detail.events.last?.note, kind: detail.events.last?.kind)
@@ -106,6 +108,7 @@ struct KanbanDependencyPage {
             let related = detail.linkedTasks[link.id]
             let resolved = targets[link.id]
             title = related?.title ?? resolved?.task.title ?? link.id
+            tenant = resolved?.task.tenant
             status = related?.status ?? resolved?.task.status
             eventNote = KanbanInspectorPresentation.readableEventNote(
                 resolved?.task.latestEventNote, kind: resolved?.task.latestEventKind)
@@ -181,10 +184,11 @@ struct KanbanDependencyMap: View {
     @ViewBuilder private func branch(_ cards: [Page.Card], focus: Page.Link, horizontal: Bool) -> some View {
         if let first = cards.first {
             let upstream = first.link.direction == .parent
+            let reserveTenant = horizontal && cards.contains { $0.tenant != nil }
             let layout = horizontal ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 ForEach(cards, id: \.link) { card in
-                    node(card, active: card.link == focus)
+                    node(card, active: card.link == focus, reserveTenant: reserveTenant)
                 }
             }
             .padding(horizontal ? (upstream ? .trailing : .leading) : (upstream ? .bottom : .top), 26)
@@ -230,7 +234,7 @@ struct KanbanDependencyMap: View {
         status.map(KanbanInspectorPresentation.eventStatusTitle) ?? "Status unavailable"
     }
 
-    private func node(_ card: Page.Card, active: Bool) -> some View {
+    private func node(_ card: Page.Card, active: Bool, reserveTenant: Bool = false) -> some View {
         let lane = card.status.flatMap(KanbanBoardPresentation.knownLane(for:))
         let name = card.title == card.link.id ? card.title : "\(card.title) · \(card.link.id)"
         return Button {
@@ -245,6 +249,12 @@ struct KanbanDependencyMap: View {
                     }
                 }.foregroundStyle(Color.dockMetadataText)
                 Text(verbatim: card.title).dockFont(.body, weight: .semibold).foregroundStyle(Color.dockPrimaryText)
+                // The connector canvas divides each vertical branch into equal slots.
+                if reserveTenant && card.tenant == nil {
+                    Text(" ").dockPill().hidden().accessibilityHidden(true)
+                } else {
+                    KanbanTenantPill(tenant: card.tenant)
+                }
                 HStack(spacing: 4) {
                     DockStatusIcon(state: lane?.statusIconState ?? .unknown, size: 12, animates: false)
                     Text(verbatim: statusLabel(card.status)).dockFont(.metadata).foregroundStyle(
@@ -257,7 +267,9 @@ struct KanbanDependencyMap: View {
         }
         .buttonStyle(.dockHover)
         .accessibilityLabel("\(card.link.direction.rawValue) \(name)")
-        .accessibilityValue(statusLabel(card.status))
+        .accessibilityValue(
+            [statusLabel(card.status), card.tenant.map { "Tenant: \($0)" }].compactMap { $0 }.joined(separator: ", ")
+        )
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityHint("Show task preview below the map")
         .help("Inspect \(name)")
@@ -307,6 +319,7 @@ struct KanbanDependencyMap: View {
                 }
             }
             Text(verbatim: card.title).dockFont(.body, weight: .semibold).textSelection(.enabled)
+            KanbanTenantPill(tenant: card.tenant)
             if let note = card.activity {
                 Text(verbatim: note).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     .lineLimit(3).textSelection(.enabled)

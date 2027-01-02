@@ -344,6 +344,7 @@ struct TaskCurrentWorkView: View {
                             .dockFont(.body, weight: .medium)
                             .foregroundStyle(Color.dockPrimaryText)
                             .lineLimit(2)
+                        KanbanTenantPill(tenant: task.tenant)
                         activity(task, lane: lane)
                         if let option = gatewayRows?[task.id]?.gateway ?? gatewayBadge {
                             GatewaySessionPill(name: option.name, isLocal: option.isLocal)

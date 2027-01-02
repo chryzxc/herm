@@ -930,7 +930,8 @@ extension ControlCenterModel {
             workspacePath: base.workspacePath,
             projectID: base.projectID,
             createdAt: base.createdAt,
-            parentCount: base.parentCount
+            parentCount: base.parentCount,
+            tenant: base.tenant
         )
     }
 
@@ -966,7 +967,8 @@ extension ControlCenterModel {
             workspacePath: row["workspace_path"] as? String,
             projectID: nonEmptyKanbanString(row["project_id"] ?? row["projectID"]),
             createdAt: activityDate(row["created_at"] ?? row["createdAt"]),
-            parentCount: ((row["link_counts"] as? [String: Any])?["parents"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
+            parentCount: ((row["link_counts"] as? [String: Any])?["parents"] as? Int).flatMap { $0 >= 0 ? $0 : nil },
+            tenant: nonEmptyKanbanString(row["tenant"])
         )
     }
 
@@ -1096,7 +1098,8 @@ extension ControlCenterModel {
             modelOverride: (source["model_override"] as? String) ?? (source["modelOverride"] as? String)
                 ?? (source["model"] as? String) ?? fallback.modelOverride,
             providerOverride: (source["provider_override"] as? String) ?? (source["providerOverride"] as? String)
-                ?? (source["provider"] as? String) ?? fallback.providerOverride
+                ?? (source["provider"] as? String) ?? fallback.providerOverride,
+            tenant: source["tenant"] == nil ? fallback.tenant : nonEmptyKanbanString(source["tenant"])
         )
         // `show --json` wraps the task with its history; the history may also
         // arrive inline on the task row from relay transports.
@@ -1262,7 +1265,8 @@ extension ControlCenterModel {
             assignee: task.assignee,
             runs: [],
             modelOverride: task.modelOverride,
-            providerOverride: task.providerOverride
+            providerOverride: task.providerOverride,
+            tenant: task.tenant
         )
     }
 
