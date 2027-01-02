@@ -289,20 +289,28 @@ struct EdgeNotchTask: Identifiable, Equatable {
         currentSessionIDs: Set<String>, isOnline: Bool,
         attention: [String: DockModel.SessionAttention] = [:]
     ) -> [EdgeNotchTask] {
-        // Without a live row of its own, the open session's index row stands in.
-        // The open session can be known by a runtime alias its index row does
-        // not carry, so an in-progress row with its title is the same chat.
-        let others =
-            sessions
-            .filter { session in
-                guard let current else { return true }
-                return !currentSessionIDs.contains(session.id)
-                    && !(current.isInProgress && session.isWorking && session.displayTitle == current.title)
+        // Check the flags in place. Filtering first copied the whole inventory
+        // on the main thread even when only one session was running.
+        var tasks: [EdgeNotchTask] = []
+        if let current { tasks.append(current) }
+        for index in sessions.indices {
+            let prompt =
+                attention.isEmpty
+                ? nil
+                : attention[sessions[index].id].flatMap {
+                    $0.matches(sessions[index]) ? $0 : nil
+                }
+            guard sessions[index].isWorking || sessions[index].hasUnreadUpdate || prompt != nil else { continue }
+            let session = sessions[index]
+            // An open turn can use a runtime alias missing from its index row.
+            if let current,
+                currentSessionIDs.contains(session.id)
+                    || (current.isInProgress && session.isWorking && session.displayTitle == current.title)
+            {
+                continue
             }
-            .compactMap { session -> EdgeNotchTask? in
-                let prompt = attention[session.id].flatMap { $0.matches(session) ? $0 : nil }
-                guard session.isWorking || session.hasUnreadUpdate || prompt != nil else { return nil }
-                return EdgeNotchTask(
+            tasks.append(
+                EdgeNotchTask(
                     id: session.id,
                     title: session.displayTitle,
                     phase: prompt != nil ? .attention : session.isWorking ? .working : .finished,
@@ -316,9 +324,9 @@ struct EdgeNotchTask: Identifiable, Equatable {
                     choices: prompt?.choices ?? [],
                     attentionRequest: prompt?.responseTarget,
                     attentionState: prompt?.status.activityState
-                )
-            }
-        return ([current].compactMap { $0 } + others).sorted { lhs, rhs in
+                ))
+        }
+        return tasks.sorted { lhs, rhs in
             if lhs.phase != rhs.phase { return lhs.phase < rhs.phase }
             if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
             return (lhs.updatedAt ?? .distantPast) > (rhs.updatedAt ?? .distantPast)

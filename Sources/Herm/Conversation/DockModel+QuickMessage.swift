@@ -214,8 +214,9 @@ extension DockModel {
                 if !sessions.contains(where: { $0.scopedID == destination.scopedID }) {
                     sessions.insert(destination, at: 0)
                 }
-                updateSessionActivity(sessionID: destination.id, isWorking: true, profileID: destination.profileID)
-                touchSession(sessionID: destination.id, at: .now, preview: clean, profileID: destination.profileID)
+                updateSessionActivity(
+                    sessionID: destination.id, isWorking: true, profileID: destination.profileID,
+                    touchedAt: .now, preview: clean)
                 completion(nil)
                 loadSessions()
             } catch {

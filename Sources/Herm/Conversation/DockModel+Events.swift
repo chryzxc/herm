@@ -406,13 +406,15 @@ extension DockModel {
         let eventProfile =
             changesRecency || provesWorking || changesUnread
             ? eventSessionID.flatMap { attentionProfile(sessionID: $0, params: params) } : nil
+        let touchedAt =
+            changesRecency
+            ? dateValue(params["timestamp"]) ?? dateValue(noticePayload["timestamp"]) ?? Date() : nil
         if changesRecency {
             invalidateSidebarProfile(
                 eventProfile ?? noticePayload["profile"] as? String ?? params["profile"] as? String)
-            touchSession(
-                sessionID: eventSessionID,
-                at: dateValue(params["timestamp"]) ?? dateValue(noticePayload["timestamp"]) ?? Date(),
-                profileID: eventProfile)
+            if type == "sessions.changed", let touchedAt {
+                touchSession(sessionID: eventSessionID, at: touchedAt, profileID: eventProfile)
+            }
         }
         if let eventSessionID, provesWorking {
             let ownerID = rowSessionID(eventSessionID)
@@ -424,7 +426,7 @@ extension DockModel {
             {
                 updateSessionActivity(
                     sessionID: eventSessionID, isWorking: true,
-                    profileID: eventProfile)
+                    profileID: eventProfile, touchedAt: touchedAt)
             }
         }
         if let eventSessionID {
@@ -449,7 +451,7 @@ extension DockModel {
                     && (eventProfile == nil || eventProfile == (sessionProfileID ?? profileScopeID ?? "default"))
                 updateSessionActivity(
                     sessionID: eventSessionID, isWorking: false, unread: !isCurrentLiveSession,
-                    profileID: eventProfile)
+                    profileID: eventProfile, touchedAt: touchedAt)
                 // A reply that lands in the chat being watched is read as it arrives.
                 if isCurrentLiveSession { markVisibleSessionSeen(eventSessionID) }
             }

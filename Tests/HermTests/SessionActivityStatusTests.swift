@@ -179,6 +179,35 @@ struct SessionActivityStatusTests {
         withExtendedLifetime(subscription) {}
     }
 
+    @Test func backgroundTurnsPublishRecencyAndActivityTogether() throws {
+        let suite = "SessionActivityStatusTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DockModel(
+            defaults: defaults, initialSessionID: "selected", loadArchives: false,
+            rpcClient: SessionActivityStatusRPCClient(), refreshesSessionIndexFromEvents: false)
+        defer { model.shutdown() }
+        model.sessions = [session("selected"), session("background")]
+        model.storageIDsByRuntimeID["runtime"] = "background"
+        var updates: [HermesSession] = []
+        let subscription = model.$sessions.dropFirst().sink { updates.append($0[1]) }
+        defer { subscription.cancel() }
+
+        func send(_ type: String, at time: Int) {
+            model.receiveGatewayEvent(type, params: ["session_id": "runtime", "timestamp": time])
+        }
+        send("message.start", at: 100)
+        send("reasoning.delta", at: 105)
+        send("message.complete", at: 110)
+        send("message.start", at: 108)
+        send("sessions.changed", at: 120)
+
+        #expect(updates.map(\.isWorking) == [true, false, true, true])
+        #expect(updates.map(\.hasUnreadUpdate) == [false, true, true, true])
+        #expect(updates.map { $0.updatedAt?.timeIntervalSince1970 } == [100, 110, 110, 120])
+        #expect(model.sessions.first == session("selected"))
+    }
+
     @Test func gatewayLifecycleUpdatesPinnedCopiesWithoutWaitingForAPoll() async throws {
         let suite = "SessionActivityStatusTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
